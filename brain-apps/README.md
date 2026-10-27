@@ -154,6 +154,19 @@ against `api/schemas/brain-pack.schema.json`, each with its own `version`.
   spoke under a permit; the iframe never does; spokes never call each other.
 - `tools` and `md` are declared in this version and not yet acted on.
 
+## Roles (added 2026-10-27)
+
+`roles.json` (schema `api/schemas/brain-roles.schema.json`) lists starting roles: entrances to a
+brain. A role names packs, the app the brain opens on (`home`), a few structural layout answers
+(the ids of `docs/personalize-interview.md`: first, panes, side, width, never; never the look) and a
+first task under fifteen minutes. `GET /apps/roles` lists them with what choosing would install and
+whether each is available (a role whose home app is in none of its packs is locked, with the reason).
+`POST /apps/roles/{name}/choose` installs the packs through the pack path (install-if-absent, never
+removes an app, never touches memory) and records the role in installed.json (`role`, `role_history`).
+The console (`ui/components/RolePicker.js`, at `/roles` and in Settings) then saves the layout answers
+through the bridge (undo at /layout) and opens the home app. A fresh brain with no role is sent to
+`/roles` once, after the welcome film.
+
 ## Installing an app (v0)
 
 Two paths, both call the same backend:

@@ -8316,13 +8316,19 @@ def onboarding_first_use(api_key: str = Depends(get_api_key)):
     except Exception as e:
         print(f"[first-use] stats unavailable: {e}", flush=True)
     installed = []
+    role = None
+    roles_offered = False
     try:
         from api import apps as _apps
-        installed = _apps._load_installed().get("apps", [])
+        state = _apps._load_installed()
+        installed = state.get("apps", [])
+        role = _apps.current_role(state)
+        roles_offered = _apps.ROLES_JSON.exists()
     except Exception:
         pass
     return _fu.build_state(has_key=has_key, doc_count=doc_count, chunk_count=chunk_count,
-                           session_count=session_count, installed=installed)
+                           session_count=session_count, installed=installed,
+                           role=role, roles_offered=roles_offered)
 
 
 def _onboarding_active() -> bool:

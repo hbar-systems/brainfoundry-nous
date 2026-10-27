@@ -57,9 +57,14 @@ def _app_view(a: dict) -> dict:
 
 
 def build_state(*, has_key: bool, doc_count: int, chunk_count: int, session_count: int,
-                installed: Iterable[dict], target_files: int = TARGET_FILES) -> dict:
+                installed: Iterable[dict], target_files: int = TARGET_FILES,
+                role: Optional[dict] = None, roles_offered: bool = False) -> dict:
+    """`role` is the chosen role ({name, home, at}) or None; its home app is opened
+    first when installed (2026-10-27). `roles_offered`: this brain ships roles, so a
+    fresh brain with no role is sent to the role picker (`pick_role`)."""
     installed = list(installed)
-    first_app = pick_first_app(installed)
+    preferred = ((role["home"],) if role and role.get("home") else ()) + ("daybook", "hbar-ink", "oracle")
+    first_app = pick_first_app(installed, preferred)
     files_done = doc_count >= target_files
     fresh = doc_count == 0 and session_count == 0
     steps = [
@@ -80,6 +85,8 @@ def build_state(*, has_key: bool, doc_count: int, chunk_count: int, session_coun
         "complete": all(s["done"] for s in steps),
         "fresh": fresh,
         "first_app": first_app,
+        "role": role,
+        "pick_role": bool(roles_offered and role is None and fresh),
         "installed_apps": len(installed),
         "target_files": target_files,
         "starter_prompt": STARTER_PROMPT,

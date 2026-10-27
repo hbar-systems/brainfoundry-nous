@@ -1,0 +1,73 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://hbar.systems/schemas/brain/roles.schema.json",
+  "title": "Brain Roles Schema",
+  "description": "Starting roles: entrances to a brain. Each role names packs (brain-apps/packs/<name>.json) to install, the app the brain opens on, a few structural layout answers (ids from docs/personalize-interview.md), and a first task. File: brain-apps/roles.json in the brainfoundry-nous template. Added 2026-10-27.",
+  "type": "object",
+  "required": ["dialect", "roles"],
+  "properties": {
+    "dialect": { "type": "string", "const": "brain-roles/v1" },
+    "comment": { "type": "string" },
+    "roles": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "title", "line", "packs", "home", "first_task"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 40 },
+          "line": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "packs": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,30}[a-z0-9]$" }
+          },
+          "home": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$" },
+          "layout": {
+            "description": "Structural layout answers only; the look (tone, face, weight, size, voice) stays the owner's.",
+            "type": "object",
+            "properties": {
+              "first": { "enum": ["talk", "gallery", "panes"] },
+              "panes": { "enum": ["one", "several"] },
+              "side": { "enum": ["right", "left"] },
+              "width": { "enum": ["narrow", "wide", "full"] },
+              "never": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": { "enum": ["board", "gallery", "files", "sidebyside", "handsfree", "hint", "hero"] }
+              }
+            },
+            "additionalProperties": false
+          },
+          "first_task": {
+            "type": "object",
+            "required": ["text", "minutes", "holds"],
+            "properties": {
+              "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+              "minutes": { "type": "integer", "minimum": 1, "maximum": 15 },
+              "holds": { "type": "string", "minLength": 1, "maxLength": 200 }
+            },
+            "additionalProperties": false
+          },
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "why"],
+              "properties": {
+                "id": { "type": "string" },
+                "why": { "type": "string", "maxLength": 300 }
+              },
+              "additionalProperties": false
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

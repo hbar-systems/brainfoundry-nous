@@ -1,0 +1,19 @@
+{
+  "dialect": "brain-apps-pack/v1",
+  "name": "science",
+  "version": "0.1.0",
+  "description": "Opt-in: the scientist's entrance (2026-10-27). The five-field experiment logger (hypothesis, prediction, method, result, critique). The Lab viewer joins when it has a public repo.",
+  "requires": [
+    "base"
+  ],
+  "apps": [
+    {
+      "id": "science-experiment",
+      "repo_url": "https://github.com/hbar-systems/hbar-science-experiment",
+      "ref": "HEAD"
+    }
+  ],
+  "tools": [],
+  "md": [],
+  "compute": null
+}

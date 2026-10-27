@@ -483,6 +483,12 @@ export default function Home() {
           router.replace('/welcome')
           return
         }
+        // Roles (2026-10-27): after the film, a fresh brain with no role picks where to start, once per browser.
+        if (fu && fu.pick_role && !localStorage.getItem('brain_roles_offered')) {
+          localStorage.setItem('brain_roles_offered', '1')
+          router.replace('/roles')
+          return
+        }
         json('/api/bf/apps/list').then(d => setCcHome(!!(d && d.ccHome)))
       })
   }, [])

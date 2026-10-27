@@ -1,0 +1,96 @@
+{
+  "dialect": "brain-roles/v1",
+  "comment": "Starting roles (2026-10-27, ROLES-1). A role is an entrance: one or more packs (installed through the normal pack path, install-if-absent), the app the brain opens on, a few layout answers (the same ids as docs/personalize-interview.md; only the structural ones, never the look), and a first task under fifteen minutes that ends with something the person holds. Choosing a role never removes an app, never touches memory; switching is choosing another. A role whose home app is in none of its packs is shown locked with its missing list. Design: hbar.world ops/2026-10-27_roles.md.",
+  "roles": [
+    {
+      "name": "organizer",
+      "title": "The Organizer",
+      "line": "Your day, your people, your week, kept by a brain that remembers them.",
+      "packs": ["base"],
+      "home": "daybook",
+      "layout": {"first": "talk", "panes": "one"},
+      "first_task": {
+        "text": "Open Daybook and answer the question it asks you. Then open People and type the name of one person you owe a reply.",
+        "minutes": 10,
+        "holds": "Your first daybook entry, and one person's open threads in one view."
+      },
+      "missing": []
+    },
+    {
+      "name": "scientist",
+      "title": "The Scientist",
+      "line": "Every question becomes an experiment: a prediction with a probability, a method, a result, a critique.",
+      "packs": ["science"],
+      "home": "science-experiment",
+      "layout": {"first": "panes", "panes": "several", "width": "wide"},
+      "first_task": {
+        "text": "Log one five-field experiment from your own work: a question you can test today, your prediction with a probability, a ten-minute method, the result, one line of critique.",
+        "minutes": 15,
+        "holds": "One experiment card checked against the standard, with your prediction scored."
+      },
+      "missing": [
+        {"id": "lab", "why": "the hoverable experiment viewer (LAB-1, 2026-10-27) is local only; no public repo yet"}
+      ]
+    },
+    {
+      "name": "writer",
+      "title": "The Writer",
+      "line": "Drop thoughts fast; the muse in the margin asks one question when you ask it to.",
+      "packs": ["writing"],
+      "home": "hbar-ink",
+      "layout": {"first": "talk", "panes": "one", "never": ["board", "gallery"]},
+      "first_task": {
+        "text": "In hbar.ink, drop five thoughts on one thing you are working on. Press Cmd+J once and answer the muse's question in a sixth drop.",
+        "minutes": 10,
+        "holds": "Six drops kept in your brain, the first page of a piece."
+      },
+      "missing": []
+    },
+    {
+      "name": "mirror",
+      "title": "The Mirror",
+      "line": "Your brain reads how your mind works, from your own words; a mirror, not a verdict.",
+      "packs": ["self"],
+      "home": "self-portrait",
+      "layout": {"first": "talk", "panes": "one"},
+      "first_task": {
+        "text": "Make the nine choices in Self-Portrait and read what your brain says back. Then ask the Oracle one question about it.",
+        "minutes": 10,
+        "holds": "Your self-portrait, saved in your brain, and one oracle reading."
+      },
+      "missing": []
+    },
+    {
+      "name": "learner",
+      "title": "The Learner",
+      "line": "Learn by playing: rooms to walk through, a tutor that knows what you already know.",
+      "packs": ["play"],
+      "home": "quantum-room",
+      "layout": {"first": "talk", "panes": "one", "width": "full"},
+      "first_task": {
+        "text": "Walk the first room of the Quantum Room (the qubit) to its end, and ask the tutor one question you could not answer before.",
+        "minutes": 15,
+        "holds": "The first room done, its concept lit on your map, and the answer kept in your brain."
+      },
+      "missing": []
+    },
+    {
+      "name": "producer",
+      "title": "The Producer",
+      "line": "Sing, rap or talk over your own loops; keep the take.",
+      "packs": ["base"],
+      "home": "take",
+      "layout": {"first": "panes", "panes": "several", "width": "full"},
+      "first_task": {
+        "text": "Pick one loop, count in, record thirty seconds over it, hear it mixed, keep it or redo it.",
+        "minutes": 10,
+        "holds": "Your first take as an audio file in Files."
+      },
+      "missing": [
+        {"id": "take", "why": "Take (hbar.music, 2026-10-27) has no public repo yet, and the console does not pass the microphone to app frames"},
+        {"id": "loops", "why": "hbar.loops (ableton.systems) has no public repo yet"},
+        {"id": "palette", "why": "the loop palette is a pipeline, not an app"}
+      ]
+    }
+  ]
+}
