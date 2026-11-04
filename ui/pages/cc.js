@@ -781,6 +781,30 @@ function ChipThumb({ file }) {
   if (!url) return null
   return <img src={url} alt="" style={{ width: '28px', height: '28px', objectFit: 'cover', borderRadius: '4px', verticalAlign: 'middle', marginRight: '6px', backgroundColor: '#000' }} />
 }
+// Pointer (QUOTE-1, hbar 2026-11-04: "a simple 1-click way for you to know what i speak about"). Every
+// block of a brain answer (paragraph, list item, table row, heading) carries a quiet line in the
+// bubble's left margin, on hover (always on a touch screen); a click on it puts that block in a quote
+// chip above the composer, up to five, and the send puts them in front of the message as the same
+// "About this: ..." lines a selection's ask always made. The marks are an overlay positioned over the
+// conversation, never part of the message DOM, so the memoised messages are not rebuilt.
+const QUOTE_SEL = '.cc-md p, .cc-md li, .cc-md tr, .cc-md h1, .cc-md h2, .cc-md h3, .cc-md h4, .cc-md h5, .cc-md h6'
+const QUOTE_MAX = 5
+// a list item whose text sits in its own paragraphs is quoted by those paragraphs
+function isQuoteBlock(el) { return !!(el && el.matches && el.matches(QUOTE_SEL) && !el.closest('[data-nopick]') && !(el.tagName === 'LI' && el.querySelector(':scope > p'))) }
+function quoteBlockOf(el) {
+  let b = el && el.closest ? el.closest(QUOTE_SEL) : null
+  while (b && !isQuoteBlock(b)) b = b.parentElement ? b.parentElement.closest(QUOTE_SEL) : null
+  if (!b && el && el.tagName === 'LI') b = el.querySelector(':scope > p')
+  return b
+}
+function trimQuote(s) { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > 300 ? t.slice(0, 300).replace(/\s+\S*$/, '') + '…' : t }
+function quoteBlockText(el) {
+  if (el.tagName === 'TR') return trimQuote(Array.from(el.cells).map(c => c.textContent.trim()).filter(Boolean).join(' | '))
+  const c = el.cloneNode(true)
+  c.querySelectorAll('ul,ol,table,button,[data-nopick]').forEach(x => x.remove())   // a nested list is its own blocks; doors and copy links are not words
+  return trimQuote(c.textContent)
+}
+const quoteLines = (list) => list.map(q => `About this: "${q.text}"`).join('\n')
 // Selection snapped to the whole paragraph (2026-10-09). The renderer's `components` used to be
 // written inline in Md: new function identities on every render, so React unmounted and rebuilt
 // every <p>, <code>, <li> of every message on each render (the 2.5 s state poll, the pick popup's
@@ -1616,6 +1640,10 @@ function CC() {
   const spanRef = useRef(null)                  // the pressed span: { turn, bubble, anchor, level }
   const downRef = useRef(null)                  // where the mouse went down, and whether text was already selected
   const [room, setRoom] = useState(false)           // is there a margin to the right of the column?
+  const [quotes, setQuotes] = useState([])          // quote chips above the composer: { id, text } (QUOTE-1, 2026-11-04)
+  const [marks, setMarks] = useState([])            // margin marks on screen: { key, x, y, h, el, text }; one on hover, all on a touch screen
+  const [touch, setTouch] = useState(false)         // no hover on this screen: every block's mark shows
+  const hoverRef = useRef(null)
   const notesKeyRef = useRef('cc.notes.new')
   const [jobs, setJobs] = useState([])              // recent jobs on the box (cc-job)
   // Finished jobs of other conversations (2026-10-11): shown once in a strip under the conversation,
@@ -2054,6 +2082,60 @@ function CC() {
     measure(); window.addEventListener('resize', measure); const t = setInterval(measure, 2000)
     return () => { window.removeEventListener('resize', measure); clearInterval(t) }
   }, [])
+  // quote chips belong to the thread they quote
+  useEffect(() => { setQuotes([]); setMarks([]); hoverRef.current = null }, [cur])
+  useEffect(() => {
+    try { const mq = window.matchMedia('(hover: none)'); const on = () => setTouch(mq.matches); on(); mq.addEventListener('change', on); return () => mq.removeEventListener('change', on) } catch {}
+  }, [])
+  // on a touch screen every block of every brain answer has its mark; placed again as answers grow or the column resizes
+  useEffect(() => {
+    if (!touch || paneMode) return
+    let tm = null
+    const place = () => { clearTimeout(tm); tm = setTimeout(() => {
+      const conv = convRef.current; if (!conv) return
+      const list = []
+      conv.querySelectorAll('[data-bubble]').forEach(b => {
+        const host = b.closest('[data-turn]'); const t = host ? turns[parseInt(host.getAttribute('data-turn'), 10)] : null
+        if (!t || t.who !== 'brain' || !t.text || t.job) return
+        b.querySelectorAll(QUOTE_SEL).forEach(el => { if (isQuoteBlock(el)) { const m = markAt(el, b); if (m) list.push(m) } })
+      })
+      setMarks(list)
+    }, 150) }
+    place()
+    let ro = null; try { ro = new ResizeObserver(place); if (convRef.current) ro.observe(convRef.current) } catch {}
+    window.addEventListener('resize', place)
+    return () => { clearTimeout(tm); if (ro) ro.disconnect(); window.removeEventListener('resize', place) }
+  }, [touch, paneMode, turns])
+  function markAt(el, bubble) {
+    const conv = convRef.current; if (!conv || !el.isConnected) return null
+    const r = el.getBoundingClientRect(), b = bubble.getBoundingClientRect(), c = conv.getBoundingClientRect()
+    if (!r.height) return null
+    return { key: `${Math.round(r.top - c.top + conv.scrollTop)}:${Math.round(r.left)}`, x: b.left - c.left + 1, y: r.top - c.top + conv.scrollTop, h: r.height, el, text: quoteBlockText(el) }
+  }
+  // the mouse over a block of a brain answer shows that block's mark; in the bubble's margin it stays, so the pointer can reach it
+  function onQuoteHover(e) {
+    if (touch || paneMode) return
+    const tg = e.target
+    if (tg.closest && tg.closest('[data-quotemark]')) return
+    const bubble = tg.closest ? tg.closest('[data-bubble]') : null
+    const host = bubble ? bubble.closest('[data-turn]') : null
+    const t = host ? turns[parseInt(host.getAttribute('data-turn'), 10)] : null
+    if (!t || t.who !== 'brain' || !t.text || t.job) { if (hoverRef.current) { hoverRef.current = null; setMarks([]) }; return }
+    const el = quoteBlockOf(tg)
+    if (!el || !bubble.contains(el)) return
+    if (hoverRef.current === el) return
+    hoverRef.current = el
+    const m = markAt(el, bubble); setMarks(m ? [m] : [])
+  }
+  function addQuote(text) {
+    const q = trimQuote(text); if (!q) return
+    setQuotes(list => (list.length >= QUOTE_MAX || list.some(x => x.text === q) ? list : [...list, { id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: q }]))
+  }
+  function quoteMark(m) {
+    const text = m.el && m.el.isConnected ? quoteBlockText(m.el) : m.text
+    if (text) addQuote(text)
+    if (boxRef.current && !touch) boxRef.current.focus()
+  }
   // In the gallery the front card is this page in a frame, so keys typed here never reach the deck.
   // Outside a text field, left/right/[/] and Esc go up to it ('cc-pane-key'); /panes ignores them.
   // Capture phase and the span check: Esc that clears an underlined span stays inside the page.
@@ -2223,6 +2305,7 @@ function CC() {
   function onConvMove(e) {
     const h = holdRef.current
     if (h && !h.fired && (Math.abs(e.clientX - h.x) > 4 || Math.abs(e.clientY - h.y) > 4)) endHold()
+    onQuoteHover(e)               // QUOTE-1: the margin mark of the block under the pointer
   }
   function onConvUp(e) {
     const d = downRef.current; downRef.current = null
@@ -3450,6 +3533,9 @@ function CC() {
 
   async function sendOnce(forced, release) {
     let text = (typeof forced === 'string' ? forced : draft).trim()
+    // the quote chips go in front of the message, one "About this" line each
+    const quoted = typeof forced === 'string' || text.startsWith('/') ? [] : quotes
+    if (quoted.length) text = quoteLines(quoted) + (text ? '\n' + text : '')
     if (thoughts && typeof forced !== 'string' && !text.startsWith('/')) text = ('just thoughts: ' + text).trim()
     const block = typeof forced === 'string' ? '' : notesBlock()
     if (!text && files.length === 0 && !block) return
@@ -3472,13 +3558,14 @@ function CC() {
     // before any sign-in: the start waits for it instead of failing (MEMBERS-14 2026-11-23)
     if (health && !loggedIn && typeof forced === 'string' && !paneMode) { setPendingStart(text); return }
     if (block) { text = (text ? text + '\n\n' : '') + block; setNotes([]) }
+    if (quoted.length) setQuotes([])
     if (typeof forced !== 'string' && files.length > 0) {
       // Attachments go to the box first (in/<date>/), then the message names them.
       const sending = files, keptDraft = draft
       // Any size (VIDEO-DOOR-1 2026-11-24): up to 50 MB in one request as before, bigger files in 8 MB
       // resumable pieces with one progress line "412 of 640 MB" (ui/lib/bigUpload.js).
       setDraft(''); setFiles([]); setAttaching(sending.length)
-      const restore = () => { setDraft(d0 => d0 || keptDraft); setFiles(f0 => [...sending, ...f0]) }
+      const restore = () => { setDraft(d0 => d0 || keptDraft); setFiles(f0 => [...sending, ...f0]); if (quoted.length) setQuotes(q0 => (q0.length ? q0 : quoted)) }
       let saved = []
       try {
         const d = await uploadFiles(sending, setAttachProg)
@@ -3653,7 +3740,7 @@ function CC() {
     if (!draft && !e.metaKey && !e.ctrlKey && !e.altKey && surfaceKey(e.key)) { e.preventDefault(); return }
     if (e.key === 'Escape' && active) { e.preventDefault(); stopTurn(); return }
     if (e.key === 'Escape' && listening) { e.preventDefault(); stopListening(false); return }
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && active && draft.trim()) { e.preventDefault(); sendNow(); return }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && active && (draft.trim() || quotes.length)) { e.preventDefault(); sendNow(); return }
     if (e.key === 'Tab' && draft.startsWith('/') && !/\s/.test(draft)) {
       const m = SLASH.find(s => s.c.startsWith(draft))
       if (m) { e.preventDefault(); setDraft(m.c + ' '); return }
@@ -3885,14 +3972,24 @@ function CC() {
           </div>
         )}
 
-        <div ref={convRef} className="cc-conv" onMouseDown={onConvDown} onMouseMove={onConvMove} onMouseUp={onConvUp} style={{ '--lt-ink': C.ink, '--lt-dim': C.dim, '--lt-accent': C.gold, '--lt-bg': `color-mix(in srgb, ${C.gold} 9%, transparent)`, flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', padding: '4px 2px', position: 'relative', '--cc-fs': look.text || (paneMode ? '15px' : textSize),
+        <div ref={convRef} className="cc-conv" onMouseDown={onConvDown} onMouseMove={onConvMove} onMouseUp={onConvUp} onMouseLeave={() => { if (!touch && hoverRef.current) { hoverRef.current = null; setMarks([]) } }} style={{ '--lt-ink': C.ink, '--lt-dim': C.dim, '--lt-accent': C.gold, '--lt-bg': `color-mix(in srgb, ${C.gold} 9%, transparent)`, flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', padding: '4px 2px', position: 'relative', '--cc-fs': look.text || (paneMode ? '15px' : textSize),
           ...(look.accent ? { '--accent': look.accent, borderRadius: '8px', backgroundColor: look.tint ? `color-mix(in srgb, ${look.accent} ${look.tint}%, transparent)` : undefined } : {}),
           ...(lookDensity === 'comfortable' ? { '--cc-gap': '8px', '--cc-li': '5px', '--cc-lh': 1.6, '--cc-pad': '12px 16px' } : { '--cc-gap': '6px', '--cc-li': '2px', '--cc-lh': 1.45, '--cc-pad': '10px 14px' }) }}>
-          <style dangerouslySetInnerHTML={{ __html: `.cc-md li > p { margin: 0 !important; } .cc-md li > ul, .cc-md li > ol { margin: 2px 0 0 0 !important; } .cc-md > :first-child { margin-top: 0 !important; } .cc-md > :last-child { margin-bottom: 0 !important; } ::highlight(cc-span) { text-decoration: underline; text-decoration-color: ${C.gold}; text-decoration-thickness: 1px; text-underline-offset: 3px; background-color: ${C.gold}1f; } .cc-md li, .cc-md h1, .cc-md h2, .cc-md h3, .cc-md h4, .cc-md tr { cursor: text; } ${LINE_SLOT_CSS}` }} />
+          <style dangerouslySetInnerHTML={{ __html: `.cc-md li > p { margin: 0 !important; } .cc-md li > ul, .cc-md li > ol { margin: 2px 0 0 0 !important; } .cc-md > :first-child { margin-top: 0 !important; } .cc-md > :last-child { margin-bottom: 0 !important; } .cc-qmark:hover > span { background-color: ${C.gold} !important; opacity: 1 !important; width: 2px !important; } ::highlight(cc-span) { text-decoration: underline; text-decoration-color: ${C.gold}; text-decoration-thickness: 1px; text-underline-offset: 3px; background-color: ${C.gold}1f; } .cc-md li, .cc-md h1, .cc-md h2, .cc-md h3, .cc-md h4, .cc-md tr { cursor: text; } ${LINE_SLOT_CSS}` }} />
+          {!paneMode && marks.map(m => {
+            const on = quotes.some(q => q.text === m.text)
+            return (
+              <span key={m.key} data-quotemark="1" data-pickui="1" data-nopick="1" role="button" onMouseDown={e => { e.preventDefault(); e.stopPropagation() }} onClick={e => { e.stopPropagation(); quoteMark(m) }}
+                title={on ? 'quoted above the composer' : quotes.length >= QUOTE_MAX ? 'five quotes already: remove one above the composer' : 'ask about this: quote it above the composer'}
+                className="cc-qmark" style={{ position: 'absolute', left: m.x, top: m.y, height: m.h, width: '12px', zIndex: 40, cursor: 'pointer', display: 'flex', justifyContent: 'center' }}>
+                <span style={{ width: on ? '2px' : '1px', height: '100%', backgroundColor: on ? C.gold : C.faint, opacity: on ? 0.9 : 0.55, borderRadius: '1px' }} />
+              </span>
+            )
+          })}
           {pick && (
             <span data-pickui="1" onMouseDown={e => e.stopPropagation()} style={{ position: 'absolute', left: pick.x, top: pick.y, zIndex: 50, display: 'inline-flex', gap: '4px' }}>
               {[['note', 'a note in the margin on this span: keep it for your next message, or send it now', () => addNote(), true],
-                ['ask', 'put the selected words into the composer to ask about them', () => { setDraft(d => (d ? d + '\n' : '') + `About this: "${pick.quote}" `); clearSpan(); setPick(null); if (boxRef.current) boxRef.current.focus() }, true],
+                ['ask', 'put the selected words into the composer to ask about them', () => { if (paneMode) setDraft(d => (d ? d + '\n' : '') + `About this: "${pick.quote}" `); else addQuote(pick.quote); clearSpan(); setPick(null); try { window.getSelection().removeAllRanges() } catch {} if (boxRef.current) boxRef.current.focus() }, true],
                 ['copy', 'copy the exact words', () => { try { navigator.clipboard.writeText(pick.raw || pick.quote) } catch {} clearSpan(); setPick(null) }, true],
                 ...(pick.press ? [['narrower', 'shrink the underlined span', () => stepSpan(-1), pick.level > 0],
                                   ['wider', 'widen the underlined span: phrase, sentence, paragraph (or click it again)', () => stepSpan(1), pick.level < pick.max]] : [])].map(([label, title, fn, on]) => (
@@ -4080,6 +4177,17 @@ function CC() {
             {(thoughts || surfaceOn(layoutBase, 'thoughts')) && <Btn small accent={thoughts} onClick={() => slash(thoughts ? '/thoughts off' : '/thoughts on')} title="Speak, type or attach; filed to the memo tape, not acted on">{thoughts ? 'thoughts: on' : 'just thoughts'}</Btn>}
           </div>
         )}
+        {!paneMode && quotes.length > 0 && (
+          <div data-nopick="1" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
+            {quotes.map(q => (
+              <span key={q.id} data-quotechip="1" title={q.text} style={{ display: 'inline-flex', alignItems: 'flex-start', gap: '6px', maxWidth: '100%', boxSizing: 'border-box', padding: '4px 6px 4px 9px', borderRadius: '8px', border: `1px solid ${C.line}`, borderLeft: `2px solid ${C.gold}`, backgroundColor: C.card, fontSize: '12px', lineHeight: 1.4, color: C.dim }}>
+                <span style={{ fontStyle: 'italic', overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', maxWidth: '420px' }}>“{q.text}”</span>
+                <a role="button" onClick={() => setQuotes(list => list.filter(x => x.id !== q.id))} title="remove this quote"
+                  style={{ ...mono, fontSize: '12px', color: C.faint, cursor: 'pointer', padding: '0 3px', lineHeight: 1.2 }}>x</a>
+              </span>
+            ))}
+          </div>
+        )}
         {/* The composer wraps on a phone (360 px): the textarea takes the first row, the buttons the next. */}
         <div style={{ display: 'flex', flexWrap: paneMode ? 'nowrap' : 'wrap', gap: paneMode ? '6px' : '8px', alignItems: 'flex-end', marginTop: paneMode ? '6px' : '12px' }}>
           <textarea ref={boxRef} value={draft} onChange={e => { if (checking && !curRef.current) earlyTypedRef.current = true; setDraft(e.target.value) }} onKeyDown={onKey} rows={paneMode ? 1 : 2}
@@ -4103,9 +4211,9 @@ function CC() {
               {listening ? W.stop : transcribing ? 'hearing' : W.talk}
             </Btn>
             {active && <Btn onClick={stopTurn} title="Stop the answer in progress (Esc). The thread keeps everything up to here.">{W.stop}</Btn>}
-            {active && (draft.trim() || files.length > 0) && <Btn onClick={sendNow} title="Stop the answer and send this now (Cmd/Ctrl+Enter)">send now</Btn>}
+            {active && (draft.trim() || files.length > 0 || quotes.length > 0) && <Btn onClick={sendNow} title="Stop the answer and send this now (Cmd/Ctrl+Enter)">send now</Btn>}
             {/* the "fix the brain" button left the send row 2026-10-23 (hbar: never used); /fix does the same */}
-            <Btn primary onClick={send} disabled={(!draft.trim() && files.length === 0) || !canType}>{active && draft.trim() ? 'queue' : W.send}</Btn>
+            <Btn primary onClick={send} disabled={(!draft.trim() && files.length === 0 && quotes.length === 0) || !canType}>{active && (draft.trim() || quotes.length > 0) ? 'queue' : W.send}</Btn>
           </div>
           )}
           {paneMode && !hidden.inputbuttons && (
