@@ -14,7 +14,7 @@ cd "$(dirname "$(readlink -f "$0")")/.." || exit 1
 VENV_PY=/home/hands/.local/venvs/nous-tests/bin/python
 if [ -z "${TEST_PYTHON:-}" ] && [ -x "$VENV_PY" ]; then TEST_PYTHON=$VENV_PY; fi
 PY="${TEST_PYTHON:-python3}"
-out="$("$PY" -m pytest tests -q -p no:cacheprovider -W ignore -rs 2>&1)"
+out="$("$PY" -m pytest tests -q -p no:cacheprovider -W ignore -rfEs 2>&1)"
 rc=$?
 last="$(printf '%s\n' "$out" | tail -1)"
 # The browser login gate (tests/browser, E11) skips without playwright, caddy or a console build,
