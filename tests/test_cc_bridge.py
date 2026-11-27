@@ -433,15 +433,22 @@ p({"type": "result", "result": "ok", "session_id": "s9", "is_error": False, "num
 def test_box_full_waits_in_line_and_starts_itself(monkeypatch, tmp_path):
     """2026-10-14: at MAX_RUNS a new thread (an agent choice) and a message to an idle thread wait in
     the box's line (202) instead of bouncing with "wait for one to finish"; each turn that ends starts
-    the head of the line."""
+    the head of the line.
+    WORKER-RED-1 2026-11-27: the fake turn holds until the test drops `go`. Without that, on a fast machine
+    (the 12-core hourly worker, 1 run in 2) "agent one" finished inside one 50 ms poll and, being a turn that
+    ends, started "to w" too, so the line read [] where the test expects ["thread"]."""
     import time
+    go = tmp_path / "go"
     fake = tmp_path / "fake-claude"
     fake.write_text('''#!/usr/bin/env python3
-import json
+import json, os, time
 def p(o): print(json.dumps(o), flush=True)
 p({"type": "system", "subtype": "init", "model": "claude-x", "session_id": "s7"})
+end = time.time() + 30
+while not os.path.exists(%r) and time.time() < end:
+    time.sleep(0.02)
 p({"type": "result", "result": "ok", "session_id": "s7", "is_error": False, "num_turns": 1, "usage": {}, "modelUsage": {}})
-''')
+''' % str(go))
     fake.chmod(0o755)
     monkeypatch.setenv("CC_BIN", str(fake))
     monkeypatch.setenv("CC_MAX_RUNS", "2")
@@ -464,9 +471,11 @@ p({"type": "result", "result": "ok", "session_id": "s7", "is_error": False, "num
     assert [x["kind"] for x in m.BOX_WAIT] == ["thread"]
     started = [r.message for r in m.RUNS.values() if r.id not in (full[0].id, full[1].id)]
     assert "agent one" in started
-    # the other slot frees: the waiting thread's message goes in
+    # the other slot frees: the waiting thread's message goes in; then both fake turns may end
     full[1].emit("done", {})
     m._box_wait_next()
+    go.write_text("")
+    deadline = time.time() + 10
     while time.time() < deadline and (m.BOX_WAIT or m.QUEUES.get("brain-w") or m._runs_active()):
         time.sleep(0.05)
     started = [r.message for r in m.RUNS.values() if r.id not in (full[0].id, full[1].id)]
