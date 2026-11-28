@@ -26,8 +26,10 @@ tasks, next}, and the lines behind each, `detail` {running, done_today, tasks, n
 today are live, from the bridge's own job list (running = started and not ended; done today = ended on today's UTC
 date). When the owner's static board has been built (out/board/board.json, scripts/board.py in the owner's world, read
 here as data), its court items, thoughts and next rows are the tiles' source and its `job_system` map files a job the
-way the static board does; without it the world's files are read as above. A job neither places is filed by the
-brief its command reads (ops/jobs/briefs/<name>.md: the first registry id the brief names), then as above.
+way the static board does; without it the world's files are read as above. A job neither places is filed (SEQ-1127-
+d2fe37, 2026-11-28) by the brief its command reads (ops/jobs/briefs/<name>.md): its own `system:` line first, then a
+system the job's title names, then the system whose standing thread started it, then the brief's Repo: line, the
+first registry id its prose names (paths and reading lists left out), and the systems/<id>/ paths it cites last.
 """
 from __future__ import annotations
 
@@ -296,11 +298,41 @@ def named_first(text: str, known: set) -> str | None:
 BRIEF_RE = re.compile(r"ops/jobs/briefs/([\w.-]+\.md)")
 
 
-_BRIEF_SYSTEMS: dict = {}   # (world, brief name) -> (mtime, registry size, system): kept between polls (WALL-3)
+_BRIEF_SYSTEMS: dict = {}   # (world, brief name) -> (mtime, registry size, filing): kept between polls (WALL-3)
+
+# SEQ-1127-d2fe37 (2026-11-28): a brief files its job by its own words first. hbar 2026-11-27: "media has one job --
+# is that the workers? why is it in media system" (WORKERS-1's brief only cited a hbar.media script in its reading list).
+OWN_SYSTEM_RES = (re.compile(r"(?mi)^\s*system\s*:\s*([\w.-]+)"),                 # a `system:` line (front matter or body)
+                  re.compile(r"\bnext row [\w-]+, system ([\w.-]+)"))              # the sequence runner's step line
+REPO_LINE_RE = re.compile(r"(?mi)^\s*repo\s*:\s*(?:/home/hands/world/)?(?:systems/([^/\s]+)/|(world)\b)")
+READ_LINE_RE = re.compile(r"(?mi)^\s*(?:read first|read|see also|start)\s*:.*$")
+PATH_RE = re.compile(r"\S*/\S*")
+CITED_RE = re.compile(r"(?:^|[\s(`'\"])(?:/home/hands/world/)?systems/([^/\s]+)/")
 
 
-def _brief_system(world: Path, command: str, known: set, cache: dict) -> str | None:
-    """The first registry id a job's brief names. Read once per brief and kept across polls until the brief's mtime
+def brief_filing(text: str, known: set) -> dict:
+    """What a brief says about its own system, strongest first: `own` (its `system:` line or the sequence step's
+    "system X"), `repo` (its `Repo:` line), `named` (the first registry id its prose names, outside paths and
+    reading lists), `cited` (the first systems/<id>/ path it cites). Each is a registry id or ""."""
+    text = text or ""
+    own = ""
+    for rx in OWN_SYSTEM_RES:
+        m = rx.search(text)
+        if m and m.group(1).rstrip(".,") in known:
+            own = m.group(1).rstrip(".,")
+            break
+    repo = ""
+    m = REPO_LINE_RE.search(text)
+    if m and (m.group(1) or m.group(2)) in known:
+        repo = m.group(1) or m.group(2)
+    work = READ_LINE_RE.sub(" ", text)   # a reading list is what to read, not where the work is
+    prose = PATH_RE.sub(" ", work)
+    cited = next((c for c in CITED_RE.findall(work) if c in known and c not in ("world", "self", "unfiled")), "")
+    return {"own": own, "repo": repo, "named": named_first(prose, known) or "", "cited": cited}
+
+
+def _brief_filing(world: Path, command: str, known: set, cache: dict) -> dict | None:
+    """A job's brief, read as brief_filing. Read once per brief and kept across polls until the brief's mtime
     or the registry's size moves (WALL-3: re-reading every brief made each three-second poll cost over a second)."""
     m = BRIEF_RE.search(command or "")
     if not m:
@@ -319,13 +351,21 @@ def _brief_system(world: Path, command: str, known: set, cache: dict) -> str | N
             cache[name] = got[2]
         else:
             try:
-                cache[name] = named_first(p.read_text(errors="replace")[:3000], known)
+                cache[name] = brief_filing(p.read_text(errors="replace")[:4000], known)
             except OSError:
                 cache[name] = None
             if len(_BRIEF_SYSTEMS) > 2000:
                 _BRIEF_SYSTEMS.clear()
             _BRIEF_SYSTEMS[key] = (mt, len(known), cache[name])
     return cache[name]
+
+
+def _brief_system(world: Path, command: str, known: set, cache: dict) -> str | None:
+    """The system a job's brief files it under on its own words (own line, repo line, prose, cited path), or None."""
+    f = _brief_filing(world, command, known, cache)
+    if not f:
+        return None
+    return f["own"] or f["repo"] or f["named"] or f["cited"] or None
 
 
 def _stamp(v) -> str:
@@ -335,8 +375,14 @@ def _stamp(v) -> str:
         return ""
 
 
-def _jobs(jobs: list, known: set, filing: dict, world: Path | None = None, job_system: dict | None = None) -> list:
+def _jobs(jobs: list, known: set, filing: dict, world: Path | None = None, job_system: dict | None = None,
+          threads: dict | None = None) -> list:
+    """Each job's system, first that holds: its own `system` field, the static board's job_system map, its brief's
+    own system line, a system its title names, the system whose standing thread started it (`threads`: system ->
+    thread), its brief's Repo: line, a system its brief's prose names, a systems/<id>/ path its brief cites, "world".
+    `own` is True when the job or its brief names the system itself (an instrument or a site keeps only those)."""
     out, briefs = [], {}
+    by_thread = {t: s for s, t in (threads or {}).items() if s in known and t}
     for j in jobs or []:
         title = str(j.get("title") or j.get("command") or "")
         started, ended = _stamp(j.get("started")), _stamp(j.get("ended"))
@@ -344,17 +390,25 @@ def _jobs(jobs: list, known: set, filing: dict, world: Path | None = None, job_s
         log = str(j.get("log") or "")
         href = _talk(th) if THREAD_RE.match(th) else (_files(log) if log else "/board")
         sid = str(j.get("system") or "")
+        own = sid in known
         if sid not in known:
             sid = str((job_system or {}).get(str(j.get("id") or "")) or "")
         if sid not in known:
-            sid = system_for(title, known, filing)
-            if sid == "world" and world is not None:
-                sid = _brief_system(world, str(j.get("command") or ""), known, briefs) or "world"
+            bf = (_brief_filing(world, str(j.get("command") or ""), known, briefs) if world is not None else None) or {}
+            named = system_for(title, known, filing)
+            if bf.get("own"):
+                sid, own = bf["own"], True
+            elif named != "world":
+                sid = named
+            elif th in by_thread:
+                sid = by_thread[th]
+            else:
+                sid = bf.get("repo") or bf.get("named") or bf.get("cited") or "world"
         line = _line(title.split(":", 1)[1] if ":" in title else title, href, "jobs",
                      3 if j.get("ended") is None else 1, ended or started, j.get("ended") is None)
         if j.get("ended") is not None and isinstance(j.get("result"), dict):
             line["result"] = _result(j["result"])
-        out.append({"system": sid, "ended": ended, "line": line, "running": j.get("ended") is None, "rec": j})
+        out.append({"system": sid, "own": own, "ended": ended, "line": line, "running": j.get("ended") is None, "rec": j})
     return out
 
 
@@ -522,10 +576,10 @@ def board(world: Path | str | None, jobs: list, threads: dict | None = None, now
     today = now.strftime("%Y-%m-%d")
     static = static if isinstance(static, dict) and isinstance(static.get("court"), list) else None
     kind_of = {s["id"]: s.get("kind", "work") for s in systems}
-    for j in _jobs(jobs, known, filing, world, (static or {}).get("job_system")):
+    for j in _jobs(jobs, known, filing, world, (static or {}).get("job_system"), threads):
         # WALL-3: an instrument or a site is opened, not worked in; a job lands there only when it names that row
         # as its own system, else it goes to the centre (a brief that mentions hbar.ink is not ink's job)
-        if kind_of.get(j["system"], "work") != "work" and str(j["rec"].get("system") or "") != j["system"]:
+        if kind_of.get(j["system"], "work") != "work" and not j["own"]:
             j["system"] = "world"
         put(j["system"], "run" if j["running"] else "done", j["line"])
         if j["running"]:

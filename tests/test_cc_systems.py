@@ -177,6 +177,42 @@ def test_board_counts_live_agents_and_detail(tmp_path):
     assert bf["count"] == 0                                 # ideas and questions of the chopper are not tasks
 
 
+def test_job_filed_by_brief_own_words_then_thread_cited_paths_last(tmp_path):
+    """SEQ-1127-d2fe37 (hbar 2026-11-27: "why is it in media system"): a brief that only cites another system's
+    script is not that system's job; its own system line, the title, the starting thread come first."""
+    w, now = _world(tmp_path)
+    b = w / "ops" / "jobs" / "briefs"
+    b.mkdir(parents=True)
+    (b / "w-1.md").write_text("# W-1\nhbar: go on.\nRead first: systems/hbar.music/ops/run5.sh, hbar.blog notes\n"
+                              "Pattern: systems/hbar.blog/ops/x.sh\n")
+    (b / "w-2.md").write_text("# W-2\nhbar: go on.\nRead first: systems/hbar.music/ops/run5.sh\n")
+    (b / "s-1.md").write_text("The step (next row 1127-aa, system brainfoundry, born 2026-11-27):\nfix the hbar.music page\n")
+    (b / "f-1.md").write_text("---\nsystem: hbar.blog\n---\n# F-1\nWork in hbar.music.\n")
+    (b / "r-1.md").write_text("# R-1\nfix the hbar.music page\nRepo: systems/hbar.blog/repos/x\n")
+    t = int(now.timestamp())
+    cmd = lambda n: f'claude -p "$(cat ops/jobs/briefs/{n}.md)"'   # noqa: E731
+    jobs = [{"id": "J1", "title": "W-1: rented power", "started": t, "ended": None, "command": cmd("w-1"), "thread": TID},
+            {"id": "J2", "title": "W-1: rented power", "started": t, "ended": None, "command": cmd("w-1")},
+            {"id": "J3", "title": "W-2: rented power", "started": t, "ended": None, "command": cmd("w-2")},
+            {"id": "J4", "title": "SEQ-1 hbar.music: x", "started": t, "ended": None, "command": cmd("s-1"), "thread": TID},
+            {"id": "J5", "title": "F-1: x", "started": t, "ended": None, "command": cmd("f-1"), "thread": TID},
+            {"id": "J6", "title": "R-1 hbar.music: x", "started": t, "ended": None, "command": cmd("r-1")},
+            {"id": "J7", "title": "R-1: x", "started": t, "ended": None, "command": cmd("r-1"), "thread": TID}]
+    known = {"hbar.music", "brainfoundry", "hbar.blog", "world"}
+    filing = cc_systems.load_filing(w)
+    got = {j["rec"]["id"]: (j["system"], j["own"]) for j in
+           cc_systems._jobs(jobs, known, filing, w, None, {"brainfoundry": TID})}
+    assert got["J1"] == ("brainfoundry", False)   # the starting thread before the cited path
+    assert got["J2"] == ("hbar.blog", False)      # no thread: the cited working path, last
+    assert got["J3"] == ("world", False)          # a reading list is not where the work is
+    assert got["J4"] == ("brainfoundry", True)    # the brief's own step line beats the title
+    assert got["J5"] == ("hbar.blog", True)       # its system: line beats the thread and the prose
+    assert got["J6"] == ("hbar.music", False)     # the title before the Repo: line
+    assert got["J7"] == ("brainfoundry", False)   # the thread before the Repo: line
+    f = cc_systems.brief_filing((b / "w-1.md").read_text(), known)
+    assert f == {"own": "", "repo": "", "named": "", "cited": "hbar.blog"}
+
+
 def test_done_job_line_carries_its_result(tmp_path):
     """JOBCARD-1: a done job's line shows the first sentence of its result, the result file and the files it
     made as pane links (a json file never); a running job has none."""
