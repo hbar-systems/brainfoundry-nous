@@ -34,10 +34,11 @@ def _tmp_apps(tmp_path, monkeypatch):
     monkeypatch.setattr(apps, "ROLES_JSON", tmp_path / "roles.json")
     monkeypatch.delenv(apps.PACKS_ENV, raising=False)
 
-    def fake(repo_url, ref, installed_ids, installed_routes):
-        aid = {"hbar-mirror-app": "mirror", "hbar.ink": "hbar-ink", "hbar-science-experiment": "science-experiment",
-               "hbar-poker-journal": "poker-journal", "hbar-university-quantum-room": "quantum-room"}.get(
-            repo_url.rsplit("/", 1)[-1], repo_url.rsplit("/", 1)[-1].replace("brain-app-", ""))
+    def fake(repo_url, ref, installed_ids, installed_routes, **kw):   # sha= since the 2026-11-13 pinned-sha audit
+        tail = (repo_url or "").rsplit("/", 1)[-1]
+        aid = kw.get("shipped") or {"hbar-mirror-app": "mirror", "hbar.ink": "hbar-ink",   # a shipped app (week, base pack since 2026-11-10) has no repo
+                                    "hbar-science-experiment": "science-experiment", "hbar-poker-journal": "poker-journal",
+                                    "hbar-university-quantum-room": "quantum-room"}.get(tail, tail.replace("brain-app-", ""))
         if aid in installed_ids:
             return None
         return {"id": aid, "name": aid, "version": "0.1.0", "description": "d", "license": "AGPL-3.0",

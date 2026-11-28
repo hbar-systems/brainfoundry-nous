@@ -29,14 +29,14 @@
             "description": "Structural layout answers only; the look (tone, face, weight, size, voice) stays the owner's.",
             "type": "object",
             "properties": {
-              "first": { "enum": ["talk", "gallery", "panes"] },
+              "first": { "enum": ["talk", "gallery", "panes", "doors", "today", "week"] },
               "panes": { "enum": ["one", "several"] },
               "side": { "enum": ["right", "left"] },
               "width": { "enum": ["narrow", "wide", "full"] },
               "never": {
                 "type": "array",
                 "uniqueItems": true,
-                "items": { "enum": ["board", "gallery", "files", "sidebyside", "handsfree", "hint", "hero"] }
+                "items": { "enum": ["board", "gallery", "files", "sidebyside", "handsfree", "hint", "hero", "nav", "tools", "inputbuttons", "footer"] }
               }
             },
             "additionalProperties": false

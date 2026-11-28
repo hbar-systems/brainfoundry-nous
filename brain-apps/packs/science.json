@@ -10,7 +10,8 @@
     {
       "id": "science-experiment",
       "repo_url": "https://github.com/hbar-systems/hbar-science-experiment",
-      "ref": "HEAD"
+      "ref": "HEAD",
+      "sha": "d941fec52ccae1060a8431d9151bc12d2887f2eb"
     }
   ],
   "tools": [],
