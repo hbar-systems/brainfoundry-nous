@@ -1057,18 +1057,20 @@ function SteerLines({ steers, cur }) {
       {steers.map(s => {
         const v = st[s.system] || {}
         return (
-          <div key={s.system} data-steer={s.system} style={{ display: 'flex', alignItems: 'baseline', gap: '10px', padding: '8px 12px', borderRadius: '12px', backgroundColor: C.card }}>
-            <span style={{ ...mono, fontSize: '12px', color: C.gold, whiteSpace: 'nowrap' }}>{s.system}</span>
-            <span style={{ flex: 1, minWidth: 0, fontSize: '14px', color: C.ink, overflowWrap: 'anywhere' }}>{s.say}</span>
+          // the row wraps (SEQ-1127-aa6ade, hbar 2026-11-27 'how to press send tho'): in a narrow column the say text
+          // takes its own line and the system label and the Send pill stay whole and visible, never clipped
+          <div key={s.system} data-steer={s.system} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '6px 10px', padding: '8px 12px', borderRadius: '12px', backgroundColor: C.card, minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }}>
+            <span data-steer-system="1" style={{ ...mono, fontSize: '12px', color: C.gold, minWidth: 0, overflowWrap: 'anywhere' }}>{s.system}</span>
+            <span data-steer-say="1" style={{ flex: '1 1 12em', minWidth: 0, fontSize: '14px', color: C.ink, overflowWrap: 'anywhere' }}>{s.say}</span>
             {v.phase === 'sent' ? (
-              <a href={`/talk?thread=${encodeURIComponent(v.thread)}`} style={{ ...mono, fontSize: '12px', color: C.dim, whiteSpace: 'nowrap' }}>{v.text}</a>
+              <a href={`/talk?thread=${encodeURIComponent(v.thread)}`} style={{ ...mono, fontSize: '12px', color: C.dim, marginLeft: 'auto' }}>{v.text}</a>
             ) : (
-              <button onClick={() => go(s)} disabled={v.phase === 'sending'} title={`sends this to the ${s.system} thread`}
-                style={{ ...mono, fontSize: '12px', padding: '4px 12px', borderRadius: '14px', cursor: 'pointer', border: `1px solid ${C.gold}`, backgroundColor: 'transparent', color: C.gold, whiteSpace: 'nowrap' }}>
+              <button onClick={() => go(s)} disabled={v.phase === 'sending'} title={`sends this to the ${s.system} thread`} data-steer-send="1"
+                style={{ ...mono, fontSize: '12px', padding: '4px 12px', marginLeft: 'auto', flexShrink: 0, borderRadius: '14px', cursor: 'pointer', border: `1px solid ${C.gold}`, backgroundColor: 'transparent', color: C.gold, whiteSpace: 'nowrap' }}>
                 {v.phase === 'sending' ? 'sending' : 'send'}
               </button>
             )}
-            {v.phase === 'err' ? <span role="status" style={{ fontSize: '12px', color: '#d08a7a' }}>{v.text}</span> : null}
+            {v.phase === 'err' ? <span role="status" style={{ flex: '1 1 100%', minWidth: 0, fontSize: '12px', color: '#d08a7a', overflowWrap: 'anywhere' }}>{v.text}</span> : null}
           </div>
         )
       })}
