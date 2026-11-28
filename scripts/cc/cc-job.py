@@ -5,8 +5,10 @@ Installed as ~/.local/bin/cc-job for the bridge user. Standard library only. The
 passes CC_PORT, CC_BASE and CC_ASK_TOKEN in the reasoner's environment, and since 2026-10-11
 CC_THREAD_ID and CC_RUN_ID, so a job knows which conversation started it.
 
-    cc-job run [-C <dir>] [-t "<title>"] -- '<command>'   start; prints the job id
-                                    (one quoted string keeps &&, |, > and quotes intact)
+    cc-job run [-C <dir>] [-t "<title>"] [-s <system>] -- '<command>'   start; prints the job id
+                                    (one quoted string keeps &&, |, > and quotes intact); -s files the job
+                                    under its system (a registry id, e.g. hbar.media or world) so the
+                                    board never guesses it from the title's tag or the brief (2026-11-28)
     cc-job status <id>        state, exit code, last lines of the log
     cc-job tail <id> [n]      last n bytes of the log (default 4000)
     cc-job list               recent jobs
@@ -149,10 +151,14 @@ def main(argv: list[str]) -> int:
         return cc_campaign.main(rest, start=start, get=lambda jid: _call("GET", f"/jobs/{jid}"))
     try:
         if cmd == "run":
-            cwd, title = None, ""
-            while rest and rest[0] in ("-C", "-t"):
+            cwd, title, system = None, "", ""
+            while rest and rest[0] in ("-C", "-t", "-s"):
+                if len(rest) < 2:
+                    print(f"cc-job run: {rest[0]} needs a value"); return 2
                 if rest[0] == "-C":
                     cwd = rest[1]
+                elif rest[0] == "-s":
+                    system = rest[1].strip()
                 else:
                     title = rest[1]
                 rest = rest[2:]
@@ -166,13 +172,17 @@ def main(argv: list[str]) -> int:
             # CC_RUN_ID into the reasoner's environment, and the Bash tool passes them on. The tile
             # for the finished job then lands in that conversation only; "unknown" keeps it off
             # every conversation (the board still lists it).
-            d = _call("POST", "/jobs/start", {"command": command, "cwd": cwd, "title": title,
-                                              "thread": os.environ.get("CC_THREAD_ID", "").strip() or "unknown",
-                                              "run": os.environ.get("CC_RUN_ID", "").strip() or None})
+            body = {"command": command, "cwd": cwd, "title": title,
+                    "thread": os.environ.get("CC_THREAD_ID", "").strip() or "unknown",
+                    "run": os.environ.get("CC_RUN_ID", "").strip() or None}
+            if system:
+                body["system"] = system
+            d = _call("POST", "/jobs/start", body)
             if d.get("error"):
                 # The kill switch (2026-10-25): the bridge says HALT: <reason>; print it as it is.
                 print(d["error"] if str(d["error"]).startswith("HALT") else "refused: " + str(d["error"])); return 1
-            print(f"started {d['id']} (log {d['log']}); check with: cc-job status {d['id']}"); return 0
+            filed = f", filed under {d['system']}" if d.get("system") else ""
+            print(f"started {d['id']} (log {d['log']}{filed}); check with: cc-job status {d['id']}"); return 0
         if cmd == "status" and rest:
             d = _call("GET", f"/jobs/{rest[0]}")
             if not d or d.get("error"):

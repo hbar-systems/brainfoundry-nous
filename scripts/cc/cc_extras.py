@@ -1035,8 +1035,22 @@ class Jobs:
                 rec = dict(rec, thread=str(t))
         return rec
 
-    def start(self, command: str, cwd: str | None, title: str = "", thread: str | None = None, run: str | None = None) -> dict:
+    # A job's own system (SEQ-1113, 2026-11-28): `cc-job run -s <system>` files the job itself, so the board stops
+    # guessing it from the title's tag or the brief. A registry-id-shaped word or nothing; the board still checks it
+    # against the registry (cc_systems._jobs), so an unknown word falls back to the old filing.
+    SYSTEM = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+
+    @classmethod
+    def system_of(cls, system) -> str | None:
+        s = str(system or "").strip().lower()
+        return s if cls.SYSTEM.match(s) else None
+
+    def start(self, command: str, cwd: str | None, title: str = "", thread: str | None = None, run: str | None = None,
+              system: str | None = None) -> dict:
         command = (command or "").strip()
+        if system not in (None, "") and self.system_of(system) is None:
+            return {"error": f"not a system name: {str(system)[:60]!r} (a registry id such as hbar.media or world)"}
+        system = self.system_of(system)
         if not command:
             return {"error": "empty command"}
         if re.search(r"(^|[\s;&|(])sudo(\s|$)", command):
@@ -1087,7 +1101,8 @@ class Jobs:
                 return {"error": "could not create the job log: every next name is taken"}
             log = self._log_path(jid)
             lf = os.fdopen(lfd, "ab")
-            lf.write(f"# {jid} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} in {wd or os.getcwd()}\n# {command}\n".encode())
+            lf.write(f"# {jid} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} in {wd or os.getcwd()}\n# {command}\n".encode()
+                     + (f"# system: {system}\n".encode() if system else b""))
             lf.flush()
             try:
                 proc = subprocess.Popen(self.wrap(self.shell(run_cmd, self._rc_path(jid))), cwd=str(wd) if wd else None, env=self.env_fn(),
@@ -1098,6 +1113,8 @@ class Jobs:
             rec = {"id": jid, "title": (title or command)[:120], "command": command[:1000], "cwd": str(wd) if wd else None,
                    "pid": proc.pid, "started": int(time.time()), "ended": None, "rc": None, "log": str(log),
                    "thread": thread if self.known(thread) else self.UNKNOWN, "run": run}
+            if system:
+                rec["system"] = system
             redir = job_redirect(command, self.out)
             if redir is not None:
                 rec["out_file"] = str(redir)

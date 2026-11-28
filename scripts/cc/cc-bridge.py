@@ -824,7 +824,8 @@ if WORLD_DIR and SAME_ROOT:
 if BOX_ENABLED:
     SYSTEM += (
         " Long work: a command that may run longer than a few minutes (renders, separations, installs, test suites) "
-        "is started with `cc-job run -C <dir> -t \"<title>\" -- '<command>'` (the command as ONE single-quoted string, so && | > and quotes survive); it runs on after your turn ends, the "
+        "is started with `cc-job run -C <dir> -t \"<title>\" -s <system> -- '<command>'` (the command as ONE single-quoted string, so && | > and quotes survive; "
+        "-s is the registry id of the system the work belongs to, e.g. hbar.media, or world for cross-system work, so the board files it without guessing); it runs on after your turn ends, the "
         "person sees it on the page, and you check it later with `cc-job status <id>`. Say the job id. Never wrap "
         "sudo in a job. Tasks: when the person asks you to remember to do something, or a piece of work leaves "
         "something only they can do, add it to their task list (the /tasks page) with `cc-job task add \"<one line>\" "
@@ -7728,7 +7729,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(409, {"error": why})
                 return
             d = JOBS.start(str(req.get("command", "")), req.get("cwd") or None, str(req.get("title", "")),
-                           thread=str(req.get("thread") or ""), run=str(req.get("run") or ""))
+                           thread=str(req.get("thread") or ""), run=str(req.get("run") or ""),
+                           system=str(req.get("system") or "") or None)
             print(f"job {'started ' + d['id'] if d.get('id') else 'refused: ' + str(d.get('error'))}", flush=True)
             self._send(200 if d.get("id") else 400, d)
             return
