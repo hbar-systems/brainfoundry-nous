@@ -354,3 +354,74 @@ def test_bridge_temporary_page_key_gets_a_clear_reply(monkeypatch, tmp_path):
     assert st == 404 and "never saved" in d["reply"]
     st, d = m._turn_inner("hello", thread="0000-not-a-thread", new=False)
     assert st == 404 and "not on this box" in d["reply"]
+
+
+# ------------------------------------------------ the owner's switch (CODEX-SWITCH-1, 2026-11-28) ----
+def _clean_env(monkeypatch):
+    # the switch writes os.environ itself; registering both keys here makes monkeypatch undo it
+    monkeypatch.setenv("CC_CODEX_WRITE", "")
+    monkeypatch.setenv("CC_CODEX_WRITE_SANDBOX", "")
+    monkeypatch.delenv("CC_CODEX_WRITE")
+    monkeypatch.delenv("CC_CODEX_WRITE_SANDBOX")
+
+
+def test_switch_refused_without_the_box_gate(monkeypatch, tmp_path):
+    _clean_env(monkeypatch)
+    m = _tc()._load(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "BOX_ENABLED", False)
+    code, body = m._codex_write_set(True)
+    assert code == 409 and not body["ok"] and not m.CODEX_WRITE
+    assert not m.ENV_FILE.exists() or "CC_CODEX_WRITE" not in m.ENV_FILE.read_text()
+    assert m._codex_status(fresh=True)["write"]["switchable"] is False
+
+
+def test_switch_on_writes_env_and_runs_the_gate(monkeypatch, tmp_path):
+    _clean_env(monkeypatch)
+    m = _tc()._load(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "BOX_ENABLED", True)
+    monkeypatch.setattr(m, "GATE", object())
+    checks = []
+    def passed():
+        checks.append(m.CODEX_WRITE)
+        return (True, "trusted") if m.CODEX_WRITE else (False, "off (CC_CODEX_WRITE is not 1)")
+    monkeypatch.setattr(m, "_codex_gate_check", passed)
+    code, body = m._codex_write_set(True, "off")
+    assert code == 200 and body["ok"] and checks == [True]
+    env = m.ENV_FILE.read_text()
+    assert "CC_CODEX_WRITE=1\n" in env and "CC_CODEX_WRITE_SANDBOX=off\n" in env
+    assert oct(m.ENV_FILE.stat().st_mode & 0o777) == "0o600"
+    w = body["codex"]["write"]
+    assert w == {"asked": True, "on": True, "why": "trusted", "sandbox": "danger-full-access", "switchable": True}
+    assert not m._seat_read_only("codex")
+    code, body = m._codex_write_set(False)
+    assert code == 200 and not m.CODEX_WRITE and m._seat_read_only("codex")
+    env = m.ENV_FILE.read_text()
+    assert "CC_CODEX_WRITE=" not in env and "CC_CODEX_WRITE_SANDBOX=off" in env
+    assert body["codex"]["write"]["asked"] is False and body["codex"]["write"]["on"] is False
+
+
+def test_switch_on_with_a_failing_gate_stays_read_only(monkeypatch, tmp_path):
+    _clean_env(monkeypatch)
+    m = _tc()._load(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "BOX_ENABLED", True)
+    monkeypatch.setattr(m, "GATE", object())
+    monkeypatch.setattr(m, "_codex_gate_check", lambda: (False, "Codex does not list the card hook"))
+    code, body = m._codex_write_set(True)
+    w = body["codex"]["write"]
+    assert code == 200 and w["asked"] and not w["on"] and "card hook" in w["why"]
+    assert m._seat_read_only("codex")
+
+
+def test_switch_rejects_an_unknown_sandbox(monkeypatch, tmp_path):
+    _clean_env(monkeypatch)
+    m = _tc()._load(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "BOX_ENABLED", True)
+    monkeypatch.setattr(m, "GATE", object())
+    code, body = m._codex_write_set(True, "danger-full-access")
+    assert code == 400 and not m.CODEX_WRITE
+
+
+def test_switch_route_needs_the_operator(monkeypatch, tmp_path):
+    src = (Path(__file__).resolve().parents[1] / "scripts" / "cc" / "cc-bridge.py").read_text()
+    exempt = src[src.index('if route not in ("/ask"'):].split("\n", 1)[0]
+    assert "/codex/write" not in exempt and 'route == "/codex/write"' in src

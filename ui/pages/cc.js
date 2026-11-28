@@ -590,7 +590,45 @@ function codexWords(cx) {
 // health.local.line, read from configuration only (no live probe on the health poll).
 const SEATS = ['claude', 'codex', 'local']
 const seatName = (s, local) => s === 'codex' ? 'Codex (read-only)' : s === 'local' ? ((local && local.label) || 'Local (read-only)') : 'Claude'
-function SeatLine({ seat, onPick, codex, local, onOpenPane, onRecheck }) {
+// The Codex write switch (CODEX-SWITCH-1, 2026-11-28, court d-261113-893a): the owner turns the seat's gated
+// write mode on and off here instead of an env edit (11-07: two fix scripts wrote nothing). On, every Codex edit
+// and command still passes the card hook; the bridge runs the gate check at once and says why when it refuses.
+// "sandbox off" is for kernels where Codex's own sandbox cannot start (Ubuntu 24.04): the cards alone, as Claude.
+function CodexWrite({ codex, onChanged }) {
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const w = codex && codex.write
+  if (!w || !w.switchable || !codex.installed) return null
+  const send = (body) => {
+    if (busy) return
+    setBusy(true); setMsg(body.on ? 'checking the gate...' : '')
+    fetch('/cc/codex/write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(r => r.json()).then(d => {
+        if (!d.ok) setMsg(d.error || 'not changed')
+        else { setMsg(''); onChanged && onChanged(d.codex) }
+      }).catch(() => setMsg('the bridge did not answer')).finally(() => setBusy(false))
+  }
+  const lbl = { ...mono, fontSize: '10px', color: C.faint, letterSpacing: '0.08em', textTransform: 'uppercase' }
+  const noSandbox = w.sandbox === 'danger-full-access'
+  return (
+    <span data-codex-write="1" style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
+      <span style={lbl}>codex writes</span>
+      <Chip on={!w.asked} onClick={() => w.asked && send({ on: false })} title="Codex reads files and runs read-only commands, never writes">off</Chip>
+      <Chip on={!!w.asked} onClick={() => !w.asked && send({ on: true })} title="Codex edits and runs commands like Claude; each one passes your Allow (the cards and posture of this box)">on</Chip>
+      {w.asked ? <>
+        <span style={lbl}>sandbox</span>
+        <Chip on={!noSandbox} onClick={() => noSandbox && send({ on: true, sandbox: 'workspace-write' })} title="Codex's own sandbox under the cards (the default); on Ubuntu 24.04 it cannot start and every command fails">on</Chip>
+        <Chip on={noSandbox} onClick={() => !noSandbox && send({ on: true, sandbox: 'off' })} title="no Codex sandbox: the cards alone, as on the Claude seat">off</Chip>
+      </> : null}
+      {busy || msg || (w.asked && !w.on) ? (
+        <span style={{ ...mono, fontSize: '10px', color: msg && !busy ? '#d08a7a' : (w.asked && !w.on && !busy) ? '#d08a7a' : C.faint }}>
+          {busy ? (msg || 'switching...') : msg || ('refused, read-only: ' + w.why)}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+function SeatLine({ seat, onPick, codex, local, onOpenPane, onRecheck, onCodex }) {
   const lbl = { ...mono, fontSize: '10px', color: C.faint, letterSpacing: '0.08em', textTransform: 'uppercase' }
   const ready = !!(codex && codex.installed && codex.signedIn)
   const localOn = !!(local && local.configured)
@@ -609,6 +647,7 @@ function SeatLine({ seat, onPick, codex, local, onOpenPane, onRecheck }) {
           {' '}· <a onClick={onRecheck} title="read the Codex status again" style={{ color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>recheck</a>
         </span>
       ) : null}
+      <CodexWrite codex={codex} onChanged={onCodex} />
       {localOn || seat === 'local' ? (
         <>
           <Chip on={seat === 'local'} onClick={() => onPick('local')}
@@ -3877,7 +3916,7 @@ function CC() {
               posture={health && health.box ? (health.posture || 'cards') : null} setPosture={setPosture}
               small={!!paneMode && String(paneMode).startsWith('sys-') && !paneBig}
               extra={<span style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap' }}>
-                <SeatLine seat={seat} onPick={pickSeat} codex={health && health.codex} local={health && health.local} onOpenPane={openPane} onRecheck={() => { recheckCodex(); loadHealth(true) }} />
+                <SeatLine seat={seat} onPick={pickSeat} codex={health && health.codex} local={health && health.local} onOpenPane={openPane} onRecheck={() => { recheckCodex(); loadHealth(true) }} onCodex={(cx) => { if (cx) setHealth(h => (h ? { ...h, codex: cx } : h)) }} />
                 <Chip on={!!look.learn} onClick={() => setLook(look.learn ? (({ learn, ...r }) => r)(look) : { ...look, learn: true })}
                   title="learning mode: bold phrases and code terms get a 'learn' door with a mini lesson (one small side call each, nothing posted here)">learn {look.learn ? 'on' : 'off'}</Chip>
                 <Recall />

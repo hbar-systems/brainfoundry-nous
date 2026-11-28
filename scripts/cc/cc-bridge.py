@@ -31,6 +31,7 @@ Endpoints (JSON):
   GET  /cc/local/status   {"configured","reachable","model","host","mode","label","line","engine","private","chosen"}  (live GET <base>/models, 5 s)
   POST /cc/seat/private   {"on": true|false} -> {"ok","local"}: the person chooses the private brain (SEAT-3)
   GET  /cc/codex/status   {"installed","signedIn","method","mode","label"}  (?fresh=1 skips the 20 s cache)
+  POST /cc/codex/write    {"on": true|false, "sandbox"?: "workspace-write"|"off"} -> {"ok","codex","gate"}: the owner's write switch (CODEX-SWITCH-1)
   POST /cc/new            fresh thread
   GET  /cc/threads/style?brain=<id>  {"ok","style"}: one thread's look by id, archived or not, whatever the list shows (SKIN-4)
   GET  /cc/skin  POST /cc/skin {"skin"?,"font"?}  the console default skin and font, one per box (SKIN-4, cc_skin.py)
@@ -4377,11 +4378,11 @@ def _codex_status(fresh: bool = False) -> dict:
         _as_hands(argv, env), capture_output=True, text=True, timeout=t, env=env))
     if not st.get("installed"):
         st["install"] = cc_codex.install_command(MEMBER)
-    if CODEX_WRITE:
-        st["write"] = {"asked": True, "on": bool(CODEX_GATE["ok"]), "why": CODEX_GATE["why"],
-                       "sandbox": CODEX_WRITE_SANDBOX or None}
-        if CODEX_GATE["ok"]:
-            st["mode"], st["label"] = "gated", cc_codex_gate.LABEL
+    # the write switch on the owner's page (CODEX-SWITCH-1): shown wherever the box lane and the gate are on
+    st["write"] = {"asked": CODEX_WRITE, "on": bool(CODEX_WRITE and CODEX_GATE["ok"]), "why": CODEX_GATE["why"],
+                   "sandbox": CODEX_WRITE_SANDBOX or None, "switchable": bool(BOX_ENABLED and GATE is not None)}
+    if CODEX_WRITE and CODEX_GATE["ok"]:
+        st["mode"], st["label"] = "gated", cc_codex_gate.LABEL
     _codex_cache[0], _codex_cache[1] = time.time(), st
     return dict(st)
 
@@ -4503,6 +4504,31 @@ def _codex_gate_refresh() -> dict:
     if CODEX_WRITE:
         print(f"codex write mode: {'on' if ok else 'refused'}: {why}", flush=True)
     return dict(CODEX_GATE)
+
+
+def _codex_write_set(on: bool, sandbox: str | None = None) -> tuple[int, dict]:
+    """The owner's switch for the Codex seat's write mode (CODEX-SWITCH-1, 2026-11-28; court d-261113-893a).
+    Before this, CC_CODEX_WRITE and CC_CODEX_WRITE_SANDBOX were env edits only he could not make by hand
+    (11-07: two fix scripts wrote nothing). It writes the same two lines set-env.sh writes and takes effect at
+    once, no restart. Turning it on runs the full gate check now; a failed check leaves the seat read-only and
+    the reason comes back. It never loosens the gate: every edit and command still passes the card hook."""
+    global CODEX_WRITE, CODEX_WRITE_SANDBOX
+    if not (BOX_ENABLED and GATE is not None):
+        return 409, {"ok": False, "error": "the box lane or the gate is off on this brain, so there is no card to raise"}
+    if sandbox is not None and sandbox not in ("workspace-write", "off"):
+        return 400, {"ok": False, "error": "sandbox is 'workspace-write' or 'off'"}
+    if sandbox is not None:
+        _env_file_set("CC_CODEX_WRITE_SANDBOX", sandbox); os.environ["CC_CODEX_WRITE_SANDBOX"] = sandbox
+        CODEX_WRITE_SANDBOX = cc_codex_gate.SANDBOXES.get(sandbox, "")
+    if on:
+        _env_file_set("CC_CODEX_WRITE", "1"); os.environ["CC_CODEX_WRITE"] = "1"
+    else:
+        _env_file_unset("CC_CODEX_WRITE"); os.environ.pop("CC_CODEX_WRITE", None)
+    CODEX_WRITE = bool(on)
+    g = _codex_gate_refresh()
+    _codex_cache[0] = 0.0
+    print(f"codex write mode switched {'on' if on else 'off'} from the console (sandbox {sandbox or 'unchanged'})", flush=True)
+    return 200, {"ok": True, "codex": _codex_status(fresh=True), "gate": g}
 
 
 _SUDO_ANY = re.compile(r"(^|[\s;&|(`$])sudo(\s|$)")
@@ -7480,6 +7506,14 @@ class Handler(BaseHTTPRequestHandler):
             _env_file_set("CC_POSTURE", want); os.environ["CC_POSTURE"] = want
             print(f"posture set to {want}", flush=True)
             self._send(200, {"ok": True, "posture": want})
+            return
+        if route == "/codex/write":
+            # the owner's page (CODEX-SWITCH-1): {"on": true|false, "sandbox"?: "workspace-write"|"off"}; operator only
+            if not isinstance(req.get("on"), bool):
+                self._send(400, {"ok": False, "error": "on is true or false"})
+                return
+            sb = req.get("sandbox")
+            self._send(*_codex_write_set(req["on"], None if sb is None else str(sb)))
             return
         if route == "/model":
             m = str(req.get("model", "")).strip()
