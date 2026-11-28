@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { wake as wakePresses } from '../lib/presses'
 import { setConsoleTheme, setFont as setSkinFont } from '../lib/skin'
+import RolePicker from '../components/RolePicker'
 
 const API = '/api/bf'
 
@@ -1976,6 +1977,10 @@ export default function Settings() {
       <Section title="Your console" subtitle="How much of the console the menu shows, who your brain is, how it looks." defaultOpen={true}>
         <ConsolePanel />
         <UsageLogPanel />
+      </Section>
+
+      <Section title="Role" subtitle="Where your brain starts: a few apps, a home, a first task. Switch any time; nothing is lost.">
+        <div style={{ paddingTop: 14 }}><RolePicker openHome={false} /></div>
       </Section>
 
       <Section title="Spending" subtitle="What your brain has spent, and a limit you choose." defaultOpen={true}>

@@ -63,7 +63,14 @@ SHIPPED_DIR = BRAIN_APPS_DIR / "shipped"
 # Every first path word of the apps router (and of ui/lib/appLane.js APPS_ROUTER_WORDS): an app
 # with one of these ids would have its files classified as core by the console proxy, served
 # without the sandbox CSP (audit 2026-11-13).
-RESERVED_APP_IDS: set[str] = {"packs", "shipped", "installed", "list", "install"}
+RESERVED_APP_IDS: set[str] = {"packs", "shipped", "installed", "list", "install", "roles"}
+
+# Roles (2026-10-27): brain-apps/roles.json, entrances to a brain. A role names
+# packs to install, the app to open on, a few layout answers and a first task.
+# See load_roles() and the /apps/roles routes.
+ROLES_JSON = BRAIN_APPS_DIR / "roles.json"
+ROLES_SCHEMA_PATH = Path(__file__).parent / "schemas" / "brain-roles.schema.json"
+ROLE_HISTORY_CAP = 20
 
 # Built-in nav entries the brain ships with. The UI Nav renders ONLY these —
 # installed apps live behind the single `_apps` hub at /apps, which lists
@@ -114,7 +121,7 @@ if CC_ENABLED:
 
 # Routes that built-ins or the API itself occupy. Installed apps cannot use
 # any of these for their tab.route. /cc and /dashboard stay reserved either way.
-RESERVED_ROUTES: set[str] = {t["route"] for t in BUILTIN_TABS} | {"/api", "/cc", "/dashboard", "/", "/terminal", "/claude", "/files", "/guide", "/layout"}
+RESERVED_ROUTES: set[str] = {t["route"] for t in BUILTIN_TABS} | {"/api", "/cc", "/dashboard", "/", "/terminal", "/claude", "/files", "/guide", "/layout", "/roles"}
 
 
 # ---------- pydantic models ----------
@@ -820,6 +827,14 @@ def install_pack(name: str, request: Request) -> dict:
         err = next((f for f in failures if f["name"] == name), {"error": "pack not found"})
         raise HTTPException(status_code=404, detail={"error": "pack_unavailable", "name": name,
                                                      "reason": err["error"], "failures": failures})
+    results = _install_resolved(packs, request)
+    return {"name": name, "packs": results, "failures": failures}
+
+
+def _install_resolved(packs: list[dict], request: Request | None, extra=None) -> dict:
+    """Install resolved packs into installed.json and hot-mount what was new.
+    `extra(state)` may change the state before the one save (the role record).
+    Returns {pack name: record}."""
     state = _load_installed()
     results = {}
     new_entries = []
@@ -829,14 +844,129 @@ def install_pack(name: str, request: Request) -> dict:
         state.setdefault("packs", {})[pack["name"]] = rec
         results[pack["name"]] = rec
         new_entries += [a for a in state["apps"] if a["id"] not in before]
+    if extra is not None:
+        extra(state)
     _save_installed(state)
     for entry in new_entries:
+        if request is None:
+            break
         try:
             from api.apps_mount import mount_app as _mount_app
             _mount_app(request.app, entry)
         except Exception as e:
             print(f"[brain-apps] hot-mount failed for {entry['id']}: {e}", flush=True)
-    return {"name": name, "packs": results, "failures": failures}
+    return results
+
+
+# ---------- roles: entrances to a brain (2026-10-27) ----------
+
+class RoleError(ValueError):
+    """roles.json is missing, unreadable, or fails brain-roles.schema.json."""
+
+
+def load_roles() -> list[dict]:
+    """The roles this template ships, validated. Raises RoleError."""
+    try:
+        data = json.loads(ROLES_JSON.read_text())
+    except FileNotFoundError as e:
+        raise RoleError("roles.json not found") from e
+    except (OSError, ValueError) as e:
+        raise RoleError(f"roles.json unreadable: {e}") from e
+    schema = json.loads(ROLES_SCHEMA_PATH.read_text())
+    errors = sorted(Draft7Validator(schema).iter_errors(data), key=lambda e: list(e.path))
+    if errors:
+        raise RoleError("roles.json invalid: " + "; ".join(
+            f"{'/'.join(str(p) for p in e.path) or '<root>'}: {e.message}" for e in errors[:5]))
+    names = [r["name"] for r in data["roles"]]
+    if len(names) != len(set(names)):
+        raise RoleError("roles.json invalid: duplicate role name")
+    for r in data["roles"]:
+        r.setdefault("layout", {})
+        r.setdefault("missing", [])
+    return data["roles"]
+
+
+def _role_view(role: dict, installed_ids: set[str], current: str | None) -> dict:
+    """One role as the picker shows it. Available when every pack resolves and
+    the home app is in one of them; otherwise locked, with the reason."""
+    packs, failures = resolve_packs(role["packs"])
+    app_ids = []
+    for p in packs:
+        for a in p.get("apps") or []:
+            if a.get("id") and a["id"] not in app_ids:
+                app_ids.append(a["id"])
+    reason = None
+    if failures:
+        reason = "pack unavailable: " + ", ".join(f["name"] for f in failures)
+    elif role["home"] not in app_ids:
+        why = next((m["why"] for m in role["missing"] if m["id"] == role["home"]), "not in any pack")
+        reason = f"{role['home']}: {why}"
+    return {
+        "name": role["name"], "title": role["title"], "line": role["line"],
+        "packs": [p["name"] for p in packs], "apps": app_ids,
+        "to_install": [i for i in app_ids if i not in installed_ids],
+        "home": role["home"], "home_route": f"/apps/{role['home']}",
+        "layout": role["layout"], "first_task": role["first_task"], "missing": role["missing"],
+        "available": reason is None, "reason": reason, "current": role["name"] == current,
+    }
+
+
+def current_role(state: dict | None = None) -> dict | None:
+    """The role record on this brain ({name, home, at}) or None."""
+    state = _load_installed() if state is None else state
+    r = state.get("role")
+    return r if isinstance(r, dict) and r.get("name") else None
+
+
+@router.get("/roles")
+def list_roles() -> dict:
+    """The starting roles, each with its apps, what choosing it would install,
+    and whether it is available here. `current` is the role chosen, or null."""
+    try:
+        roles = load_roles()
+    except RoleError as e:
+        return {"roles": [], "current": None, "error": str(e)}
+    state = _load_installed()
+    installed_ids = {a["id"] for a in state.get("apps", [])}
+    cur = current_role(state)
+    return {"roles": [_role_view(r, installed_ids, cur and cur["name"]) for r in roles],
+            "current": cur, "history": state.get("role_history", [])}
+
+
+@router.post("/roles/{name}/choose")
+def choose_role(name: str, request: Request) -> dict:
+    """Choose (or switch to) a role: install its packs (install-if-absent, never
+    removes an app, never touches memory), record it as the current role, keep
+    the previous one in role_history. The console then applies `layout` through
+    the bridge (/cc/layout/answers, with undo) and opens `home_route`."""
+    try:
+        roles = {r["name"]: r for r in load_roles()}
+    except RoleError as e:
+        raise HTTPException(status_code=503, detail={"error": "roles_unavailable", "reason": str(e)})
+    role = roles.get(name)
+    if role is None:
+        raise HTTPException(status_code=404, detail={"error": "role_not_found", "name": name})
+    state = _load_installed()
+    view = _role_view(role, {a["id"] for a in state.get("apps", [])}, None)
+    if not view["available"]:
+        raise HTTPException(status_code=409, detail={"error": "role_locked", "name": name,
+                                                     "reason": view["reason"]})
+    packs, failures = resolve_packs(role["packs"])
+
+    def record(st: dict) -> None:
+        prev = current_role(st)
+        if prev and prev.get("name") != name:
+            hist = st.setdefault("role_history", [])
+            hist.append({"name": prev["name"], "until": _now_iso()})
+            del hist[:-ROLE_HISTORY_CAP]
+        st["role"] = {"name": name, "home": role["home"], "at": _now_iso()}
+
+    results = _install_resolved(packs, request, extra=record)
+    after = {a["id"] for a in _load_installed().get("apps", [])}
+    home_ok = role["home"] in after
+    return {"role": name, "title": role["title"], "packs": results, "failures": failures,
+            "home": role["home"], "home_route": f"/apps/{role['home']}" if home_ok else "/apps",
+            "home_installed": home_ok, "layout": role["layout"], "first_task": role["first_task"]}
 
 
 def list_shipped_names() -> list[str]:
