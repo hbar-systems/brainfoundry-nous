@@ -1120,6 +1120,43 @@ console.log(JSON.stringify({
     assert d["count"] == 4
 
 
+def test_ui_markdown_diagram_graph_and_layout():
+    # MD-DIAGRAM-1 (SEQ-1106-ec263a): one note as a relationship diagram; headings, named files, memories, links, terms
+    import json
+    out = _node(r"""
+const G = require('./mdgraph')
+const md = ['---', 'name: demo', '---', '# Plan', 'intro names `ops/a.md` and [[feedback_x]]', '## Build', 'The **push helper** runs; see [site](https://www.example.org/p).',
+  'We ask Hetzner for a box. WORKERS-1 measured it.', '### Deep', 'More from Hetzner here.', '## Ship', 'Then Hetzner again and the **push helper**.', '```', '## not a heading [[ghost]]', '```'].join('\n')
+const g = G.mdGraph(md, { path: '/w/mind/note.md' })
+const pos = G.layout(g, 1000, 700)
+const pos2 = G.layout(G.mdGraph(md, { path: '/w/mind/note.md' }), 1000, 700)
+const kinds = {}; g.nodes.forEach(n => { kinds[n.id] = n.kind })
+const inBox = Object.values(pos).every(([x, y]) => x >= 0 && x <= 1000 && y >= 0 && y <= 700)
+console.log(JSON.stringify({ title: g.title, kinds, edges: g.edges.map(e => e.a + '>' + e.b + ':' + e.kind),
+  helper: g.nodes.find(n => n.id === 't:push helper').sections, mem: g.nodes.find(n => n.id === 'm:feedback_x').target,
+  inBox, same: JSON.stringify(pos) === JSON.stringify(pos2), centre: pos.doc, near: [...G.neighbours(g, 's2')].sort(),
+  words: G.sectionText(md, 's2'), docWords: G.sectionText(md, 'doc'), firstWord: G.properNames('Hetzner said. Then we asked Hetzner.'),
+  pruned: G.mdGraph(md, { maxNodes: 4 }).nodes.length,
+  ft: [G.fileTarget('python3 scripts/jobs.py wait', '/w/ops'), G.fileTarget('b.md', '/w/ops'), G.fileTarget('run it now', '/w')] }))""")
+    d = json.loads(out)
+    assert d["title"] == "Plan"  # a sole H1 is the note itself
+    k = d["kinds"]
+    assert k["doc"] == "doc" and k["s2"] == "heading" and k["s3"] == "heading" and k["s4"] == "heading"
+    assert k["f:ops/a.md"] == "file" and k["m:feedback_x"] == "memory" and k["u:https://www.example.org/p"] == "url"
+    assert k["t:push helper"] == "term" and k["t:WORKERS-1"] == "term" and k["t:hetzner"] == "term"
+    assert "m:ghost" not in k and not any(i.startswith("s") and i not in ("s2", "s3", "s4") for i in k)  # fenced lines name nothing
+    assert "doc>s2:holds" in d["edges"] and "s2>s3:holds" in d["edges"] and "doc>m:feedback_x:names" in d["edges"]
+    assert sorted(d["helper"]) == ["s2", "s4"]  # a shared term joins the two sections
+    assert d["mem"] == "/w/mind/feedback_x.md"
+    assert d["inBox"] and d["same"] and d["centre"] == [500, 350]
+    assert "doc" in d["near"] and "s3" in d["near"] and "t:push helper" in d["near"]
+    assert d["words"].startswith("The push helper runs; see site.") and "Deep" not in d["words"]
+    assert d["docWords"].startswith("intro names ops/a.md and feedback_x")
+    assert d["firstWord"] == ["Hetzner"]  # the sentence-start capital is not a name, the mid-sentence one is
+    assert d["pruned"] == 4
+    assert d["ft"] == ["scripts/jobs.py", "/w/ops/b.md", None]
+
+
 def test_ui_spanpick_phrase_sentence_paragraph_and_mapping():
     import json
     out = _node(r"""

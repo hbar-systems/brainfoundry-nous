@@ -1,6 +1,7 @@
 import Head from 'next/head'
 import { useEffect, useRef, useState } from 'react'
 import MdView from '../components/MdView'
+import MdDiagram from '../components/MdDiagram'
 import { uploadFiles } from '../lib/bigUpload'
 
 // Files: what the reasoner made, what you gave it, and the repositories it works in,
@@ -59,6 +60,7 @@ export default function Files() {
   const deepMember = useRef(null)               // files?path=<archive>&member=<name> opens that member once listed
   // The md is the input, a visual is the output (2026-10-09): a note opens as its view, the source is one click away.
   const [mode, setMode] = useState('view')
+  const deepLook = useRef(null) // ?look=diagram opens the first note as its diagram; following a node keeps the diagram
   const [recent, setRecent] = useState([])
   // Edit and save (2026-09-28): a text file inside the world, out or in becomes a textarea; Save posts
   // it to the bridge, which refuses secrets, .git and the brain repo. A stale copy is a conflict.
@@ -130,6 +132,7 @@ export default function Files() {
     const sp = new URLSearchParams(window.location.search), q = sp.get('path')
     if (sp.get('full') === '1') setFull(true)
     if (sp.get('member')) deepMember.current = sp.get('member')
+    if (sp.get('look') === 'diagram') deepLook.current = 'diagram'
     load(q || null)
     fetch('/cc/files/recent', { cache: 'no-store' }).then(r => r.json()).then(d => setRecent(d.recent || [])).catch(() => {})
   }, [])
@@ -137,7 +140,9 @@ export default function Files() {
     fetch(raw(sel.path), { cache: 'no-store' }).then(r => r.text()).then(setText).catch(() => setText('(could not read)'))
   }
   useEffect(() => {
-    setText(null); setEditing(false); setSaveNote(null); setMode('view')
+    setText(null); setEditing(false); setSaveNote(null)
+    const look = deepLook.current; if (sel) deepLook.current = null
+    setMode(m => (sel && isMdPath(sel.path) && (m === 'diagram' || look === 'diagram') ? 'diagram' : 'view'))
     if (sel && sel.kind === 'text' && sel.size < 400000) readText()
     setArc(null); setUnfold({}); setMember(null)
     if (sel && sel.kind === 'archive') {
@@ -309,6 +314,7 @@ export default function Files() {
               {isMdPath(sel.path) && sel.kind === 'text' && !editing && (
                 <span style={{ ...mono, fontSize: '12px', display: 'inline-flex', gap: '8px', alignItems: 'baseline' }} title="the md is the input; the view is the output">
                   <a onClick={() => setMode('view')} style={{ color: mode === 'view' ? T.gold : T.dim, textDecoration: mode === 'view' ? 'none' : 'underline', cursor: 'pointer', borderBottom: mode === 'view' ? `1px solid ${T.gold}` : 0 }}>{sel.view ? 'view' : 'view (auto)'}</a>
+                  <a onClick={() => setMode('diagram')} title="the note as a relationship diagram: headings, what it names, shared terms" style={{ color: mode === 'diagram' ? T.gold : T.dim, textDecoration: mode === 'diagram' ? 'none' : 'underline', cursor: 'pointer', borderBottom: mode === 'diagram' ? `1px solid ${T.gold}` : 0 }}>diagram</a>
                   <a onClick={() => setMode('source')} style={{ color: mode === 'source' ? T.gold : T.dim, textDecoration: mode === 'source' ? 'none' : 'underline', cursor: 'pointer', borderBottom: mode === 'source' ? `1px solid ${T.gold}` : 0 }}>source</a>
                 </span>
               )}
@@ -331,7 +337,10 @@ export default function Files() {
                 ? <iframe key={sel.view} src={raw(sel.view)} title={sel.view} sandbox={VIEW_SANDBOX} allow="fullscreen" allowFullScreen style={{ flex: 1, minHeight: '70vh', border: 0, backgroundColor: '#fff' }} />
                 : (text === null ? <p style={{ color: T.dim, fontSize: '13px' }}>{sel.size >= 400000 ? 'Too large for the view; open the source or download it.' : 'reading…'}</p>
                   : <MdView key={sel.path + ':' + sel.mtime} text={text} path={sel.path} open={load} />))}
-              {sel.kind === 'text' && !(isMdPath(sel.path) && mode === 'view' && !editing) && (text === null ? <p style={{ color: T.dim, fontSize: '13px' }}>{sel.size >= 400000 ? 'Too large to show here; download it.' : 'reading…'}</p>
+              {sel.kind === 'text' && isMdPath(sel.path) && mode === 'diagram' && !editing && (text === null
+                ? <p style={{ color: T.dim, fontSize: '13px' }}>{sel.size >= 400000 ? 'Too large for the diagram; open the source or download it.' : 'reading…'}</p>
+                : <MdDiagram key={sel.path + ':' + sel.mtime} text={text} path={sel.path} open={load} />)}
+              {sel.kind === 'text' && !(isMdPath(sel.path) && (mode === 'view' || mode === 'diagram') && !editing) && (text === null ? <p style={{ color: T.dim, fontSize: '13px' }}>{sel.size >= 400000 ? 'Too large to show here; download it.' : 'reading…'}</p>
                 : editing ? <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={onKey} spellCheck={false} autoFocus
                     style={{ ...mono, fontSize: '12.5px', lineHeight: 1.5, flex: 1, minHeight: '60vh', width: '100%', boxSizing: 'border-box', resize: 'vertical', padding: '10px', color: T.ink, backgroundColor: T.card, border: `1px solid ${dirty ? T.gold : T.line}`, borderRadius: '8px', outline: 'none' }} />
                 : <pre onDoubleClick={() => { if (editable(sel.path)) startEdit() }} style={{ ...mono, fontSize: '12.5px', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: 0, color: T.ink }}>{text}</pre>)}
