@@ -184,9 +184,12 @@ def test_js_buttons_and_install_line():
         "r.buttonFor({available:false},false),"
         "r.buttonFor({available:true},false),r.buttonFor({available:true},true),"
         "r.installLine({available:true,to_install:['a','b']}),r.installLine({available:true,to_install:[]}),"
-        "r.installLine({available:false,reason:'take: no repo'})]))")
+        "r.installLine({available:false,reason:'take: no repo'}),"
+        "r.buttonFor({current:true,available:true,to_install:['science-experiment']},true)]))")
     assert out[0] == {"label": "Your role", "enabled": False}
     assert out[1]["enabled"] is False
     assert out[2]["label"] == "Start here" and out[3]["label"] == "Switch to this"
     assert out[4] == "Installs 2 apps: a, b. Nothing is removed."
     assert out[5].startswith("Everything") and out[6] == "take: no repo"
+    # the chosen role whose home app failed to install can be pressed again
+    assert out[7] == {"label": "Finish installing", "enabled": True}

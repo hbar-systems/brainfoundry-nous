@@ -3565,7 +3565,7 @@ function CC() {
       // Any size (VIDEO-DOOR-1 2026-11-24): up to 50 MB in one request as before, bigger files in 8 MB
       // resumable pieces with one progress line "412 of 640 MB" (ui/lib/bigUpload.js).
       setDraft(''); setFiles([]); setAttaching(sending.length)
-      const restore = () => { setDraft(d0 => d0 || keptDraft); setFiles(f0 => [...sending, ...f0]); if (quoted.length) setQuotes(q0 => (q0.length ? q0 : quoted)) }
+      const restore = () => { setDraft(d0 => d0 || keptDraft); setFiles(f0 => [...sending, ...f0]); if (quoted.length) setQuotes(q0 => [...quoted, ...q0.filter(q => !quoted.some(x => x.text === q.text))].slice(0, QUOTE_MAX)) }   // also chips added during the upload (D74 read)
       let saved = []
       try {
         const d = await uploadFiles(sending, setAttachProg)

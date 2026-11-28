@@ -19,7 +19,8 @@ function mergeAnswers(current, roleLayout) {
 
 // What the role's button says, and whether it can be pressed.
 function buttonFor(role, hasRole) {
-  if (role.current) return { label: 'Your role', enabled: false }
+  // a chosen role whose apps did not all install (a failed clone) can be pressed again (D74 read, SEQ-1122-eed7cb)
+  if (role.current) return role.available && role.to_install && role.to_install.length ? { label: 'Finish installing', enabled: true } : { label: 'Your role', enabled: false }
   if (!role.available) return { label: 'Not ready yet', enabled: false }
   return { label: hasRole ? 'Switch to this' : 'Start here', enabled: true }
 }

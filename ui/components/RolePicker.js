@@ -32,7 +32,8 @@ export default function RolePicker({ openHome = true }) {
   const [msg, setMsg] = useState('')
 
   const load = () => fetch(`${API}/apps/roles`, { cache: 'no-store' })
-    .then(r => (r.ok ? r.json() : null)).catch(() => null).then(setD)
+    .then(r => (r.ok ? r.json() : { roles: [], error: `The roles could not be read (${r.status}).` }))
+    .catch(() => ({ roles: [], error: 'The roles could not be read: the brain did not answer.' })).then(setD)   // never 'reading' forever (SEQ-1122-eed7cb)
   useEffect(() => { load() }, [])
 
   const choose = async (role) => {
@@ -46,6 +47,8 @@ export default function RolePicker({ openHome = true }) {
       setMsg(`${j.title}: ${failed.length ? `${failed.length} app(s) did not install; ` : ''}${lay}.`)
       if (openHome && j.home_route) router.push(j.home_route)
       else load()
+    } catch (e) {
+      setMsg(`${role.title}: the brain did not answer; it may have installed part of it. Reload this page to see.`); load()
     } finally { setBusy('') }
   }
 
