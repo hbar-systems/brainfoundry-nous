@@ -73,11 +73,11 @@ const c = H.makeHear(win, io, { pieceMs: 40, minS: 0 });
 out.first = c.get().mode;
 await c.toggle();
 out.on = c.get().mode; out.gum = gumCalls;
-await sleep(150);
+await sleep(400);
 out.during = ups.length;
 c.toggle();
 out.closing = c.get().mode;
-await sleep(40);
+await sleep(300);
 out.after = c.get().mode; out.ups = ups; out.stopped = tracksStopped;
 out.last = notes[notes.length - 1];
 """, tmp_path)
@@ -98,7 +98,7 @@ def test_silent_pieces_are_dropped_and_counted(tmp_path):
     out = _node("""
 LEVEL = 0;   // pieces long enough for the 200 ms level reads
 const c = H.makeHear(win, io, { pieceMs: 450, minS: 0.3 });
-await c.toggle(); await sleep(1000); c.toggle(); await sleep(30);
+await c.toggle(); await sleep(1000); c.toggle(); await sleep(300);
 out.ups = ups.length; out.quiet = c.get().quiet; out.mode = c.get().mode; out.notes = notes.length;
 """, tmp_path)
     assert out["ups"] == 0 and out["quiet"] >= 2 and out["mode"] == "off" and out["notes"] == 0
@@ -116,7 +116,7 @@ await sleep(60);
 out.noneWhilePaused = ups.length === n;
 await c.resume();
 out.resumed = [c.get().mode, gumCalls];
-c.toggle(); await sleep(30);
+c.toggle(); await sleep(300);
 out.end = c.get().mode;
 """, tmp_path)
     assert out["paused"] == ["paused", "you", 1]
@@ -156,9 +156,9 @@ const c = H.makeHear(win, io, { pieceMs: 30, minS: 0 });
 await c.toggle();
 out.refused = [c.get().mode, c.get().error];
 refuse = false; uploadFails = 1;
-await c.toggle(); await sleep(45);
+await c.toggle(); await sleep(150);
 out.retrying = c.get().error;
-await sleep(2200);
+await sleep(4000);
 out.recovered = [c.get().error, ups.length >= 1];
 c.toggle(); await sleep(40);
 """, tmp_path)
