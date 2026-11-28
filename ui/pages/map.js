@@ -174,7 +174,9 @@ export default function MapPage() {
   const [actions, setActions] = useState(null)
   const [tasks, setTasks] = useState(null)
   const [sel, setSel] = useState(null)
-  const [now, setNow] = useState(Date.now())
+  // 0 until the browser mounts: the server's clock and time zone differ from the browser's, and any
+  // time printed in the first render made React throw 425/418/423 on load (9 console errors, SEQ-1124-7d3278)
+  const [now, setNow] = useState(0)
   const [win, setWin] = useState(3600)
   const [busy, setBusy] = useState(null)
   const [note, setNote] = useState(null)
@@ -197,7 +199,7 @@ export default function MapPage() {
     return () => { stop(); document.removeEventListener('visibilitychange', onVis) }
   }, [])
   // the bars grow between two readings of the board
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  useEffect(() => { setNow(Date.now()); const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
 
   const winMs = win * 1000
   const from = now - winMs
@@ -216,7 +218,7 @@ export default function MapPage() {
 
   const ticks = []
   const step = win <= 3600 ? 10 * 60e3 : win <= 6 * 3600 ? 3600e3 : 4 * 3600e3
-  for (let t = Math.ceil(from / step) * step; t <= now; t += step) ticks.push(t)
+  if (now) for (let t = Math.ceil(from / step) * step; t <= now; t += step) ticks.push(t)
 
   const decide = async (id, action) => {
     setBusy(id); setNote(null)
