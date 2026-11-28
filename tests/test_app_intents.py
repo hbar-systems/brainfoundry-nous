@@ -24,19 +24,20 @@ const status = %(status)d
 const fetch = (url, init) => { calls.push({ url, method: (init && init.method) || 'GET', body: init && typeof init.body === 'string' ? JSON.parse(init.body) : null }); return Promise.resolve({ status, ok: status < 400, json: () => Promise.resolve(body) }) }
 const nav = []
 const chat = []
-const b = makeBridge({ appInfo: %(app)s, fetch, ls: null, brainName: 'x', theme: () => ({ tokens: { '--bg': '#000' } }), navigate: r => nav.push(r), toChat: c => { chat.push(c); return 'console' } })
+const b = makeBridge({ appInfo: %(app)s, fetch, ls: null, brainName: 'x', theme: () => (%(theme)s), navigate: r => nav.push(r), toChat: c => { chat.push(c); return 'console' } })
 b.handleIntent({ type: %(type)s, payload: %(payload)s, request_id: '1' }).then(r => console.log(JSON.stringify({ r, calls, nav, chat })))
 """
 
 
-def run(type_, payload=None, perms=(), layers=(), body=None, status=200):
+def run(type_, payload=None, perms=(), layers=(), body=None, status=200, theme=None):
     node = shutil.which("node")
     if not node:
         pytest.skip("node not installed")
     app = {"id": "today", "name": "Today", "version": "0.1.0", "permissions": list(perms),
            "requires_layers": [{"layer": l, "mode": m} for l, m in layers]}
     src = HARNESS % {"body": json.dumps(body or {}), "status": status, "app": json.dumps(app),
-                     "type": json.dumps(type_), "payload": json.dumps(payload or {})}
+                     "type": json.dumps(type_), "payload": json.dumps(payload or {}),
+                     "theme": json.dumps(theme if theme is not None else {"tokens": {"--bg": "#000"}})}
     r = subprocess.run([node, "-e", src], capture_output=True, text=True, cwd=str(LIB), timeout=30)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout.strip().splitlines()[-1])
@@ -135,6 +136,16 @@ def test_ui_open_only_console_screens(route, ok):
 def test_meta_theme_needs_no_permission():
     out = run("meta.theme")
     assert out["r"]["result"]["tokens"]["--bg"] == "#000"
+    assert out["r"]["result"]["lang"] == "en"
+
+
+# ---- meta.theme carries the console language (2026-11-28, SEQ-1123-394d8a) ----
+@pytest.mark.parametrize("lang,want", [("rue", "rue"), ("sk", "sk"), ("en", "en"), ("EN", "en"),
+                                       ("<script>", "en"), ("", "en"), (None, "en"), (7, "en")])
+def test_meta_theme_carries_console_lang(lang, want):
+    out = run("meta.theme", theme={"tokens": {"--bg": "#111"}, "theme": "dark", "font": None, "lang": lang})
+    r = out["r"]["result"]
+    assert r["lang"] == want and r["tokens"]["--bg"] == "#111" and r["theme"] == "dark" and out["calls"] == []
 
 
 # ---- chat.ask (2026-11-21, MEMBERS -> SYSTEM): text into the main conversation ----

@@ -47,8 +47,10 @@
 // Added 2026-10-22 for the base shelf (toolbox, clip, today, people, weekly-review). Each is gated
 // by one manifest permission; the host calls the brain with the owner key, the iframe sees only the
 // result. External content (pages, mail, calendar) comes back marked trust: 'untrusted'.
-//   meta.theme        -> { tokens: { '--bg': ..., ... }, theme, font }  (no permission). The host
-//                        also posts { type: 'bf.theme', tokens, ... } to the frame when the skin changes.
+//   meta.theme        -> { tokens: { '--bg': ..., ... }, theme, font, lang }  (no permission). The host
+//                        also posts { type: 'bf.theme', tokens, ..., lang } to the frame when the skin or
+//                        the console language changes. lang is the console language (GET /cc/layout lang:
+//                        en ru sk de el rue ...), 'en' when unset (2026-11-28, SEQ-1123-394d8a).
 //   ui.open           -> { route }  opens a console screen (/files, /tasks, /chat, /cc, /graph,
 //                        /upload, /apps/<id>, with an optional ?query). No permission; no other URL.
 //   memory.search     -> { query, limit? (<=20) }  permission 'memory.read'; searches only the
@@ -366,8 +368,11 @@ function makeBridge({ appInfo, fetch, ls, brainName, theme, navigate, toChat }) 
     const clampInt = (v, lo, hi, d) => (Number.isInteger(v) ? Math.max(lo, Math.min(hi, v)) : d)
 
     if (type === 'meta.theme') {
-      const t = typeof theme === 'function' ? theme() : null
-      return Promise.resolve({ ok: true, result: t || { tokens: {} } })
+      const t = (typeof theme === 'function' ? theme() : null) || { tokens: {} }
+      // lang: the console language (GET /cc/layout lang), which the sandboxed app cannot read itself; a short
+      // lowercase code, 'en' for anything else (SEQ-1123-394d8a).
+      const lang = typeof t.lang === 'string' && /^[a-z]{2,3}$/.test(t.lang) ? t.lang : 'en'
+      return Promise.resolve({ ok: true, result: { ...t, lang } })
     }
     if (type === 'ui.open') {
       const route = String(payload.route || '')

@@ -2,6 +2,7 @@ import { useRouter } from 'next/router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { makeBridge, acceptMessage, seedName } from '../../lib/appBridge'
 import { APP_SANDBOX } from '../../lib/appLane'
+import useConsoleLang from '../../lib/useConsoleLang'
 
 // Iframe host shell for installed brain apps.
 //
@@ -27,17 +28,20 @@ import { APP_SANDBOX } from '../../lib/appLane'
 // Created: 2026-05-08
 
 // The skin tokens an app may read (meta.theme, and the bf.theme push when the skin changes).
+// meta.theme also carries the console language (2026-11-28, SEQ-1123-394d8a): the app runs in an opaque
+// origin and cannot read GET /cc/layout itself, so the host passes its lang ('en' until the bridge answers).
 const THEME_TOKENS = ['--bg', '--surface', '--surface2', '--text', '--text-dim', '--muted', '--accent',
   '--border', '--user-bg', '--user-text', '--assistant-bg', '--assistant-text', '--code-bg', '--code-fg',
   '--font-body', '--font-display', '--font-mono']
 
-function readTheme() {
-  if (typeof window === 'undefined') return { tokens: {} }
+function readTheme(raw) {
+  const lang = typeof raw === 'string' && /^[a-z]{2,3}$/.test(raw) ? raw : 'en'
+  if (typeof window === 'undefined') return { tokens: {}, lang }
   const root = document.documentElement
   const cs = getComputedStyle(root)
   const tokens = {}
   for (const t of THEME_TOKENS) { const v = cs.getPropertyValue(t).trim(); if (v) tokens[t] = v }
-  return { tokens, theme: root.dataset.theme || null, font: root.dataset.font || null }
+  return { tokens, theme: root.dataset.theme || null, font: root.dataset.font || null, lang }
 }
 
 export default function AppHost() {
@@ -47,6 +51,10 @@ export default function AppHost() {
   const [appInfo, setAppInfo] = useState(null)
   const [error, setError] = useState(null)
   const iframeRef = useRef(null)
+  const lang = useConsoleLang()
+  const langRef = useRef(lang)
+  langRef.current = lang
+  const pushRef = useRef(null)
 
   // Look up the app by id once we have it from the router.
   useEffect(() => {
@@ -76,7 +84,7 @@ export default function AppHost() {
       fetch: (...a) => window.fetch(...a),
       ls,
       brainName: process.env.NEXT_PUBLIC_BRAIN_NAME || 'brain',
-      theme: readTheme,
+      theme: () => readTheme(langRef.current),
       navigate: (route) => router.push(route),
       // chat.ask (2026-11-21): beside the conversation (the pane is a same-origin frame of /cc) the text
       // goes to the main chat through the console's own cc-ask / cc-send messages; opened on its own,
@@ -116,13 +124,14 @@ export default function AppHost() {
     // Skin changes (Settings, the layout file) reach the app as a bf.theme message.
     let last = ''
     const pushTheme = () => {
-      const t = readTheme()
+      const t = readTheme(langRef.current)
       const s = JSON.stringify(t)
       if (s === last) return
       last = s
       const frame = iframeRef.current && iframeRef.current.contentWindow
       try { if (frame) frame.postMessage({ type: 'bf.theme', ...t }, '*') } catch (_) { /* frame gone */ }
     }
+    pushRef.current = pushTheme
     const obs = new MutationObserver(pushTheme)
     obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-font', 'style'] })
     const el = iframeRef.current
@@ -131,10 +140,14 @@ export default function AppHost() {
 
     return () => {
       window.removeEventListener('message', onMessage)
+      pushRef.current = null
       obs.disconnect()
       if (el) el.removeEventListener('load', onLoad)
     }
   }, [lane])
+
+  // The console language arrives after the first paint (GET /cc/layout); an app already loaded hears it as bf.theme.
+  useEffect(() => { if (pushRef.current) pushRef.current() }, [lang])
 
   if (error) {
     return (

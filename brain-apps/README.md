@@ -44,7 +44,7 @@ enforcement at the brain API is the durable gate.
 | `memory.write` | `memory.write` + `requires_layers` | `{ layer, content, source?, metadata?, privacy? }` | `{ id, doc_name, privacy }` |
 | `llm.complete` | `llm.invoke` + `requires_layers` | `{ messages: [{role, content}, ...] }` | `{ text, model, sources: [...] }` |
 | `storage.set` / `storage.remove` / `storage.clear` | — (the app's own store only) | `{ key, value }` / `{ key }` / `{}` | `{ saved: true }`; sent for you by the `localStorage` shim |
-| `meta.theme` | — | — | `{ tokens, theme, font }`: the console skin; the host also posts `bf.theme` on change (2026-10-22) |
+| `meta.theme` | — | — | `{ tokens, theme, font, lang }`: the console skin and the console language (`lang` from `GET /cc/layout`, `en` when unset, 2026-11-28); the host also posts `bf.theme` when either changes (2026-10-22) |
 | `ui.open` | — | `{ route }` | opens `/files`, `/tasks`, `/chat`, `/cc`, `/talk`, `/graph`, `/upload` or `/apps/<id>` (optional `?query`); nothing else |
 | `memory.search` | `memory.read` + read layers | `{ query, limit? }` (limit at most 20) | `{ results: [{ content, document_name, similarity, metadata }] }`, declared read layers, open view only |
 | `tasks.list` / `tasks.add` / `tasks.complete` | `tasks.read` / `tasks.write` | `{ include_done? }` / `{ text, due? }` / `{ id, done? }` | `{ tasks }` / `{ task }` (source `app:<id>`) / `{ ok }` |
