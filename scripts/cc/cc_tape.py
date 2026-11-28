@@ -20,6 +20,10 @@ app frames and other sites (Origin "null", Sec-Fetch-Site cross-site). A brain w
 Recording (talk-through) uses the console's own /cc/upload for the slices (they land in <in>/<date>/ as
 talk-<id>-NNNN.<ext>.part) and /cc/tape/write for inbox/talk-<id>.rec.json, the list of slices so far; the
 watcher stitches the slices when the list says done.
+
+The always-listening mic (HEAR-1, 2026-11-28, ui/lib/hear.js) does the same with whole pieces of a minute
+(in/<date>/hear-<id>-NNNN.<ext>.part) and inbox/hear-<id>.hear.json; the watcher only transcribes them, into
+transcripts/<date>.md in this folder, which the page reads back through /cc/tape/file.
 """
 from __future__ import annotations
 
@@ -40,6 +44,7 @@ WRITABLE = [
     re.compile(rf"inbox/{_NAME}\.take\.txt"),               # marker: take this uploaded file as a memo
     re.compile(rf"inbox/text-\d{{6,12}}\.txt"),             # a typed thought
     re.compile(r"inbox/talk-[A-Za-z0-9_-]{1,40}\.rec\.json"),  # a talk-through take: its slices so far
+    re.compile(r"inbox/hear-[A-Za-z0-9_-]{1,40}\.hear\.json"),  # the always-listening mic: its pieces so far (HEAR-1)
 ]
 WRITE_MAX = cc_extras.Files.WRITE_MAX
 

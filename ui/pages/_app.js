@@ -8,6 +8,7 @@ import Nav from '../components/Nav'
 import SidesFooter from '../components/SidesFooter'
 import HelpButton from '../components/HelpButton'
 import ListenStrip from '../components/ListenStrip'
+import MicSwitch from '../components/MicSwitch'
 import { watchWall } from '../lib/wallpaper'
 import { watchSkin, setLayoutLook, PREPAINT } from '../lib/skin'
 
@@ -528,6 +529,7 @@ export default function App({ Component, pageProps }) {
       {!embedded && <HelpButton />}
       {/* the radio (LISTEN-1): the console's one audio owner, top-level only, so a page or pane change never stops it */}
       {!embedded && <ListenStrip />}
+      {!embedded && <MicSwitch />}
       {updateReady && (
         <div role="status" style={{
           position: 'fixed', bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
