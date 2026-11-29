@@ -132,7 +132,7 @@ undo)
   say "undo $M's Live link"
   $SUDO rm -f "$DROP"
   if [ -z "$R" ]; then sshd_check || red "sshd -t is red after removing the drop-in: look at /etc/ssh now"; reload_sshd; fi
-  $SUDO rm -f "$KEYS" "$LINE_FILE"
+  $SUDO rm -f "$KEYS" "$LINE_FILE" "$(dirname "$LINE_FILE")/LINE.txt"
   $SUDO rm -rf "$SOCKDIR"
   if [ -z "$R" ] && id "$LU" >/dev/null 2>&1; then sudo pkill -u "$LU" sshd 2>/dev/null || true; sudo userdel -r "$LU" 2>/dev/null || sudo userdel "$LU"; fi
   say "done: no $LU, no key, no drop-in, no socket, no line"; exit 0 ;;
@@ -203,6 +203,10 @@ elif [ -n "$KT" ]; then
   [ -z "$R" ] && sudo chgrp "$G" "$LINE_FILE"
   rm -f "$KT/key" "$OUTT"
   echo "   written; the private key is now only inside it (and, after the paste, on the Mac)"
+  # the static line, no secret, for the brain to hand her ("Link my Live" on her start page reads it)
+  { echo "$(the_line)"; echo; echo "Paste it in Terminal on your Mac (it asks your console password once), with Live closed."; \
+    echo "Then in Live: Settings > Link, Tempo & MIDI > Control Surface: SystemsLive. Then: play my loop in Live."; } \
+    | put_as_hu "$(dirname "$LINE_FILE")/LINE.txt"
 else
   echo "   kept as it is ($( $SUDO test -f "$LINE_FILE" && echo there || echo 'not there: --new-key makes one'))"
 fi

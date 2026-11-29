@@ -102,6 +102,8 @@ def test_door_apply_status_undo(fake_root):
     assert "AuthorizedKeysFile /etc/ssh/live-link/testm.keys" in drop and "ForceCommand /usr/sbin/nologin" in drop
     line = fake_root / "home/testm-hands/out/live-link/join.sh"
     assert line.is_file() and (line.stat().st_mode & 0o777) == 0o640
+    txt = (line.parent / "LINE.txt").read_text()
+    assert txt.startswith("curl -fsSL -u testm ") and "PRIVATE" not in txt
     # a second apply keeps the key (the Mac's copy still links)
     r2 = sh("scripts/live-link-door.sh", "testm", "--host", "203.0.113.9", "--plugin", PLUGIN, "--apply", env=env)
     assert "kept" in r2.stdout and (fake_root / "etc/ssh/live-link/testm.keys").read_text() == keys
