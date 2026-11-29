@@ -158,7 +158,7 @@ fi
 
 # Backup .env
 if [ -f .env ]; then
-    cp .env ".env.bak-$TS"
+    install -m 600 .env ".env.bak-$TS"   # owner-only whatever the umask (FOUNDRY-1: 664 copies on a box were readable by the reasoner user)
     echo "✓ Backed up .env → .env.bak-$TS"
 fi
 
@@ -206,7 +206,7 @@ fi
 
 # Restore .env (in case it was tracked for some reason — defensive)
 if [ ! -f .env ] && [ -f ".env.bak-$TS" ]; then
-    cp ".env.bak-$TS" .env
+    install -m 600 ".env.bak-$TS" .env
     echo "✓ Restored .env from backup"
 fi
 

@@ -87,7 +87,7 @@ echo ""
 
 # Backup .env
 if [ -f .env ]; then
-    cp .env ".env.bak-revert-$TS"
+    install -m 600 .env ".env.bak-revert-$TS"   # owner-only (FOUNDRY-1)
     echo "✓ Backed up .env → .env.bak-revert-$TS"
 fi
 
