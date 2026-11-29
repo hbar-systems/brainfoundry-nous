@@ -37,6 +37,9 @@ import cc_codex
 
 MODE = cc_codex.MODE
 LABEL = "Local (read-only)"
+LABEL_GATED = "Local (gated, cards)"   # OPEN-SEAT-1 (2026-11-29): CC_LOCAL_WRITE=1 and a passing gate check
+WRITE_VAR = "CC_LOCAL_WRITE"
+SEAT_VAR = "CC_SEAT"                   # tells the card hook which seat asks; the bridge also knows it from the run
 KEY_VAR = "CC_LOCAL_API_KEY"
 PROVIDER = "local"
 PROBE_S = 5
@@ -95,6 +98,27 @@ def build_cmd(bin_path: str, cwd: str, st: dict, session_id: str | None = None) 
     if st.get("key") and any(st["key"] in a for a in cmd):
         raise cc_codex.Unsafe("the key is on the command line")
     return cmd
+
+
+def build_write_cmd(bin_path: str, cwd: str, st: dict, session_id: str | None = None,
+                    sandbox: str = "workspace-write") -> list[str]:
+    """The gated write lane (OPEN-SEAT-1, CC_LOCAL_WRITE=1): the Codex seat's gated command line
+    (cc_codex_gate.build_cmd: approval never, hooks on, the card hook before every call) plus this
+    seat's provider. Same refusals as build_cmd: loosening flags, the key on the command line."""
+    import cc_codex_gate
+    cmd = cc_codex_gate.build_cmd(bin_path, cwd, session_id, st["model"], sandbox=sandbox, extra=overrides(st["base"]))
+    if st.get("key") and any(st["key"] in a for a in cmd):
+        raise cc_codex.Unsafe("the key is on the command line")
+    return cmd
+
+
+def write_env(gate_env: dict, key: str) -> dict:
+    """The gated lane's environment: the Codex gate's names (the hook's way to the bridge), the
+    endpoint key, and the seat's name for the hook. Commands still run under inherit="core"."""
+    out = dict(gate_env)
+    out[KEY_VAR] = key or "none"
+    out[SEAT_VAR] = "local"
+    return out
 
 
 def env(base: dict, key: str) -> dict:

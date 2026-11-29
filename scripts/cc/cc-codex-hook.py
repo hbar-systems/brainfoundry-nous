@@ -27,9 +27,10 @@ def main() -> None:
     port = os.environ.get("CC_PORT", "7682")
     base = os.environ.get("CC_BASE", "/cc").rstrip("/")
     ttl = int(os.environ.get("CC_PERMIT_TTL", "900"))
+    seat = "local" if os.environ.get("CC_SEAT") == "local" else "codex"   # OPEN-SEAT-1: the Local seat's gated lane
     for tool, inp in cc_codex_gate.asks(payload if isinstance(payload, dict) else {}):
         body = json.dumps({"tool_name": tool, "tool_input": inp, "session_id": payload.get("session_id"),
-                           "seat": "codex"}).encode()
+                           "seat": seat}).encode()
         r = urllib.request.Request(f"http://127.0.0.1:{port}{base}/ask", data=body, method="POST",
                                    headers={"Content-Type": "application/json",
                                             "X-CC-Ask": os.environ.get("CC_ASK_TOKEN", "")})

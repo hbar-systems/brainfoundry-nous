@@ -56,7 +56,7 @@ _FORBIDDEN = (
 )
 # What the Codex process sees: the seat's names plus what the hook needs to reach the bridge.
 ENV_KEYS = ("HOME", "USER", "PATH", "LANG", "LC_ALL", "CODEX_HOME",
-            "CC_PORT", "CC_BASE", "CC_ASK_TOKEN", "CC_PERMIT_TTL")
+            "CC_PORT", "CC_BASE", "CC_ASK_TOKEN", "CC_PERMIT_TTL", "CC_SEAT")
 
 
 def env(base: dict) -> dict:
