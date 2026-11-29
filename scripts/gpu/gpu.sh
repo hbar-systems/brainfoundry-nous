@@ -20,8 +20,17 @@
 #   GPU_BIND        address the tunnel listens on (default 127.0.0.1)
 #   GPU_KEY_FILE    file holding the RunPod API key (default ~/.config/runpod/api-key)
 #   GPU_SSH_KEY     SSH key the pod accepts (default ~/.ssh/id_ed25519)
-#   GPU_TYPES       GPU types, preferred first (24 GB cards by default)
+#   GPU_TYPES       GPU types, preferred first (24 GB cards by default; a profile may set TYPES)
+#   GPU_API         rest | graphql (default: rest when rest.runpod.io resolves, else graphql; rp_gql.py)
 # The API key is read from its file, passed to curl on stdin, and never printed.
+#
+# A profile with ENGINE=vllm (the `seat` profile, OPEN-SEAT-1, 2026-11-29) serves an OpenAI-compatible
+# endpoint (Responses and Chat) with vLLM instead of Ollama: a random API key per sitting in
+# $STATE/<profile>.key (600), the pod's loopback only, the tunnel at GPU_BIND:PORT -> pod 127.0.0.1:8000.
+# KILL_MIN in a profile puts a kill timer inside the create call: the pod's start command begins with
+# `(sleep KILL_MIN*60; runpodctl remove pod $RUNPOD_POD_ID) &`, so the pod deletes itself even if this box
+# dies. The first thing `up` checks on the pod is that runpodctl sees its own pod; if not, the pod is
+# deleted at once. The box also arms an `at` job for the same minute, and the watchdog stops it at MAX_MIN.
 set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,6 +52,7 @@ die() { say "$*"; exit 1; }
 api() {  # api METHOD PATH [BODYFILE]
   if [ "$DRY" = 1 ]; then say "(dry run) $1 https://rest.runpod.io/v1$2"; [ "$1" = POST ] && echo '{"id":"DRYRUN"}'; return 0; fi
   [ -s "$KEYFILE" ] || die "no RunPod API key in $KEYFILE"
+  if use_graphql; then python3 "$HERE/rp_gql.py" "$KEYFILE" "$@"; return; fi
   local cfg; cfg=$(printf 'header = "Authorization: Bearer %s"\n' "$(head -1 "$KEYFILE" | tr -d '[:space:]')")
   if [ -n "${3:-}" ]; then
     printf '%s\n' "$cfg" | curl -s -K - -H 'Content-Type: application/json' -X "$1" --data-binary @"$3" "https://rest.runpod.io/v1$2"
@@ -60,13 +70,26 @@ print(d if d not in ({}, None, "") else "-")' "$@"; }
 load_profile() {
   local f="$HERE/profiles/$1.env"
   [ -f "$f" ] || die "no profile $1 (have: $(ls "$HERE/profiles" | sed 's/\.env$//' | tr '\n' ' '))"
-  PORT=; MODEL=; MAX_MIN=; SPOKE=; DISK_GB=
+  PORT=; MODEL=; MAX_MIN=; SPOKE=; DISK_GB=; ENGINE=ollama; KILL_MIN=; SERVED=; VLLM_VERSION=; VLLM_ARGS=
   . "$f"
+  [ -n "${PROFILE_TYPES:-}" ] && TYPES="$PROFILE_TYPES"
+  [ -n "${PROFILE_IMAGE:-}" ] && IMAGE="$PROFILE_IMAGE"
+  return 0
+}
+
+use_graphql() {
+  case "${GPU_API:-}" in graphql) return 0;; rest) return 1;; esac
+  ! getent hosts rest.runpod.io >/dev/null 2>&1
 }
 
 st() { echo "$STATE/$1.env"; }
 
 answers() {  # answers <port> <model>: the model is listed at the tunnel.
+  if [ "${ENGINE:-ollama}" = vllm ]; then
+    local k; k=$(cat "$STATE/${PROFILE:-$p}.key" 2>/dev/null || true)
+    printf 'header = "Authorization: Bearer %s"\n' "$k" | curl -s -K - --max-time 3 "http://$BIND:$1/v1/models" | grep -q "\"${SERVED:-$2}\""
+    return
+  fi
   # Host: localhost because the pod's Ollama listens on its loopback and refuses (403) a Host it
   # does not count as local, such as a tailnet address in GPU_BIND (2026-10-27).
   curl -s --max-time 3 -H 'Host: localhost' "http://$BIND:$1/api/tags" | grep -q "\"$2\""
@@ -86,11 +109,12 @@ terminate() {  # terminate <profile>: tunnel, pod, watchdog, state. Safe to call
   # shellcheck disable=SC1090
   . "$s"
   [ -n "${TUNNEL:-}" ] && kill "$TUNNEL" 2>/dev/null || true
+  [ -n "${ATJOB:-}" ] && atrm "$ATJOB" 2>/dev/null || true
   if [ -n "${POD:-}" ]; then api DELETE "/pods/$POD" >/dev/null 2>&1 || true; fi
   local mins=$(( ($(date +%s) - STARTED) / 60 ))
   local usd; usd=$(python3 -c "print(f'{${COST:-0} * $mins / 60:.2f}')")
   say "$p: pod ${POD:-?} terminated after $mins min, about USD $usd"
-  rm -f "$s" "$STATE/$p.known"
+  rm -f "$s" "$STATE/$p.known" "$STATE/$p.key"
   if [ -n "${WATCH:-}" ] && [ "$WATCH" != "$$" ]; then kill "$WATCH" 2>/dev/null || true; fi
 }
 
@@ -111,17 +135,30 @@ cmd_up() {
   fi
   [ -f "$SSHKEY.pub" ] || die "no SSH public key at $SSHKEY.pub"
   local tmp; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
-  python3 - "$SSHKEY.pub" "$TYPES" "$IMAGE" "$DISK_GB" "$p" > "$tmp/body.json" <<'PY'
+  [ -n "$KILL_MIN" ] && [ "$KILL_MIN" -lt "$MAX_MIN" ] && die "KILL_MIN ($KILL_MIN) must be at least MAX_MIN ($MAX_MIN)"
+  python3 - "$SSHKEY.pub" "$TYPES" "$IMAGE" "$DISK_GB" "$p" "${KILL_MIN:-}" > "$tmp/body.json" <<'PY'
 import json, sys
-pub, types, image, disk, prof = sys.argv[1:6]
-print(json.dumps({"name": f"gpu-{prof}", "imageName": image, "gpuTypeIds": [t.strip() for t in types.split(",")],
+pub, types, image, disk, prof, kill = sys.argv[1:7]
+body = {"name": f"gpu-{prof}", "imageName": image, "gpuTypeIds": [t.strip() for t in types.split(",")],
   "gpuCount": 1, "cloudType": "SECURE", "containerDiskInGb": int(disk), "ports": ["22/tcp"],
-  "supportPublicIp": True, "env": {"PUBLIC_KEY": open(pub).read().strip()}}))
+  "supportPublicIp": True, "env": {"PUBLIC_KEY": open(pub).read().strip()}}
+if kill:
+    # the kill timer is the first thing the pod runs, before sshd and before any model (OPEN-SEAT-1)
+    body["dockerStartCmd"] = ["bash", "-c",
+        f"(sleep {int(kill) * 60}; runpodctl remove pod $RUNPOD_POD_ID) >/selfkill.log 2>&1 & "
+        "(runpodctl get pod $RUNPOD_POD_ID 2>&1 | grep -q $RUNPOD_POD_ID && echo ok || echo no) >/selfkill.status 2>&1; "
+        "exec /start.sh"]
+print(json.dumps(body))
 PY
   say "$p: renting a GPU ($MODEL, cap $MAX_MIN min)"
   local pod; pod=$(api POST /pods "$tmp/body.json" | field id)
   [ "$pod" != "-" ] || die "pod not created (no GPU of $TYPES free, or the key was refused)"
-  if [ "$DRY" = 1 ]; then say "(dry run) would wait for SSH, install Ollama, pull $MODEL, tunnel $BIND:$PORT, watch $MAX_MIN min"; return 0; fi
+  if [ "$DRY" = 1 ]; then
+    say "(dry run) body: $(python3 -c 'import json,sys;b=json.load(open(sys.argv[1]));b["env"]={k:"..." for k in b["env"]};print(json.dumps(b))' "$tmp/body.json")"
+    use_graphql && say "(dry run) through GraphQL (rest.runpod.io unreachable or GPU_API=graphql)"
+    say "(dry run) would wait for SSH, check the self-kill, start $ENGINE with $MODEL, tunnel $BIND:$PORT, watch $MAX_MIN min${KILL_MIN:+, pod self-deletes at $KILL_MIN min}"
+    return 0
+  fi
   local started; started=$(date +%s)
   cat > "$(st "$p")" <<EOF
 PROFILE=$p
@@ -129,11 +166,18 @@ POD=$pod
 STARTED=$started
 DEADLINE=$(( started + MAX_MIN * 60 ))
 MODEL=$MODEL
+ENGINE=$ENGINE
+SERVED=$SERVED
 PORT=$PORT
 SPOKE=$SPOKE
 EOF
   chmod 600 "$(st "$p")"
   trap 'say "$p: start failed, giving the pod back"; terminate "$p"' ERR
+  if [ -n "$KILL_MIN" ]; then   # the box's own layer for the same minute (the GATE-1b pattern)
+    local atj; atj=$(echo "$HERE/gpu.sh down $p" | at now + "$KILL_MIN" minutes 2>&1 | sed -n 's/^job \([0-9]*\) .*/\1/p')
+    echo "ATJOB=$atj" >> "$(st "$p")"
+    say "$p: at job ${atj:-?} deletes the pod at $KILL_MIN min if all else fails"
+  fi
 
   local host=- sshport=- cost=0 info
   for _ in $(seq 1 72); do
@@ -149,15 +193,30 @@ EOF
   for _ in $(seq 1 36); do ssh_to "$p" true 2>/dev/null && break; sleep 5; done
   say "$p: $(ssh_to "$p" 'nvidia-smi --query-gpu=name,memory.total --format=csv,noheader') at USD $cost/h"
 
+  if [ -n "$KILL_MIN" ]; then
+    local sk; sk=$(ssh_to "$p" 'for i in $(seq 1 20); do [ -s /selfkill.status ] && break; sleep 3; done; cat /selfkill.status 2>/dev/null' || true)
+    [ "$sk" = ok ] || { say "$p: runpodctl on the pod cannot see its own pod (${sk:-no answer}); the self-kill cannot arm"; false; }
+    say "$p: self-kill armed on the pod (runpodctl sees $pod)"
+  fi
+  local remote=11434
+  if [ "$ENGINE" = vllm ]; then
+    remote=8000
+    head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$STATE/$p.key"; chmod 600 "$STATE/$p.key"
+    say "$p: installing vLLM ${VLLM_VERSION:-latest} and loading $MODEL as ${SERVED:-$MODEL} (download and load, 10 to 20 min)"
+    ssh_to "$p" "pip install -q uv >/tmp/uv.log 2>&1; uv pip install --system -q 'vllm${VLLM_VERSION:+==$VLLM_VERSION}' >/tmp/vllm-install.log 2>&1 || exit 1
+      read -r K; VLLM_API_KEY=\$K nohup vllm serve '$MODEL' --served-model-name '${SERVED:-$MODEL}' --host 127.0.0.1 --port 8000 $VLLM_ARGS >/tmp/vllm.log 2>&1 </dev/null &
+      for i in \$(seq 1 240); do curl -s -o /dev/null -H \"Authorization: Bearer \$K\" 127.0.0.1:8000/v1/models && break; sleep 5; done" < "$STATE/$p.key"
+  else
   say "$p: installing Ollama and pulling $MODEL (a few minutes)"
   ssh_to "$p" "command -v ollama >/dev/null || (curl -fsSL https://ollama.com/install.sh | sh) >/tmp/ollama-install.log 2>&1
     (OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve >/tmp/ollama.log 2>&1 &)
     for i in \$(seq 1 30); do curl -s 127.0.0.1:11434/api/version >/dev/null && break; sleep 2; done
     OLLAMA_HOST=127.0.0.1:11434 ollama pull '$MODEL' >/tmp/ollama-pull.log 2>&1"
+  fi
 
   setsid ssh -i "$SSHKEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/$p.known" \
       -o ServerAliveInterval=30 -o ServerAliveCountMax=4 -o ExitOnForwardFailure=yes -o GatewayPorts=yes \
-      -N -L "$BIND:$PORT:127.0.0.1:11434" -p "$sshport" "root@$host" </dev/null >"$STATE/$p.tunnel.log" 2>&1 &
+      -N -L "$BIND:$PORT:127.0.0.1:$remote" -p "$sshport" "root@$host" </dev/null >"$STATE/$p.tunnel.log" 2>&1 &
   echo "TUNNEL=$!" >> "$(st "$p")"
   setsid "$HERE/gpu.sh" _watch "$p" </dev/null >>"$STATE/$p.watch.log" 2>&1 &
   echo "WATCH=$!" >> "$(st "$p")"
@@ -170,6 +229,7 @@ EOF
     say "$p: the pod runs but $MODEL does not answer through the tunnel yet; see $STATE/$p.tunnel.log, or gpu.sh down $p"
   fi
   [ "$SPOKE" = 1 ] && say "$p: the brain uses it if OLLAMA_SPOKE_URL=http://$BIND:$PORT (its health shows spoke_up)"
+  [ "$ENGINE" = vllm ] && say "$p: CC_LOCAL_BASE_URL=http://$BIND:$PORT/v1 CC_LOCAL_MODEL=${SERVED:-$MODEL}, key in $STATE/$p.key"
   return 0
 }
 

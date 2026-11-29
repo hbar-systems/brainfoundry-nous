@@ -33,6 +33,13 @@ Two profiles, split by trust rather than by topic (`profiles/*.env`):
 |---|---|---|---|
 | `private` | 11500 | yes | the brain's own open model; it may read local-only memory |
 | `lab` | 11501 | never | security benches and trials of new models; the brain never sends it memory |
+| `seat` | 11502 | never | an open-weights seat (OPEN-SEAT-1, 2026-11-29): gpt-oss-120b on vLLM 0.34.0, H100 80GB secure cloud, for the Local seat's gated lane (`CC_LOCAL_WRITE=1`) |
+
+The `seat` profile (2026-11-29) adds two things any profile may use:
+- `ENGINE=vllm`: vLLM instead of Ollama, on the pod's loopback, with a random API key per sitting in `~/.local/state/gpu/seat.key`; `up` prints the `CC_LOCAL_*` lines.
+- `KILL_MIN`: the kill timer inside the create call. The pod's start command begins with `(sleep KILL_MIN*60; runpodctl remove pod $RUNPOD_POD_ID) &`, so the pod deletes itself even if the box dies; `up` first checks that runpodctl on the pod sees its own pod and gives the pod back if not; the box arms an `at` job for the same minute; the watchdog stops it at `MAX_MIN`.
+
+`rest.runpod.io` did not resolve from the brain box on 2026-11-29; gpu.sh then talks GraphQL (`rp_gql.py`, the path the GATE-1b and EVALS-DAY-2 pods used). `GPU_API=rest|graphql` forces one.
 
 How it stays private:
 - The pod's only public port is SSH. Ollama listens on the pod's localhost.
