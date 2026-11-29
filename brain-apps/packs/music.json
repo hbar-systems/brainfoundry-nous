@@ -1,0 +1,38 @@
+{
+  "dialect": "brain-apps-pack/v1",
+  "name": "music",
+  "version": "0.1.0",
+  "description": "Opt-in: the studio. The ableton.systems music tools in the chat (measure, loops, scores, listen takes; paid generators idle without a key) and the Live link: the member's own Mac links Ableton Live to the brain with one pasted line. No tool needs Live except the Live ones. Added 2026-11-29 (VISIT-KIT-1); hbar.loops and the orfeo room join once shippable.",
+  "requires": [
+    "base"
+  ],
+  "apps": [],
+  "tools": [
+    "ableton-systems-tools"
+  ],
+  "md": [],
+  "compute": null,
+  "host": {
+    "needs": [
+      "plugin",
+      "host"
+    ],
+    "steps": [
+      {
+        "id": "link",
+        "run": "scripts/live-link-door.sh {member} --host {host} --plugin {plugin} {mode}",
+        "purpose": "the Live link's box side: user {member}-live, the socket, one key, the sshd drop-in, and the line's file behind the member's console login"
+      },
+      {
+        "id": "tools",
+        "run": "scripts/member-music-kit.sh {member} {plugin} --live-sock /srv/live-link/{member}/live.sock {kit_mode}",
+        "purpose": "the music tools for {member}-hands (no root, no key), reading Live through the link"
+      },
+      {
+        "id": "bridge",
+        "run": "restart-bridge",
+        "purpose": "the chat loads the tools (only on apply)"
+      }
+    ]
+  }
+}
