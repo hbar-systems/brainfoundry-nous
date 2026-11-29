@@ -246,6 +246,10 @@ services:
       NODEOS_INTERNAL_URL: "http://nodeos:8001"
       NODEOS_INTERNAL_KEY: "${NODEOS_INTERNAL_KEY}"
       BRAIN_API_KEY: "${BRAIN_API_KEY}"
+      # the console token (audit 2026-11-13, console-ui-loopback-releases-owner-key-to-local-users; SEC-2 2026-11-29):
+      # set in .env together with Caddy's X-Console-Token header, owner routes refuse callers that skipped the login.
+      # Unset or empty keeps the old behaviour (ui/lib/appLane.js consoleTokenMissing).
+      CONSOLE_PROXY_TOKEN: "${CONSOLE_PROXY_TOKEN:-}"
       BRAIN_ID: "${BRAIN_ID:-my-brain-01}"
       NEXT_PUBLIC_BRAIN_NAME: "${BRAIN_NAME:-My Brain}"
     depends_on:

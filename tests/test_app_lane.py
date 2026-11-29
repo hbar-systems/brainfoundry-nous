@@ -384,7 +384,7 @@ def test_cc_bridge_refuses_app_frames(monkeypatch, tmp_path):
 
 def test_terminal_checks_origin():
     unit = (ROOT / "scripts" / "cc" / "install.sh").read_text()
-    line = next(l for l in unit.splitlines() if l.startswith("ExecStart=/usr/bin/ttyd"))
+    line = next(l for l in unit.splitlines() if "ExecStart=/usr/bin/ttyd" in l)
     assert " -O " in line
 
 
@@ -476,3 +476,11 @@ def test_app_store_belongs_to_one_installation():
 def test_uninstall_clears_the_app_store_in_the_console():
     src = (ROOT / "ui" / "pages" / "apps" / "index.js").read_text()
     assert "clearStore(id" in src
+
+
+def test_compose_hands_the_console_token_to_the_ui():
+    """SEC-2 2026-11-29: cbc5d8a read CONSOLE_PROXY_TOKEN in the ui, but compose never passed it, so .env alone did nothing."""
+    text = (ROOT / "docker-compose.yml").read_text()
+    ui = text.split("\n  ui:\n", 1)[1].split("\n  public-chat:", 1)[0]
+    assert 'CONSOLE_PROXY_TOKEN: "${CONSOLE_PROXY_TOKEN:-}"' in ui
+    assert "CONSOLE_PROXY_TOKEN" not in text.split("\n  ui:\n", 1)[0]          # only the ui holds it
