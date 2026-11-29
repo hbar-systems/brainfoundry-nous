@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { CENTRE, SET_MAX, cellLine, cellState, orbitPlace, rimPlace, ringOf, kindOf, openOf, addGroups, instrumentsOf, nowOf, todayLines } from '../lib/wall'
+import { CENTRE, SET_MAX, cellLine, cellState, orbitPlace, rimPlace, ringOf, kindOf, openOf, addGroups, instrumentsOf, nowOf, todayLines, unfoldOf } from '../lib/wall'
 import WallDepth from './WallDepth'
 import WallFan, { FAN_CSS } from './WallFan'
 import WallEnter, { ENTER_CSS } from './WallEnter'
+import Unfold, { UNFOLD_CSS } from './WallUnfold'
 
 // The orbit (WALL-2, 2026-11-24): the wall's personal look. hbar, verbatim: "it should be a full black screen as
 // space, feeling and only say 10 systems visible and spaced out and around , in center is hbar symbol which should
@@ -37,6 +38,10 @@ import WallEnter, { ENTER_CSS } from './WallEnter'
 // centre's lines). One press on a name ENTERS the system (ui/components/WallEnter.js); its instruments are there too.
 // The centre answers "what waits for me today, in order" at rest (three lines with times in his zone) and keeps an
 // empty box to type into; a press on the symbol enters the brain (its shortcuts, the whole thread).
+//
+// Unfold (WALL-LINE-1, 2026-11-29, hbar: "it would be nice to click on this and see the next full description"): a
+// body's now-line or live line that its two-line clamp cuts is a press that unfolds the whole item in place
+// (ui/components/WallUnfold.js): text, id, system, when, one link, and "talk" that puts the id into the box below.
 
 const HOLD_MS = 650
 const short = (id) => String(id || '').replace(/^hbar\./, '')
@@ -201,7 +206,8 @@ function Box({ sid, rec, secs, onSend, onMic, wide, autoFocus, fill }) {
   const [text, setText] = useState('')
   const inp = useRef(null)
   // the tree's Talk and an `ask` instrument put their words here (WALL-3, WALL-5); he finishes and sends it
-  useEffect(() => { if (fill && fill.text) { setText(fill.text); if (inp.current) inp.current.focus() } }, [fill && fill.n])   // eslint-disable-line react-hooks/exhaustive-deps
+  // WALL-LINE-1: an unfolded line's "talk" adds its id after his draft (fill.add), never over it
+  useEffect(() => { if (fill && fill.text) { setText(x => (fill.add && x.trim() ? x.replace(/\s*$/, ' ') + fill.text : fill.text)); if (inp.current) inp.current.focus() } }, [fill && fill.n])   // eslint-disable-line react-hooks/exhaustive-deps
   const recording = rec === 'rec'
   const busy = rec === 'busy'
   const send = (v) => { onSend(sid, v); setText('') }
@@ -226,20 +232,16 @@ function Box({ sid, rec, secs, onSend, onMic, wide, autoFocus, fill }) {
   )
 }
 
-// LINE-TALK-1: with onRead the line is a press that opens the thread's last answer as a card over the wall
-function Line({ ln, onRead, sid }) {
+// LINE-TALK-1: with onRead the line is a press that opens the thread's last answer as a card over the wall;
+// WALL-LINE-1: when its clamp cuts it, the press unfolds it first (the unfolded view keeps "read the answer")
+function Line({ ln, onRead, sid, t, onTalk, onRoute }) {
   const lead = ln.kind === 'sent' ? 'sent' : ln.kind === 'job' ? 'job' : ln.kind === 'waits' ? 'waits' : ''
-  if (onRead) {
-    return (
-      <button type="button" className={'wo-ln rd ' + ln.kind} onClick={onRead} data-read-for={sid}>
-        {lead ? <span className="k">{lead}</span> : null}{ln.text}
-      </button>
-    )
-  }
+  const item = unfoldOf(t || { id: sid }, 'line', ln)
   return (
-    <p className={'wo-ln ' + ln.kind}>
+    <Unfold as={onRead ? 'button' : 'p'} className={'wo-ln ' + (onRead ? 'rd ' : '') + ln.kind} item={item} onRead={onRead || undefined}
+      onTalk={onTalk ? (txt) => onTalk(sid, txt, true) : undefined} onRoute={onRoute} {...(onRead ? { 'data-read-for': sid } : {})}>
       {lead ? <span className="k">{lead}</span> : null}{ln.text}
-    </p>
+    </Unfold>
   )
 }
 
@@ -249,7 +251,7 @@ const speaks = (ln) => ['live', 'waits', 'sent', 'error', 'job'].includes(ln.kin
 // WALL-6: under the now-line only what is new: the thread talking, a send, an error (the job count sits by the name)
 const says = (ln) => ['live', 'waits', 'sent', 'error'].includes(ln.kind) && !!ln.text
 
-function Body({ t, at, sent, rec, secs, open, onSend, onMic, onEnter, onLeave, deep, onDepth, fill, onOpen, tools, pinned, onTool, onPin, onRead, entered }) {
+function Body({ t, at, sent, rec, secs, open, onSend, onMic, onEnter, onLeave, deep, onDepth, fill, onOpen, tools, pinned, onTool, onPin, onRead, entered, onTalk, onRoute, tz }) {
   const st = cellState(t)
   const inst = kindOf(t) !== 'work'
   const ln = cellLine(t, sent)
@@ -299,8 +301,11 @@ function Body({ t, at, sent, rec, secs, open, onSend, onMic, onEnter, onLeave, d
       </div>
       {inst ? <span className="wo-op">{kindOf(t) === 'site' ? 'a site · press to open' : 'an instrument · press to open'}</span> : (
         <>
-          {now ? <p className="wo-now" data-now-for={t.id}>{now}</p> : (!says(ln) && speaks(ln) ? <Line ln={ln} sid={t.id} onRead={onRead ? () => onRead(t.id) : null} /> : null)}
-          {says(ln) ? <Line ln={ln} sid={t.id} onRead={onRead ? () => onRead(t.id) : null} /> : null}
+          {now ? (
+            <Unfold as="p" className="wo-now" data-now-for={t.id} item={unfoldOf(t, 'now', null, undefined, tz)}
+              onTalk={onTalk ? (txt) => onTalk(t.id, txt, true) : undefined} onRoute={onRoute}>{now}</Unfold>
+          ) : (!says(ln) && speaks(ln) ? <Line ln={ln} sid={t.id} t={t} onTalk={onTalk} onRoute={onRoute} onRead={onRead ? () => onRead(t.id) : null} /> : null)}
+          {says(ln) ? <Line ln={ln} sid={t.id} t={t} onTalk={onTalk} onRoute={onRoute} onRead={onRead ? () => onRead(t.id) : null} /> : null}
           <Box sid={t.id} rec={rec} secs={secs} onSend={onSend} onMic={onMic} fill={fill} />
         </>
       )}
@@ -365,8 +370,8 @@ export default function WallOrbit({ tiles, set, running, symbol, sentOf, mic, si
   const micOf = (sid) => (mic.sid === sid ? mic.state : null)
   const secsOf = (sid) => (mic.sid === sid ? mic.secs : 0)
   const plus = orbitPlace(0, kept.length)
-  const onTalk = (sid, text) => {
-    setFills(f => ({ ...f, [sid]: { text, n: ((f[sid] || {}).n || 0) + 1 } }))
+  const onTalk = (sid, text, add) => {
+    setFills(f => ({ ...f, [sid]: { text, n: ((f[sid] || {}).n || 0) + 1, add: !!add } }))
     onDepth(null)
   }
   const onTool = (sid, i) => {
@@ -398,7 +403,7 @@ export default function WallOrbit({ tiles, set, running, symbol, sentOf, mic, si
   const inT = entered ? (entered === CENTRE ? world : byId[entered]) : null
   return (
     <div className="wo" aria-label="the orbit: the systems you keep, around the brain">
-      <style dangerouslySetInnerHTML={{ __html: CSS + FAN_CSS + ENTER_CSS }} />
+      <style dangerouslySetInnerHTML={{ __html: CSS + FAN_CSS + ENTER_CSS + UNFOLD_CSS }} />
       {fresh ? (
         <div className="wo-fresh" role="status" data-fresh="1">
           <span>new set from the brain</span>
@@ -417,7 +422,7 @@ export default function WallOrbit({ tiles, set, running, symbol, sentOf, mic, si
         ) : <span className="wo-cn" />}
         <div className="wo-cbox">
           <Today waits={waits} tz={tz} ready={ready} onRoute={onRoute} />
-          {says(wln) ? <Line ln={wln} sid={CENTRE} onRead={onRead ? () => onRead(CENTRE) : null} /> : null}
+          {says(wln) ? <Line ln={wln} sid={CENTRE} t={world} onTalk={onTalk} onRoute={onRoute} onRead={onRead ? () => onRead(CENTRE) : null} /> : null}
           <Box sid={CENTRE} rec={micOf(CENTRE)} secs={secsOf(CENTRE)} onSend={onSend} onMic={onMic} wide fill={fills[CENTRE]} />
           <button className="wo-th" onClick={() => onName(CENTRE)}>{side === CENTRE ? 'close the thread' : 'the whole thread'}</button>
         </div>
@@ -437,7 +442,8 @@ export default function WallOrbit({ tiles, set, running, symbol, sentOf, mic, si
           <Body t={byId[id]} at={orbitPlace(i + 1, kept.length)} sent={sentOf(id)} open={side === id} entered={entered === id}
             rec={micOf(id)} secs={secsOf(id)} onSend={onSend} onMic={onMic} onEnter={onEnter} onLeave={onLeave}
             deep={depth === id} onDepth={(sid) => onDepth(depth === sid ? null : sid)} fill={fills[id]} onOpen={onOpen}
-            tools={toolsOf(id)} pinned={pinned} onTool={onTool} onPin={onPin || (() => {})} onRead={onRead} />
+            tools={toolsOf(id)} pinned={pinned} onTool={onTool} onPin={onPin || (() => {})} onRead={onRead}
+            onTalk={onTalk} onRoute={onRoute} tz={tz} />
           {depth === id ? <div className="wo-phl">{layer}</div> : null}
         </React.Fragment>
       ))}

@@ -149,7 +149,7 @@ def test_page_wiring():
     esc = w.split("const onKey = (e) => {", 1)[1]
     assert esc.index("enteredRef.current") < esc.index("if (depthRef.current)")
     # at rest: the now-line under each name, today's lines in the centre, an empty box to type into
-    assert '<p className="wo-now" data-now-for={t.id}>{now}</p>' in o and "<Today waits={waits} tz={tz} ready={ready} onRoute={onRoute} />" in o
+    assert '<Unfold as="p" className="wo-now" data-now-for={t.id}' in o and '{now}</Unfold>' in o and "<Today waits={waits} tz={tz} ready={ready} onRoute={onRoute} />" in o
     assert "wide ? 'type to the brain' : 'type here'" in o
     # fast: snapshot first, the first asks before React draws, the slim board, never an empty side panel
     assert "const snap = readSnap(store)" in w and "writeSnap(snapStore(), { systems: d })" in w

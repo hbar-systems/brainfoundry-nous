@@ -1,9 +1,10 @@
 import Head from 'next/head'
 import React, { useEffect, useRef, useState } from 'react'
-import { cellLine, cellState, sentOver, sendText, sendClip, Recorder, CENTRE, pickLook, keptSet, addTo, removeFrom, loadWall, saveWall, systemsUrl, cleanPinned, togglePin, readView, columnsUrl, switchView, readSnap, writeSnap, nowOf } from '../lib/wall'
+import { cellLine, cellState, sentOver, sendText, sendClip, Recorder, CENTRE, pickLook, keptSet, addTo, removeFrom, loadWall, saveWall, systemsUrl, cleanPinned, togglePin, readView, columnsUrl, switchView, readSnap, writeSnap, nowOf, unfoldOf } from '../lib/wall'
 import WallOrbit from '../components/WallOrbit'
 import WallRead from '../components/WallRead'
 import ViewSwitch, { VIEW_CSS } from '../components/ViewSwitch'
+import Unfold, { UNFOLD_CSS } from '../components/WallUnfold'
 
 // The wall (WALL-1, 2026-11-24). hbar, verbatim: "I still want to apply this view board where I see in parallel on
 // a dark screen every single system operating and then I can write into the small little box, whatever it is, I
@@ -61,6 +62,11 @@ import ViewSwitch, { VIEW_CSS } from '../components/ViewSwitch'
 // (the symbol, today's lines as a skeleton). The poll asks for the slim board (?wall=1). One press on a name enters
 // the system (WallOrbit -> WallEnter); Esc leaves it first. The thread beside shows its last known line over a
 // skeleton until its frame has loaded, so a panel is never empty.
+//
+// Unfold (WALL-LINE-1, 2026-11-29, hbar on a cut line: "it would be nice to click on this and see the next full
+// description"): every clamped line (the grid's .wl-ln, the skeleton's .wl-skl, the orbit's now-line and live line)
+// is a press only when its clamp actually cuts it; the press unfolds the whole item in place (WallUnfold.js): text,
+// id, system, when, one link, and "talk" that puts the id into that system's box. Nothing is sent, nothing navigates.
 
 // WALL-6: the first three asks start when this page's code arrives, before React draws anything (measured: they
 // started 0.5 to 1.5 s later behind the first paint on a loaded box). Each early answer is used once, by the first
@@ -158,8 +164,11 @@ const ICON = {
 }
 const Svg = ({ k }) => <svg viewBox="0 0 16 16" aria-hidden="true">{ICON[k]}</svg>
 
-function Cell({ t, sent, rec, secs, open, onSend, onMic, onName, onRead }) {
+function Cell({ t, sent, rec, secs, open, onSend, onMic, onName, onRead, onRoute }) {
   const [text, setText] = useState('')
+  const inp = useRef(null)
+  // WALL-LINE-1: "talk" in an unfolded line puts the item's id here; he finishes it and sends
+  const onTalk = (v) => { setText(x => (x.trim() ? x.replace(/\s*$/, ' ') + v : v)); setTimeout(() => { if (inp.current) inp.current.focus() }, 0) }
   const st = cellState(t)
   const ln = cellLine(t, sent)
   const quiet = !st.on && ln.kind !== 'sent' && ln.kind !== 'error' && !open
@@ -177,16 +186,17 @@ function Cell({ t, sent, rec, secs, open, onSend, onMic, onName, onRead }) {
         {st.running ? <span className="wl-n" title={`${st.running} running now`}>{st.running}</span> : null}
       </div>
       {ln.text && onRead ? (
-        <button type="button" className={'wl-ln rd ' + ln.kind} onClick={() => onRead(t.id)} title={`read ${t.id}'s last answer here`} data-read-for={t.id}>
+        <Unfold as="button" className={'wl-ln rd ' + ln.kind} onRead={() => onRead(t.id)} data-read-for={t.id}
+          item={unfoldOf(t, 'line', ln)} onTalk={onTalk} onRoute={onRoute}>
           {lead ? <span className="k">{lead}</span> : null}{ln.text}
-        </button>
+        </Unfold>
       ) : (
         <p className={'wl-ln ' + ln.kind} title={ln.text || undefined}>
           {lead ? <span className="k">{lead}</span> : null}{ln.text || ' '}
         </p>
       )}
       <div className="wl-box">
-        <input className="wl-in" value={text} onChange={e => setText(e.target.value)} onKeyDown={key}
+        <input ref={inp} className="wl-in" value={text} onChange={e => setText(e.target.value)} onKeyDown={key}
           placeholder={recording ? 'listening' : busy ? 'hearing it' : 'say'} aria-label={`say to ${t.id}`} disabled={busy} maxLength={8000} />
         {recording ? <span className="wl-t">{fmt(secs)}</span> : null}
         <button type="button" className={'wl-m' + (recording ? ' rec' : busy ? ' busy' : '')} onClick={() => onMic(t.id)} disabled={busy}
@@ -235,7 +245,7 @@ function Side({ sid, thread, err, onClose, last }) {
 function SideSkel({ last }) {
   return (
     <div className="wl-skel" aria-busy="true" data-side-skel="1">
-      {last ? <p className="wl-skl">{last}</p> : null}
+      {last ? <Unfold as="p" className="wl-skl" item={{ text: last }}>{last}</Unfold> : null}
       <span className="wl-sk" style={{ width: '72%' }} /><span className="wl-sk" style={{ width: '54%' }} /><span className="wl-sk" style={{ width: '64%' }} />
       <span className="wl-skb" />
     </div>
@@ -457,7 +467,7 @@ export default function Wall() {
   return (
     <>
       <Head><title>Wall</title></Head>
-      <style dangerouslySetInnerHTML={{ __html: CSS + VIEW_CSS }} />
+      <style dangerouslySetInnerHTML={{ __html: CSS + VIEW_CSS + UNFOLD_CSS }} />
       <div className={'wl' + (side || route ? ' with' : '') + (look === 'orbit' || look === null ? ' orbit' : '')} data-snap={fromSnap ? '1' : undefined}>
         {look === 'orbit' || look === null ? (
           <main className="wl-orb" aria-label="the orbit">
@@ -488,7 +498,7 @@ export default function Wall() {
             {tiles.map(t => (
               <Cell key={t.id} t={t} sent={shownSent(t.id)} open={side === t.id}
                 rec={mic.sid === t.id ? mic.state : null} secs={mic.sid === t.id ? mic.secs : 0}
-                onSend={onSend} onMic={onMic} onName={onName} onRead={onRead} />
+                onSend={onSend} onMic={onMic} onName={onName} onRead={onRead} onRoute={onRoute} />
             ))}
           </div>
         </main>

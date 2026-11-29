@@ -623,6 +623,76 @@ function todayLines(waits, tz, now) {
   return out
 }
 
+// ---- a cut line unfolds (WALL-LINE-1, 2026-11-29) ----
+// hbar on the science body's line, cut after two lines ("Next: task 19b8e23149a9: do: start paper trading 12-08..."):
+// "it would be nice to click on this and see the next full description". A clamped line of the wall is pressable only
+// when it is actually cut; the press unfolds it in place to the whole item: its text, id, system, when it is due or
+// how old it is, one link and one "talk" mark that puts the id into the system's box (never sent by itself).
+//
+//   isCut(el)                 true when the element's text runs past its clamp (scrollHeight over clientHeight)
+//   whenText(when, due, now, tz)  "due 08 Dec 14:00" (his zone) for a task, "placed 1 d ago" otherwise; '' when unreadable
+//   unfoldOf(t, which, ln, now, tz)  the unfolded view's payload: {text, id, kind, system, when, link, label, talk};
+//                             which = 'now' (the card's Now line and the open row it quotes, t.now_item) or 'line'
+//                             (cellLine's line: a running job carries its whole title and id)
+
+const TASKS_ROUTE = '/tasks'
+const SAFE_LINK = /^(?:https:\/\/[^\s]+|\/(?!\/)[^\s]*)$/
+
+function isCut(el) {
+  if (!el) return false
+  const sh = Number(el.scrollHeight) || 0
+  const ch = Number(el.clientHeight) || 0
+  return ch > 0 && sh - ch > 1
+}
+
+function whenText(when, due, now, tz) {
+  if (typeof when !== 'string' || !when.trim()) return ''
+  const v = when.trim()
+  const t = new Date(/[zZ]|[+-]\d{2}:?\d{2}$/.test(v) || !/T|\s\d/.test(v) ? v : v.replace(' ', 'T') + 'Z').getTime()
+  if (isNaN(t)) return ''
+  if (due) {
+    const timed = /[T ]\d{2}:\d{2}/.test(v)
+    const fmt = (zone) => new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', ...(zone ? { timeZone: zone } : { timeZone: 'UTC' }) }).format(new Date(t))
+    let day
+    try { day = fmt(timed ? tz : null) } catch { day = fmt(null) }
+    return `due ${day}${timed ? ' ' + clockOf(v, tz) : ''}`
+  }
+  const at = typeof now === 'number' ? now : Date.now()
+  const m = Math.max(0, Math.round((at - t) / 60000))
+  const ago = m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`
+  return `placed ${ago}`
+}
+
+function unfoldOf(t, which, ln, now, tz) {
+  const sid = (t && t.id) || ''
+  const base = { text: '', id: '', kind: '', system: sid, when: '', link: '', label: '', talk: '' }
+  if (which === 'now') {
+    const it = t && t.now_item
+    if (it && typeof it === 'object' && squash(it.what)) {
+      const kind = squash(it.kind)
+      const id = squash(it.id)
+      const ask = SAFE_LINK.test(it.ask || '') ? it.ask : ''
+      const raw = SAFE_LINK.test(it.link || '') ? it.link : ''
+      const link = kind === 'task' ? TASKS_ROUTE : (ask || raw)
+      return { ...base, text: squash(it.what), id, kind, system: squash(it.system) || sid, when: whenText(it.when, !!it.due, now, tz),
+        link, label: kind === 'task' ? 'tasks' : ask ? 'its ask in talk' : link ? 'open' : '',
+        talk: id ? `${kind ? kind + ' ' : ''}${id}: ` : '' }
+    }
+    return { ...base, text: nowOf(t) }
+  }
+  const l = ln || cellLine(t, null)
+  if (l.kind === 'job') {
+    const run = t && t.detail && t.detail.running && t.detail.running.lines && t.detail.running.lines[0]
+    if (run) {
+      const id = squash(run.id)
+      const link = SAFE_LINK.test(run.href || '') ? run.href : ''
+      return { ...base, text: squash(run.full) || squash(run.text), id, kind: 'job', when: whenText(run.ts, false, now),
+        link, label: link ? 'open' : '', talk: id ? `job ${id}: ` : '' }
+    }
+  }
+  return { ...base, text: squash(l.text) }
+}
+
 const SNAP_KEY = 'cc.wall.snap'
 function readSnap(storage) {
   try { const v = JSON.parse((storage && storage.getItem(SNAP_KEY)) || 'null'); return v && typeof v === 'object' ? v : null } catch { return null }
@@ -632,6 +702,7 @@ function writeSnap(storage, patch) {
 }
 
 module.exports = {
+  isCut, whenText, unfoldOf, TASKS_ROUTE,
   nowOf, latestOf, shortcutsOf, clockOf, todayLines, SNAP_KEY, readSnap, writeSnap,
   readable, lastAnswer, transcribe, VIEWS, VIEW_KEY, COLUMNS_MAX, readView, columnsUrl, switchView,
   PIN_MAX, allInstruments, instrumentsOf, cleanPinned, pinnedOut, togglePin, fanPlace, pinFirst,

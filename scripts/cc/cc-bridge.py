@@ -6207,6 +6207,8 @@ def _systems_depth(d: dict, depth: str | None = None) -> None:
         card = _systems_card(cards[t["id"]]) if t["id"] in cards else ""
         first = dep.get("first") or ""
         t["summary"] = {"text": card, "from": "card"} if card else ({"text": first, "from": "thread"} if first else None)
+        # WALL-LINE-1: the open row the card's Now line quotes, whole, for a press on the cut line (read only)
+        t["now_item"] = cc_systems.now_item(Path(WORLD_DIR), t["id"], card) if card and WORLD_DIR else None
         t["prompts"], t["latest"] = _systems_card_more(t["id"], cards.get(t["id"]))
         t["tree_n"] = cc_systems.tree_size(dep.get("tree"))
         if depth and t["id"] == depth:

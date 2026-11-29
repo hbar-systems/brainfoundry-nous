@@ -274,11 +274,23 @@ def _files(path: str) -> str:
     return "/files?path=" + quote(str(path))
 
 
-def _line(text, href, group, importance, ts, run=False) -> dict:
+# WALL-LINE-1 (2026-11-29, hbar on a cut line of the wall: "it would be nice to click on this and see the next full
+# description"): a line whose phrase was cut also carries `full`, its whole text (cleaned, at most FULL_MAX
+# characters), and a line that stands for a job or a next row carries that row's `id`. Neither key is there when
+# there is nothing to add, so the poll stays light.
+FULL_MAX = 2000
+
+
+def _line(text, href, group, importance, ts, run=False, rid="") -> dict:
     href = str(href or "")
     if re.search(r"\.json(?:$|[?#])", href.split("?path=")[-1]):
         href = ""   # never a raw json file: the line keeps its words, the link goes
-    return {"text": phrase(text), "href": href, "group": group, "importance": int(importance or 0), "ts": ts or "", "run": bool(run)}
+    out = {"text": phrase(text), "href": href, "group": group, "importance": int(importance or 0), "ts": ts or "", "run": bool(run)}
+    if out["text"].endswith("..."):
+        out["full"] = _clean(re.sub(r"^CC:\s*", "", _clean(text)), FULL_MAX - 2)
+    if rid:
+        out["id"] = _clean(rid, 80)
+    return out
 
 
 def named_first(text: str, known: set) -> str | None:
@@ -351,7 +363,7 @@ def _jobs(jobs: list, known: set, filing: dict, world: Path | None = None, job_s
             if sid == "world" and world is not None:
                 sid = _brief_system(world, str(j.get("command") or ""), known, briefs) or "world"
         line = _line(title.split(":", 1)[1] if ":" in title else title, href, "jobs",
-                     3 if j.get("ended") is None else 1, ended or started, j.get("ended") is None)
+                     3 if j.get("ended") is None else 1, ended or started, j.get("ended") is None, rid=str(j.get("id") or ""))
         if j.get("ended") is not None and isinstance(j.get("result"), dict):
             line["result"] = _result(j["result"])
         out.append({"system": sid, "ended": ended, "line": line, "running": j.get("ended") is None, "rec": j})
@@ -409,7 +421,7 @@ def _next(world: Path, known: set, filing: dict, rows: list | None = None) -> li
         th = r.get("thread", "")
         href = _talk(th) if THREAD_RE.match(th) else _files(world / "ops" / "next.tsv")
         out.append({"system": system_for(r.get("what", ""), known, filing, r.get("system", ""), r.get("repo", "")),
-                    "line": _line(r.get("what"), href, "tasks", 1, r.get("ts_utc", ""))})
+                    "line": _line(r.get("what"), href, "tasks", 1, r.get("ts_utc", ""), rid=r.get("id", ""))})
     return out
 
 
@@ -426,7 +438,7 @@ def _from_static(static: dict, world: Path, known: set, now: datetime) -> tuple[
         href = _talk(th) if THREAD_RE.match(th) else _files(world / "ops" / "chop")
         thoughts.append({"system": sid if sid in known else "unfiled", "fresh": _recent(ts, NOW_HOURS, now),
                          "line": _line(t.get("text"), href, THOUGHT_GROUP.get(t.get("kind"), "notes"), t.get("importance"), ts)})
-    nxt = [{"state": "candidate", "thread": n.get("thread") or "", "what": n.get("what", ""), "ts_utc": n.get("ts", ""),
+    nxt = [{"state": "candidate", "id": n.get("id") or "", "thread": n.get("thread") or "", "what": n.get("what", ""), "ts_utc": n.get("ts", ""),
             "repo": n.get("repo", ""), "system": n.get("system", "")} for n in static.get("next") or [] if isinstance(n, dict)]
     return court, thoughts, nxt
 
@@ -488,6 +500,58 @@ def open_rows(world: Path | str | None, sid: str) -> dict | None:
         _OPEN_ROWS.clear()
     _OPEN_ROWS[str(p)] = (mt, out)
     return out
+
+
+# WALL-LINE-1: the row behind a system's Now line. The world's card writer (scripts/wall_cards.py) puts the first
+# clause of the most urgent open row into the card's "Now:" ("Next: task 19b8...: do: start paper trading 12-08 ...;
+# 30 open"); the wall clamps that line to two lines. now_item(world, sid, text) finds the open.tsv row the line
+# quotes, so a press on the cut line can show the whole of it: {kind, id, state, when, what, link, ask, system, due}.
+# `when` is the row's due time for a task and its age stamp otherwise; `due` says which. A row is matched by its
+# first words (at least NOW_KEY_MIN characters of them) appearing in the line, live rows first (a row sitting in
+# court is its court row). Read only, again only when the file's mtime moves; None when nothing matches.
+_OPEN_TSV: dict = {}        # path -> (mtime, rows)
+NOW_KEY_WORDS = 6
+NOW_KEY_MIN = 12
+_LINK_RE = re.compile(r"^(?:https://[^\s]+|/(?!/)[^\s]*)$")
+
+
+def _norm(s) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(s or "").lower()))
+
+
+def _open_tsv(world: Path | str, sid: str) -> list:
+    p = Path(world) / "ops" / "systems" / sid / "open.tsv"
+    try:
+        mt = p.stat().st_mtime
+    except OSError:
+        return []
+    got = _OPEN_TSV.get(str(p))
+    if got and got[0] == mt:
+        return got[1]
+    rows = read_tsv(p)
+    if len(_OPEN_TSV) > 200:
+        _OPEN_TSV.clear()
+    _OPEN_TSV[str(p)] = (mt, rows)
+    return rows
+
+
+def now_item(world: Path | str | None, sid: str, text: str) -> dict | None:
+    if not world or not text or not _OPEN_ID.match(str(sid or "")) or ".." in sid:
+        return None
+    hay = _norm(text)
+    rows = _open_tsv(world, sid)
+    live = [r for r in rows if not str(r.get("state") or "").startswith("in court")]
+    for r in live + [r for r in rows if r not in live]:
+        what = _clean(r.get("what"))
+        key = " ".join(_norm(what).split()[:NOW_KEY_WORDS])
+        if len(key) < NOW_KEY_MIN or key not in hay:
+            continue
+        kind = _clean(r.get("kind"), 20)
+        link, ask = _clean(r.get("link")), _clean(r.get("ask"))
+        return {"kind": kind, "id": _clean(r.get("id"), 80), "state": _clean(r.get("state"), 58),
+                "when": _clean(r.get("when"), 40), "due": kind == "task", "what": _clean(what, FULL_MAX - 2),
+                "link": link if _LINK_RE.match(link) else "", "ask": ask if _LINK_RE.match(ask) else "", "system": sid}
+    return None
 
 
 KEEP = 14   # lines sent per group (the poll stays light); the counts are always whole
