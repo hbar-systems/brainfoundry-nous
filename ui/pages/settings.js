@@ -1803,6 +1803,74 @@ function UsageLogPanel() {
   )
 }
 
+// ---------- Tailnet page door (TAILNET-DOOR-1, 2026-11-29) ----------
+// A read-only door on the box's tailnet address for one folder of pages (scripts/cc/cc_tailnet_door.py).
+// Off by default; Stop closes it at once. The bridge owns it, so it stops and starts with the console.
+function TailnetDoorPanel() {
+  const [d, setD] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState(null)
+  useEffect(() => {
+    let live = true
+    const load = () => fetch('/cc/tailnet-door', { cache: 'no-store' }).then(r => (r.ok ? r.json() : false))
+      .then(j => { if (live) setD(j) }).catch(() => { if (live) setD(false) })
+    load()
+    const t = setInterval(load, 5000)
+    return () => { live = false; clearInterval(t) }
+  }, [])
+  if (d === false) return <div style={{ color: 'var(--muted)', fontSize: 13 }}>The console's bridge does not answer, so the door cannot be shown.</div>
+  if (d && d.member) return <div style={{ color: 'var(--muted)', fontSize: 13 }}>A member's brain has no tailnet door: the box belongs to its owner.</div>
+  const on = !!(d && d.on)
+  const running = !!(d && d.running)
+  const flip = async (want) => {
+    setBusy(true); setErr(null)
+    try {
+      const r = await fetch('/cc/tailnet-door/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: want }) })
+      const j = await r.json()
+      if (!r.ok) throw new Error(j.error || 'not saved')
+      setD(j)
+    } catch (e) { setErr(e.message) }
+    setBusy(false)
+  }
+  const state = !d ? '' : running ? 'Open' : on ? 'On, but not open' : 'Off'
+  const row = { display: 'flex', gap: 12, fontSize: 13, lineHeight: 1.7 }
+  const key = { color: 'var(--muted)', width: 70, flexShrink: 0 }
+  const reqs = (d && d.requests) || []
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+        <button onClick={() => flip(!on)} disabled={busy || d === null} role="switch" aria-checked={on}
+          style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text)', fontSize: 14 }}>
+          <span style={{ width: 38, height: 22, borderRadius: 11, background: on ? 'var(--accent)' : 'var(--surface2)', border: '1px solid var(--border)', position: 'relative', flexShrink: 0, transition: 'background 0.15s ease' }}>
+            <span style={{ position: 'absolute', top: 2, left: on ? 18 : 2, width: 16, height: 16, borderRadius: '50%', background: on ? 'var(--bg)' : 'var(--muted)', transition: 'left 0.15s ease' }} />
+          </span>
+          Open the page door on the tailnet
+        </button>
+        {running && <button onClick={() => flip(false)} disabled={busy} style={BTN_GHOST}>Stop</button>}
+      </div>
+      <div style={{ marginTop: 14 }}>
+        <div style={row}><span style={key}>State</span><span>{state}{d && d.error ? `: ${d.error}` : ''}</span></div>
+        <div style={row}><span style={key}>Address</span><span style={{ fontFamily: 'var(--mono, monospace)' }}>{running && d.url ? <a href={d.url} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>{d.url}</a> : (d ? `port ${d.port}, the box's tailnet address when open` : '')}</span></div>
+        <div style={row}><span style={key}>Folder</span><span style={{ fontFamily: 'var(--mono, monospace)', wordBreak: 'break-all' }}>{d ? d.folder : ''}</span></div>
+      </div>
+      <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.6, margin: '10px 0 0 0' }}>
+        Read only: pages in this one folder, to devices on your tailnet with Tailscale on. No listing, no hidden files, nothing outside the folder, nothing written.
+      </p>
+      <div style={{ marginTop: 12, fontSize: 13 }}>
+        <div style={{ color: 'var(--muted)', marginBottom: 4 }}>Last {reqs.length || ''} request{reqs.length === 1 ? '' : 's'}{reqs.length ? '' : ': none yet'}</div>
+        {reqs.map((q, i) => (
+          <div key={i} style={{ display: 'flex', gap: 12, fontFamily: 'var(--mono, monospace)', fontSize: 12, lineHeight: 1.6 }}>
+            <span style={{ color: 'var(--muted)' }}>{(q.at || '').slice(11, 19)}</span>
+            <span style={{ color: q.status === 200 ? 'var(--text)' : '#d97777' }}>{q.status}</span>
+            <span style={{ wordBreak: 'break-all' }}>{q.method} {q.path}</span>
+          </div>
+        ))}
+      </div>
+      {err && <div style={{ color: '#d97777', fontSize: 12, marginTop: 10 }}>{err}</div>}
+    </div>
+  )
+}
+
 // ---------- Spending (2026-10-17, new-mind standard section 4) ----------
 // What this brain has spent, from its own ledger on the server, and the limit the owner sets.
 function SpendPanel() {
@@ -2036,6 +2104,10 @@ export default function Settings() {
 
       <Section title="CC" subtitle="The reasoner on your server: what it may use, read, and do.">
         <CCPanel />
+      </Section>
+
+      <Section title="Tailnet page door" subtitle="A read-only door for one folder of pages, on your tailnet only. Off by default.">
+        <TailnetDoorPanel />
       </Section>
 
       <Section title="Security & Federation" subtitle="Brain identity, public key, how other brains verify you.">
