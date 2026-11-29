@@ -54,6 +54,7 @@ Endpoints (JSON):
   POST /cc/autoupdate/switch {"on"}  the owner's press; refused on a member's brain
   GET  /cc/tailnet-door   the tailnet page door {on,running,address,port,folder,url,error,requests[20]} (TAILNET-DOOR-1)
   POST /cc/tailnet-door/switch {"on"}  the owner's press on /settings; Stop takes effect at once; refused on a member's brain
+  POST /cc/tailnet-door/peers {"peers":[ip]}  the devices that may open it (none picked = it does not open)
   GET  /cc/autoupdate/quiet?terminal=<epoch>  POST /cc/autoupdate/begin {from,to}  /end {rc,head,to}: the root timer's door
                           (scripts/tide/brain-tide.sh), uid 0 on loopback only; begin asks the rule again and says the line before
   POST /cc/systems/voice?system=<id>  multipart audio -> in/<date>/memo_<id>_<stamp>.<ext> for the memo tape
@@ -7181,6 +7182,16 @@ class Handler(BaseHTTPRequestHandler):
             # the owner's press on /settings (operator token above); never opened on a member's brain
             try:
                 self._send(200, TAILNET_DOOR.set_on((self._json(limit=200) or {}).get("on")))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
+            return
+        if route == "/tailnet-door/peers":
+            # the owner's pick of devices on /settings (operator token above, TAILNET-PUSH-1)
+            if MEMBER:
+                self._send(400, {"error": "a member's brain has no tailnet door"})
+                return
+            try:
+                self._send(200, TAILNET_DOOR.set_peers((self._json(limit=4000) or {}).get("peers")))
             except ValueError as e:
                 self._send(400, {"error": str(e)})
             return

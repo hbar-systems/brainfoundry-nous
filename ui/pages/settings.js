@@ -1822,16 +1822,21 @@ function TailnetDoorPanel() {
   if (d && d.member) return <div style={{ color: 'var(--muted)', fontSize: 13 }}>A member's brain has no tailnet door: the box belongs to its owner.</div>
   const on = !!(d && d.on)
   const running = !!(d && d.running)
-  const flip = async (want) => {
+  const post = async (path, body) => {
     setBusy(true); setErr(null)
     try {
-      const r = await fetch('/cc/tailnet-door/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: want }) })
+      const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const j = await r.json()
       if (!r.ok) throw new Error(j.error || 'not saved')
       setD(j)
     } catch (e) { setErr(e.message) }
     setBusy(false)
   }
+  const flip = (want) => post('/cc/tailnet-door/switch', { on: want })
+  const peers = (d && d.peers) || []
+  const devices = (d && d.devices) || []
+  const pick = (ip) => post('/cc/tailnet-door/peers', { peers: peers.includes(ip) ? peers.filter(p => p !== ip) : [...peers, ip] })
+  const shown = [...devices, ...peers.filter(ip => !devices.some(v => v.ip === ip)).map(ip => ({ ip, name: ip }))]
   const state = !d ? '' : running ? 'Open' : on ? 'On, but not open' : 'Off'
   const row = { display: 'flex', gap: 12, fontSize: 13, lineHeight: 1.7 }
   const key = { color: 'var(--muted)', width: 70, flexShrink: 0 }
@@ -1853,8 +1858,23 @@ function TailnetDoorPanel() {
         <div style={row}><span style={key}>Address</span><span style={{ fontFamily: 'var(--mono, monospace)' }}>{running && d.url ? <a href={d.url} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)' }}>{d.url}</a> : (d ? `port ${d.port}, the box's tailnet address when open` : '')}</span></div>
         <div style={row}><span style={key}>Folder</span><span style={{ fontFamily: 'var(--mono, monospace)', wordBreak: 'break-all' }}>{d ? d.folder : ''}</span></div>
       </div>
+      <div style={{ marginTop: 12, fontSize: 13 }}>
+        <div style={{ color: 'var(--muted)', marginBottom: 6 }}>Who may open it{peers.length ? '' : ': no device picked yet, so it stays closed'}</div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {shown.map(v => {
+            const sel = peers.includes(v.ip)
+            return (
+              <button key={v.ip} onClick={() => pick(v.ip)} disabled={busy} aria-pressed={sel} title={v.ip}
+                style={{ padding: '4px 12px', borderRadius: 14, fontSize: 12, cursor: 'pointer', border: '1px solid var(--border)', background: sel ? 'var(--accent)' : 'var(--surface2)', color: sel ? 'var(--bg)' : 'var(--text)' }}>
+                {v.name}
+              </button>
+            )
+          })}
+        </div>
+        {d && d.refused > 0 && <div style={{ color: 'var(--muted)', fontSize: 12, marginTop: 6 }}>{d.refused} connection{d.refused === 1 ? '' : 's'} from devices not picked were closed unread.</div>}
+      </div>
       <p style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.6, margin: '10px 0 0 0' }}>
-        Read only: pages in this one folder, to devices on your tailnet with Tailscale on. No listing, no hidden files, nothing outside the folder, nothing written.
+        Read only: pages in this one folder, to the devices picked above. No listing, no hidden files, nothing outside the folder, nothing written.
       </p>
       <div style={{ marginTop: 12, fontSize: 13 }}>
         <div style={{ color: 'var(--muted)', marginBottom: 4 }}>Last {reqs.length || ''} request{reqs.length === 1 ? '' : 's'}{reqs.length ? '' : ': none yet'}</div>

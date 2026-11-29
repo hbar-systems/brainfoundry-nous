@@ -56,8 +56,12 @@ def site(tmp_path):
     return root
 
 
-def _door(tmp_path, site, addr="127.0.0.1", ranges=LOOP, member=""):
-    return T.Door(tmp_path / "state", site, port=_free_port(), address_fn=lambda: addr, ranges=ranges, member=member)
+def _door(tmp_path, site, addr="127.0.0.1", ranges=LOOP, member="", peers=("127.0.0.1",)):
+    d = T.Door(tmp_path / "state", site, port=_free_port(), address_fn=lambda: addr, ranges=ranges, member=member,
+               names_fn=lambda: [], devices_fn=lambda: [])
+    if peers:
+        d.set_peers(list(peers))
+    return d
 
 
 def _req(door, method, path, addr="127.0.0.1"):
@@ -105,7 +109,9 @@ def test_refuses_to_start_off_the_tailnet(tmp_path, site, addr):
 
 def test_refuses_when_tailnet_address_absent_from_box(tmp_path, site):
     # an address in the tailnet range that no interface here holds: bind fails, the door stays shut
-    d = T.Door(tmp_path / "state", site, port=_free_port(), address_fn=lambda: "100.66.66.66")
+    d = T.Door(tmp_path / "state", site, port=_free_port(), address_fn=lambda: "100.66.66.66",
+               names_fn=lambda: [], devices_fn=lambda: [])
+    d.set_peers(["100.116.0.1"])
     d.set_on(True)
     assert not d.running() and "cannot bind" in d.error
 
@@ -127,6 +133,7 @@ def test_real_tailnet_bind_if_present(tmp_path, site):
     if not T.tailnet_ok(addr):
         pytest.skip("no tailnet address on this machine")
     d = T.Door(tmp_path / "state", site, port=_free_port(), address_fn=lambda: addr)
+    d.set_peers([addr])   # the box's own address: a connection from here comes from it
     try:
         d.set_on(True)
         if not d.running():
@@ -230,7 +237,7 @@ def test_no_directory_listing(open_door):
 ])
 def test_refuses_paths_out_of_the_folder(open_door, path):
     st, _, body = _req(open_door, "GET", path)
-    assert st == 404 and b"outside" not in body and b"root:" not in body, path
+    assert st in (404, 421) and b"outside" not in body and b"root:" not in body, path
 
 
 @pytest.mark.parametrize("path", ["/.hidden", "/game/.env", "/game/%2eenv", "/game/secrets.json", "/game/id_ed25519",
@@ -302,3 +309,137 @@ def test_template_carries_no_instance_names():
     src = (ROOT / "scripts" / "cc" / "cc_tailnet_door.py").read_text()
     for word in ("hbar", "100.97.177.63", "/home/hands"):
         assert word not in src
+
+
+# ---- TAILNET-PUSH-1 (2026-11-29): the adversarial review's fixes ----
+
+def _raw(door, data: bytes, addr="127.0.0.1", wait=5.0) -> bytes:
+    s = socket.create_connection((addr, door.port), timeout=wait)
+    try:
+        s.sendall(data)
+        out = b""
+        while True:
+            try:
+                b = s.recv(65536)
+            except (socket.timeout, ConnectionResetError):
+                break
+            if not b:
+                break
+            out += b
+        return out
+    finally:
+        s.close()
+
+
+def test_no_device_picked_means_closed(tmp_path, site):
+    d = _door(tmp_path, site, peers=())
+    v = d.set_on(True)
+    assert not d.running() and "no device picked" in v["error"]
+    v = d.set_peers(["127.0.0.1"])          # picking a device opens the door the owner left on
+    assert d.running() and v["peers"] == ["127.0.0.1"]
+    d.stop()
+
+
+def test_unpicked_device_is_closed_unread(tmp_path, site):
+    d = _door(tmp_path, site, peers=("127.0.0.9",))   # a picked device, but not this one
+    d.set_on(True)
+    assert d.running()
+    try:
+        assert _raw(d, b"GET /game/index.html HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n") == b""
+        assert d.view()["refused"] >= 1 and d.view()["requests"] == []
+    finally:
+        d.stop()
+
+
+@pytest.mark.parametrize("bad", [["0.0.0.0"], ["8.8.8.8"], ["100.64.0.0/10"], [1], "127.0.0.1", ["x"] * 40])
+def test_peers_take_single_tailnet_addresses_only(tmp_path, site, bad):
+    d = T.Door(tmp_path / "state", site, port=_free_port(), names_fn=lambda: [], devices_fn=lambda: [])
+    with pytest.raises(ValueError):
+        d.set_peers(bad)
+
+
+def test_hand_edited_peers_are_rechecked(tmp_path, site):
+    d = _door(tmp_path, site)
+    d.state_file.write_text(json.dumps({"on": True, "peers": ["0.0.0.0", "8.8.8.8", "127.0.0.1"]}))
+    assert d.peers() == ["127.0.0.1"]
+
+
+@pytest.mark.parametrize("host,ok", [
+    ("100.97.1.2", True), ("100.97.1.2:8800", True), ("box.tail1.ts.net", True), ("box.tail1.ts.net.:8800", True),
+    ("BOX", True), ("evil.example", False), ("100.97.1.2:9999", False), ("100.97.1.2.evil.example", False),
+    ("", False), ("[fd7a::1]:8800", False), ("100.97.1.2:8800:1", False),
+])
+def test_host_check(host, ok):
+    assert T.host_ok(host, "100.97.1.2", 8800, ["box.tail1.ts.net", "box"]) is ok
+
+
+def test_dns_rebinding_host_refused(open_door):
+    out = _raw(open_door, b"GET /game/index.html HTTP/1.1\r\nHost: rebind.evil.example\r\n\r\n")
+    assert out.startswith(b"HTTP/1.1 421") and b"<h1>game</h1>" not in out
+    out = _raw(open_door, b"GET /game/index.html HTTP/1.1\r\n\r\n")       # no Host at all
+    assert out.startswith(b"HTTP/1.1 421")
+    host = f"127.0.0.1:{open_door.port}".encode()
+    assert b"<h1>game</h1>" in _raw(open_door, b"GET /game/index.html HTTP/1.1\r\nHost: " + host + b"\r\n\r\n")
+
+
+def test_idle_connection_is_cut(open_door):
+    import time as _t
+    t0 = _t.time()
+    s = socket.create_connection(("127.0.0.1", open_door.port), timeout=30)
+    s.sendall(b"GET /game/index.html HTTP/1.1\r\n")   # never finishes the headers
+    try:
+        s.recv(10)
+    except (ConnectionResetError, socket.timeout):
+        pass
+    s.close()
+    assert _t.time() - t0 < T.SOCK_TIMEOUT + 5     # cut by the door's timeout, not held
+
+
+def test_connection_cap(open_door, monkeypatch):
+    held = [socket.create_connection(("127.0.0.1", open_door.port), timeout=5) for _ in range(T.MAX_CONN)]
+    try:
+        import time as _t
+        _t.sleep(0.5)
+        assert _raw(open_door, b"GET /game/index.html HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", wait=3) == b""
+    finally:
+        for s in held:
+            s.close()
+    import time as _t
+    _t.sleep(0.5)
+    host = f"127.0.0.1:{open_door.port}".encode()
+    assert b"<h1>game</h1>" in _raw(open_door, b"GET /game/index.html HTTP/1.1\r\nHost: " + host + b"\r\n\r\n")
+
+
+def test_hardlink_refused(open_door, site, tmp_path):
+    secret = tmp_path / "creds-outside"
+    secret.write_text("outside-secret")
+    os.link(secret, site / "game" / "copy.txt")
+    st, _, body = _req(open_door, "GET", "/game/copy.txt")
+    assert st == 404 and b"outside-secret" not in body
+
+
+def test_open_inside_refuses_a_swap_after_the_check(site, tmp_path):
+    real = T.resolve(site, "/game/data.json")
+    assert real is not None
+    os.unlink(real)
+    os.symlink(tmp_path / "outside.txt", real)     # swapped between the check and the open
+    assert T.open_inside(site, real) is None
+    fifo_dir = site / "game" / "js"
+    real2 = T.resolve(site, "/game/js/main.js")
+    os.unlink(real2)
+    os.mkfifo(real2)                               # a FIFO would block a plain open()
+    assert T.open_inside(site, real2) is None
+    os.rename(fifo_dir, site / "game" / "js-old")
+    os.symlink(tmp_path / "outdir", fifo_dir)      # a folder on the way swapped for a link
+    assert T.open_inside(site, fifo_dir / "x.html") is None
+
+
+def test_bridge_has_the_peers_route():
+    src = (ROOT / "scripts" / "cc" / "cc-bridge.py").read_text()
+    i_tok = src.index('not self._operator_ok():\n            self._send(403, {"error": "operator token missing')
+    assert src.index('route == "/tailnet-door/peers"') > i_tok
+
+
+def test_settings_has_the_device_picker():
+    js = (ROOT / "ui" / "pages" / "settings.js").read_text()
+    assert "/cc/tailnet-door/peers" in js and "Who may open it" in js
