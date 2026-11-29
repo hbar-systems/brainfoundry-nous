@@ -44,6 +44,17 @@ CC_PORT=${CC_PORT:-$M_CC_PORT}
 UI_PORT=${UI_PORT:-$M_UI_PORT}
 API_PORT=${API_PORT:-$M_API_PORT}
 CADDY_ROUTES=${CADDY_ROUTES:-1}
+# The terminal door on a unix socket (SEC-2 2026-11-29, audit 2026-11-13 ttyd-terminal-door-no-credential-on-shared-loopback).
+# On 127.0.0.1 TCP every local user (another member's users, a split hands) could open the door user's shell: ttyd's
+# -O stops browser pages, not a local program. TERM_SOCKET=1 serves ttyd on /run/claude-tab<sfx>/ttyd.sock instead:
+# the folder is 0750 <door user>:caddy and the socket 0660 group caddy, so only the door user and the web server
+# can connect, and Caddy's /claude route goes to unix//<socket>. Unset: kept from the unit already written, so the
+# watcher's rerun never flips a box back to a port; a fresh single brain stays on the port until it is switched.
+TERM_UNIT=${TERM_UNIT:-/etc/systemd/system/claude-tab${M_SFX}.service}
+TERM_SOCKET=${TERM_SOCKET:-$(grep -q -- "-i /run/claude-tab${M_SFX}/ttyd.sock" "$TERM_UNIT" 2>/dev/null && echo 1 || echo 0)}
+TERM_SOCK_GROUP=${TERM_SOCK_GROUP:-caddy}
+TERM_SOCK_DIR=/run/claude-tab${M_SFX}
+TERM_SOCK=$TERM_SOCK_DIR/ttyd.sock
 SFX=$M_SFX   # unit and file suffix: empty for the single brain, -<m> for a member
 STAMP=$(date +%Y-%m-%d_%H%M%S)
 # The bridge may run as a separate user without sudo (scripts/cc/harden-user.sh, hardening
@@ -190,6 +201,17 @@ THEME='{"background":"#0f0e0c","foreground":"#e8e0d5","cursor":"#c9a96e","select
 # -O (--check-origin, 2026-10-16, the app lane): the terminal's websocket opens only from a page
 # on the console's own host. A brain app's frame (opaque origin, Origin "null") or another site is
 # refused, even though the browser would send the console login with the handshake.
+if [ "$TERM_SOCKET" = 1 ]; then
+    # root (+) makes the folder and clears a stale socket before ttyd, and opens the socket to the web server after;
+    # until then the 0750 folder already keeps every other user out
+    TERM_BIND="-i $TERM_SOCK"
+    TERM_PRE="ExecStartPre=+/usr/bin/install -d -m 0750 -o $TERM_USER -g $TERM_SOCK_GROUP $TERM_SOCK_DIR
+ExecStartPre=+/usr/bin/rm -f $TERM_SOCK
+ExecStartPost=+/usr/bin/bash -c 'for i in \$\$(seq 50); do [ -S $TERM_SOCK ] && break; sleep 0.1; done; chgrp $TERM_SOCK_GROUP $TERM_SOCK && chmod 0660 $TERM_SOCK'
+"
+else
+    TERM_BIND="-i 127.0.0.1 -p $TERM_PORT"; TERM_PRE=""
+fi
 sudo tee /etc/systemd/system/claude-tab$SFX.service >/dev/null <<UNIT
 [Unit]
 Description=Reasoner web terminal for the brain console (ttyd + tmux)${MEMBER:+, member $MEMBER}
@@ -203,7 +225,7 @@ Environment=PATH=$TERM_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=TERM=xterm-256color
 EnvironmentFile=-$ENV_FILE
 Environment=BRAIN_DIR=$BRAIN_DIR
-ExecStart=/usr/bin/ttyd -i 127.0.0.1 -p $TERM_PORT -b /claude -O -W -a -t titleFixed="brain" -t fontSize=15 -t fontFamily="DM Mono, Menlo, monospace" -t disableLeaveAlert=true -t 'theme=$THEME' /usr/bin/bash $DOOR_DIR/door.sh
+${TERM_PRE}ExecStart=/usr/bin/ttyd $TERM_BIND -b /claude -O -W -a -t titleFixed="brain" -t fontSize=15 -t fontFamily="DM Mono, Menlo, monospace" -t disableLeaveAlert=true -t 'theme=$THEME' /usr/bin/bash $DOOR_DIR/door.sh
 Restart=always
 RestartSec=2
 
@@ -463,6 +485,7 @@ add_route() {  # name base port
     sudo python3 - "$CADDYFILE" "$name" "$base" "$port" "$UI_PORT" "$M_TOKEN_VAR" <<'PY'
 import sys, re
 path, name, base, port, ui_port, token_var = sys.argv[1:7]
+upstream = port if port.startswith("unix//") else f"localhost:{port}"
 text = open(path).read()
 # Insert inside the console host's authenticated block, before its ui reverse_proxy
 # (the LAST reverse_proxy to the ui port, 3010 on a single brain, in the file).
@@ -475,7 +498,7 @@ indent = re.match(r"[ \t]*", text[ls:idx]).group(0)
 # The operator token (2026-09-27): Caddy adds it to every request that passed the owner's login,
 # from its own environment (/etc/caddy/cc.env, root only, written by split-hands.sh); a process
 # on the box cannot forge it. With no token set the header is empty and the bridge does not check.
-block = f"{indent}@{name} path {base} {base}/*\n{indent}handle @{name} {{\n{indent}    reverse_proxy localhost:{port} {{\n{indent}        header_up X-CC-Operator {{${token_var}}}\n{indent}    }}\n{indent}}}\n"
+block = f"{indent}@{name} path {base} {base}/*\n{indent}handle @{name} {{\n{indent}    reverse_proxy {upstream} {{\n{indent}        header_up X-CC-Operator {{${token_var}}}\n{indent}    }}\n{indent}}}\n"
 open(path, "w").write(text[:ls] + block + text[ls:])
 print(f"inserted {base} route")
 PY
@@ -485,8 +508,22 @@ PY
         echo "caddy validate FAILED, restoring backup"; sudo cp "$CADDYFILE.bak.$STAMP" "$CADDYFILE"; exit 1
     fi
 }
+# a /claude route already on the port moves to the socket once the door is switched (single brain; a member's
+# site block is the friends box's own file, moved by its apply script)
+point_route_to_socket() {
+    grep -q "reverse_proxy localhost:$TERM_PORT" "$CADDYFILE" || return 0
+    sudo cp "$CADDYFILE" "$CADDYFILE.bak.$STAMP"
+    sudo sed -i "s|reverse_proxy localhost:$TERM_PORT\b|reverse_proxy unix/$TERM_SOCK|" "$CADDYFILE"
+    if sudo caddy validate --config "$CADDYFILE" --adapter caddyfile >/dev/null 2>&1; then
+        sudo systemctl reload caddy; echo "caddy /claude now unix/$TERM_SOCK"
+    else
+        echo "caddy validate FAILED, restoring backup"; sudo cp "$CADDYFILE.bak.$STAMP" "$CADDYFILE"; exit 1
+    fi
+}
+TERM_UP=$TERM_PORT; [ "$TERM_SOCKET" = 1 ] && TERM_UP="unix/$TERM_SOCK"
 if [ "$CADDY_ROUTES" = 1 ]; then
-    add_route claude /claude "$TERM_PORT"
+    [ "$TERM_SOCKET" = 1 ] && point_route_to_socket
+    add_route claude /claude "$TERM_UP"
     add_route cc /cc "$CC_PORT"
 else
     echo "CADDY_ROUTES=0: Caddyfile untouched (the site block from scripts/multi/add-member.sh carries both routes)"
@@ -504,7 +541,12 @@ for u in cc-bridge-watch$SFX.path cc-install-watch$SFX.path; do
     systemctl is-active --quiet "$u" || sudo systemctl start "$u"
 done
 echo "claude-tab$SFX: $(systemctl is-active claude-tab$SFX)   cc-bridge$SFX: $(systemctl is-active cc-bridge$SFX)   watchers: $(systemctl is-active cc-bridge-watch$SFX.path) $(systemctl is-active cc-install-watch$SFX.path)   work-pull: $(systemctl is-active cc-work-pull$SFX.timer 2>/dev/null | head -1)"
-echo "terminal  /claude/ -> HTTP $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$TERM_PORT/claude/)"
+if [ "$TERM_SOCKET" = 1 ]; then
+    sleep 1
+    echo "terminal  /claude/ on $TERM_SOCK -> HTTP $(sudo curl -s -o /dev/null -w '%{http_code}' --unix-socket "$TERM_SOCK" http://localhost/claude/)   port $TERM_PORT: $(curl -s -o /dev/null -m 3 -w '%{http_code}' http://127.0.0.1:$TERM_PORT/claude/ || true) (000 = closed)"
+else
+    echo "terminal  /claude/ -> HTTP $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$TERM_PORT/claude/)"
+fi
 echo "bridge    /cc/health -> $(curl -s http://127.0.0.1:$CC_PORT/cc/health | cut -c1-200)"
 HOST=$(grep -oE "^console\.${MEMBER:+$MEMBER\.}[a-z0-9.-]+" "$CADDYFILE" | head -1 || true)   # a member's block may not be pasted yet
 echo

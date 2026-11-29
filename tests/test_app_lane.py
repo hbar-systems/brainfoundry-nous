@@ -384,7 +384,7 @@ def test_cc_bridge_refuses_app_frames(monkeypatch, tmp_path):
 
 def test_terminal_checks_origin():
     unit = (ROOT / "scripts" / "cc" / "install.sh").read_text()
-    line = next(l for l in unit.splitlines() if l.startswith("ExecStart=/usr/bin/ttyd"))
+    line = next(l for l in unit.splitlines() if "ExecStart=/usr/bin/ttyd" in l)
     assert " -O " in line
 
 
