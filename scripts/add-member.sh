@@ -13,7 +13,8 @@
 #   .env                     from .env.example, fresh secrets written into the file only (mode 600)
 #   brain-<m>                compose project: own containers, own volumes (own Postgres), own network,
 #                            host ports 8100+10n (api) +1 ui +2 nodeos +3 postgres +4 public chat
-#   cc-bridge-<m>            the bridge on +8, claude-tab-<m> the terminal door on +7 (scripts/cc/install.sh,
+#   cc-bridge-<m>            the bridge on +8, claude-tab-<m> the terminal door on /run/claude-tab-<m>/ttyd.sock
+#                            (0660, group caddy; port +7 stays reserved; scripts/cc/install.sh,
 #                            then scripts/cc/split-hands.sh, both with CC_MEMBER)
 #   box packages           nodejs and npm (when node >= 16 with npm is not already there), cmake, python3-dev,
 #                            build-essential, libcairo2: only the missing ones, apt, once per box (2026-11-09)
@@ -212,7 +213,7 @@ run sudo systemctl start brains-ollama-link.service
 say "== 7 the member's bridge and terminal units (install.sh, then split-hands.sh)"
 CC_ENV=(env CC_MEMBER="$HANDLE" CC_MEMBER_N="$N" BRAIN_DIR="$DIR" BRAIN_USER="$ADMIN_USER" ADMIN_USER="$ADMIN_USER"
         BRIDGE_USER="$BRIDGE_USER" HANDS_USER="$HANDS_USER" TERM_PORT="$M_TERM_PORT" CC_PORT="$M_CC_PORT"
-        UI_PORT="$M_UI_PORT" API_PORT="$M_API_PORT" CADDY_ROUTES=0)
+        UI_PORT="$M_UI_PORT" API_PORT="$M_API_PORT" CADDY_ROUTES=0 TERM_SOCKET=1)   # door on a unix socket (SEC-2)
 run "${CC_ENV[@]}" bash "$DIR/scripts/cc/install.sh"
 run "${CC_ENV[@]}" bash "$DIR/scripts/cc/split-hands.sh"
 # the console's Update button: through the bridge and a narrow root helper, no docker socket (2026-10-21)
@@ -291,7 +292,7 @@ console.$HANDLE.brainfoundry.ai {
     }
     @claude path /claude /claude/*
     handle @claude {
-        reverse_proxy localhost:$M_TERM_PORT {
+        reverse_proxy unix//run/claude-tab-$HANDLE/ttyd.sock {
             header_up X-CC-Operator {\$$TOKEN_VAR}
         }
     }

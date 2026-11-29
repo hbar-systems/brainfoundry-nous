@@ -184,6 +184,80 @@ def test_install_member_is_walled(tmp_path):
     assert "Caddyfile.bak" not in (tmp_path / "fake" / "log").read_text()
 
 
+# ---- the terminal door on a unix socket (SEC-2 2026-11-29, audit ttyd-terminal-door-no-credential-on-shared-loopback) ----
+
+def test_install_member_socket_door(tmp_path):
+    root, out = _run_stubbed(tmp_path, "install.sh", CC_MEMBER="test1", CC_MEMBER_N="1", CADDY_ROUTES="0",
+                             TERM_SOCKET="1", TERM_UNIT=str(tmp_path / "none"))
+    tab = (root / "etc/systemd/system/claude-tab-test1.service").read_text().splitlines()
+    start = [l for l in tab if l.startswith("ExecStart=/usr/bin/ttyd")]
+    assert len(start) == 1 and " -i /run/claude-tab-test1/ttyd.sock -b /claude -O " in start[0]
+    assert "127.0.0.1" not in start[0] and "-p 8117" not in start[0]          # no TCP port at all
+    assert "ExecStartPre=+/usr/bin/install -d -m 0750 -o test1-cc -g caddy /run/claude-tab-test1" in tab
+    assert "ExecStartPre=+/usr/bin/rm -f /run/claude-tab-test1/ttyd.sock" in tab
+    post = [l for l in tab if l.startswith("ExecStartPost=+")]
+    assert len(post) == 1 and "$$(seq 50)" in post[0]                          # systemd sees $$, the shell gets $
+    assert "chgrp caddy /run/claude-tab-test1/ttyd.sock && chmod 0660 /run/claude-tab-test1/ttyd.sock" in post[0]
+    assert "" not in tab[tab.index("[Service]"):tab.index("[Install]") - 1]   # no blank line inside [Service]
+    assert "User=test1-cc" in tab
+    assert "--unix-socket /run/claude-tab-test1/ttyd.sock" in (tmp_path / "fake" / "log").read_text()
+
+
+def test_install_socket_is_kept_on_rerun_and_port_stays_default(tmp_path):
+    root, _ = _run_stubbed(tmp_path / "a", "install.sh", CC_MEMBER="test1", CC_MEMBER_N="1", CADDY_ROUTES="0",
+                           TERM_SOCKET="1", TERM_UNIT=str(tmp_path / "none"))
+    unit = root / "etc/systemd/system/claude-tab-test1.service"
+    # the watcher reruns install.sh with no TERM_SOCKET: the unit already on the socket keeps it
+    root2, _ = _run_stubbed(tmp_path / "b", "install.sh", CC_MEMBER="test1", CC_MEMBER_N="1", CADDY_ROUTES="0",
+                            TERM_UNIT=str(unit))
+    assert "-i /run/claude-tab-test1/ttyd.sock" in (root2 / "etc/systemd/system/claude-tab-test1.service").read_text()
+    # a unit on the port, or none, stays on the port: nothing flips by itself
+    root3, _ = _run_stubbed(tmp_path / "c", "install.sh", BRIDGE_USER="cc", TERM_UNIT=str(tmp_path / "none"))
+    tab = (root3 / "etc/systemd/system/claude-tab.service").read_text()
+    assert "-i 127.0.0.1 -p 7681 -b /claude" in tab and "ExecStartPre" not in tab
+
+
+def test_install_single_brain_socket_moves_the_caddy_route(tmp_path):
+    caddy = ("console.x.brainfoundry.ai {\n    @claude path /claude /claude/*\n    handle @claude {\n"
+             "        reverse_proxy localhost:7681 {\n            header_up X-CC-Operator {$CC_OPERATOR_TOKEN}\n"
+             "        }\n    }\n    reverse_proxy localhost:3010\n}\n")
+    fake = tmp_path / "fake"
+    (fake / "bin").mkdir(parents=True)
+    # sudo runs cp and sed for real only on the test's own Caddyfile (every other verb as in _SUDO)
+    (fake / "bin" / "sudo").write_text(_SUDO.replace(
+        "  *) exit 0 ;;", '  cp|sed) case "$*" in *"$CADDYFILE"*) "$@" ;; esac ;;\n  *) exit 0 ;;'))
+    for c in ("systemctl", "curl", "ttyd", "caddy", "sleep", "visudo", "pstree"):
+        (fake / "bin" / c).write_text(f'#!/usr/bin/env bash\necho "{c} $*" >> "$FAKE/log"\n')
+    for f in (fake / "bin").iterdir():
+        f.chmod(0o755)
+    cwd = tmp_path / "cwd"
+    claude = cwd / "~fakeuser" / ".local" / "bin" / "claude"
+    claude.parent.mkdir(parents=True)
+    claude.write_text("#!/bin/sh\necho claude-stub\n")
+    claude.chmod(0o755)
+    cf = tmp_path / "Caddyfile"
+    cf.write_text(caddy)
+    e = _clean_env(FAKE=str(fake), PATH=f"{fake / 'bin'}:{os.environ['PATH']}", BRAIN_USER="fakeuser",
+                   BRAIN_DIR=str(ROOT), CADDYFILE=str(cf), BRIDGE_USER="cc", TERM_SOCKET="1",
+                   TERM_UNIT=str(tmp_path / "none"))
+    r = subprocess.run(["bash", str(ROOT / "scripts" / "cc" / "install.sh")], cwd=cwd, env=e, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    text = cf.read_text()
+    assert "reverse_proxy unix//run/claude-tab/ttyd.sock {" in text and "localhost:7681" not in text
+    assert "header_up X-CC-Operator {$CC_OPERATOR_TOKEN}" in text and "reverse_proxy localhost:3010" in text
+    assert text.count("@claude path") == 1                                       # moved, not added twice
+    assert list(tmp_path.glob("Caddyfile.bak.*"))                                  # backup beside it
+    log = (fake / "log").read_text()
+    assert "caddy validate" in log and "systemctl reload caddy" in log
+
+
+def test_add_member_uses_the_socket_door():
+    text = (ROOT / "scripts" / "add-member.sh").read_text()
+    assert "CADDY_ROUTES=0 TERM_SOCKET=1)" in text
+    assert "reverse_proxy unix//run/claude-tab-$HANDLE/ttyd.sock {" in text
+    assert "reverse_proxy localhost:$M_TERM_PORT" not in text
+
+
 def test_split_hands_defaults_and_member(tmp_path):
     root, _ = _run_stubbed(tmp_path / "a", "split-hands.sh", STUB_TEST_OK="1", BRAIN_DIR=str(tmp_path / "nobrain"))
     assert (root / "etc/sudoers.d/cc-hands").read_text().endswith("hbar ALL=(hands) NOPASSWD: /usr/bin/env\n")
@@ -380,9 +454,9 @@ def test_add_member_dry_run(tmp_path):
                    f"+ git clone -q https://example.invalid/brain.git {root}/test1",
                    f"scripts/member_env.py test1 1 ", f"+ docker compose --project-directory {root}/test1 up -d --build",
                    "profiles: [\"own-ollama\"]", "brains-ollama-link.timer",
-                   "CC_MEMBER=test1 CC_MEMBER_N=1", "CADDY_ROUTES=0 bash", "scripts/cc/split-hands.sh",
+                   "CC_MEMBER=test1 CC_MEMBER_N=1", "CADDY_ROUTES=0 TERM_SOCKET=1 bash", "scripts/cc/split-hands.sh",
                    "test1.brainfoundry.ai {", "console.test1.brainfoundry.ai {", "reverse_proxy localhost:8110",
-                   "reverse_proxy localhost:8111", "reverse_proxy localhost:8117 {", "reverse_proxy localhost:8118 {",
+                   "reverse_proxy localhost:8111", "reverse_proxy unix//run/claude-tab-test1/ttyd.sock {", "reverse_proxy localhost:8118 {",
                    "header_up X-CC-Operator {$CC_OPERATOR_TOKEN_TEST1}", "Dry run: nothing was changed"):
         assert action in out, action
     assert "docker.sock" not in out                                                       # the Update tab socket is opt-in
