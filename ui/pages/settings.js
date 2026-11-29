@@ -1837,7 +1837,7 @@ function TailnetDoorPanel() {
   const key = { color: 'var(--muted)', width: 70, flexShrink: 0 }
   const reqs = (d && d.requests) || []
   return (
-    <div>
+    <div style={{ paddingTop: 18 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
         <button onClick={() => flip(!on)} disabled={busy || d === null} role="switch" aria-checked={on}
           style={{ display: 'flex', alignItems: 'center', gap: 12, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text)', fontSize: 14 }}>
