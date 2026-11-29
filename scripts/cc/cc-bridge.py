@@ -52,6 +52,9 @@ Endpoints (JSON):
                           system's standing thread (BOARD-5): operator token, same turn path as /chat, report back to "from"
   GET  /cc/autoupdate     the Tide's view for /update {on, next, quiet, behind, recent[3], asked, begun} (AUTO-UPDATE-1, cc_tide.py)
   POST /cc/autoupdate/switch {"on"}  the owner's press; refused on a member's brain
+  GET  /cc/tailnet-door   the tailnet page door {on,running,address,port,folder,url,error,requests[20]} (TAILNET-DOOR-1)
+  POST /cc/tailnet-door/switch {"on"}  the owner's press on /settings; Stop takes effect at once; refused on a member's brain
+  POST /cc/tailnet-door/peers {"peers":[ip]}  the devices that may open it (none picked = it does not open)
   GET  /cc/autoupdate/quiet?terminal=<epoch>  POST /cc/autoupdate/begin {from,to}  /end {rc,head,to}: the root timer's door
                           (scripts/tide/brain-tide.sh), uid 0 on loopback only; begin asks the rule again and says the line before
   POST /cc/systems/voice?system=<id>  multipart audio -> in/<date>/memo_<id>_<stamp>.<ext> for the memo tape
@@ -573,6 +576,7 @@ import cc_recent  # noqa: E402
 import cc_spend  # noqa: E402
 import cc_codex  # noqa: E402
 import cc_doors  # noqa: E402   the doors view (2026-11-08)
+import cc_tailnet_door  # noqa: E402   the read-only tailnet page door (TAILNET-DOOR-1, 2026-11-29)
 import cc_codex_gate  # noqa: E402   the Codex seat's gated write mode (2026-11-03, CC_CODEX_WRITE=1)
 import cc_local  # noqa: E402   the Local seat (2026-10-25): Codex's machinery, a self-hosted model
 import cc_private  # noqa: E402   the private seat's lean engine (SEAT-3, 2026-11-23): Ollama direct, three read-only tools
@@ -5515,6 +5519,14 @@ def _tg_loop() -> None:
 # Step 1 of ops/2026-10-24_adaptive-surfaces-spec.md. On the box only; off in Settings; /usage shows it.
 PRESSES = cc_presses.Store(STATE_DIR)
 
+# ---- the tailnet page door (TAILNET-DOOR-1, 2026-11-29, cc_tailnet_door.py) ----
+# Off by default; the owner's switch on /settings. GET/HEAD only, one folder (CC_TAILNET_DOOR_DIR, default
+# <out>/rooms), bound only to the box's tailnet address (CC_TAILNET_DOOR_ADDR, else `tailscale ip -4`) on
+# CC_TAILNET_DOOR_PORT. A thread of this process: it stops with the bridge and comes back with it when left on.
+TAILNET_DOOR = cc_tailnet_door.Door(
+    STATE_DIR, os.environ.get("CC_TAILNET_DOOR_DIR", "").strip() or str(OUT_DIR / "rooms"),
+    port=int(os.environ.get("CC_TAILNET_DOOR_PORT", "").strip() or cc_tailnet_door.DEFAULT_PORT), member=MEMBER)
+
 
 # ---- Tide (AUTO-UPDATE-1, 2026-11-27): the brain updates itself at a quiet moment (docs/TIDE.md) ----
 # The rule is cc_tide.quiet(); this is where its facts come from. The update itself is run by root
@@ -7043,6 +7055,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(*_layout_api("GET", route, None, self._query()))
         elif route == "/presses":
             self._send(*_presses_api("GET", route, None))
+        elif route == "/tailnet-door":
+            self._send(200, TAILNET_DOOR.view())
         elif route.startswith("/profile"):
             self._send(*_profile_api("GET", route, None))
         elif route == "/spend":
@@ -7225,6 +7239,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         if route.startswith("/presses"):
             self._send(*_presses_api("POST", route, self._json(limit=1000)))
+            return
+        if route == "/tailnet-door/switch":
+            # the owner's press on /settings (operator token above); never opened on a member's brain
+            try:
+                self._send(200, TAILNET_DOOR.set_on((self._json(limit=200) or {}).get("on")))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
+            return
+        if route == "/tailnet-door/peers":
+            # the owner's pick of devices on /settings (operator token above, TAILNET-PUSH-1)
+            if MEMBER:
+                self._send(400, {"error": "a member's brain has no tailnet door"})
+                return
+            try:
+                self._send(200, TAILNET_DOOR.set_peers((self._json(limit=4000) or {}).get("peers")))
+            except ValueError as e:
+                self._send(400, {"error": str(e)})
             return
         if route.startswith("/layout"):
             body = self._json(limit=40000)
@@ -7968,6 +7999,11 @@ def main() -> None:
     if LOCAL_WRITE:
         threading.Thread(target=_local_gate_refresh, daemon=True).start()
     signal.signal(signal.SIGHUP, lambda *_: _restart_request("reload signal (Update)"))
+    TAILNET_DOOR.boot()   # the tailnet page door, only when the owner left it on (TAILNET-DOOR-1)
+    if TAILNET_DOOR.running():
+        print(f"tailnet door open on {TAILNET_DOOR.view()['url']} serving {TAILNET_DOOR.folder}", flush=True)
+    elif TAILNET_DOOR.wanted():
+        print(f"tailnet door left on but not opened: {TAILNET_DOOR.error}", flush=True)
     httpd = ThreadingHTTPServer((BIND, PORT), Handler)
     print(f"cc-bridge listening on {BIND}:{PORT}{BASE} cwd={RUN_CWD} tools={ALLOWED_TOOLS} memory={'on' if BRAIN_API_KEY else 'off'} mcp={MCP_CONFIG or 'none'}", flush=True)
     httpd.serve_forever()
