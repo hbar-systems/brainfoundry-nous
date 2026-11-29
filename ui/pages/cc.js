@@ -60,7 +60,7 @@ import { SKINS, FONT_SHAPES, fontFamily as shapeFamily, consoleTheme, consoleFon
 // every colour is a CSS variable set in _app.js, not a fixed palette.
 const C = {
   ink: 'var(--text)', dim: 'var(--muted)', faint: 'var(--muted)', gold: 'var(--accent)',
-  card: 'var(--surface2)', line: 'var(--border)', me: 'var(--user-bg)', meText: 'var(--user-text)', brain: 'var(--surface)', bad: '#7a3a2e',
+  surface: 'var(--surface)', card: 'var(--surface2)', line: 'var(--border)', me: 'var(--user-bg)', meText: 'var(--user-text)', brain: 'var(--surface)', bad: '#7a3a2e',
   onAccent: 'var(--bg)', codeBg: 'var(--code-bg)', codeFg: 'var(--code-fg)',
 }
 const mono = { fontFamily: 'var(--font-mono, monospace)' }
@@ -441,7 +441,7 @@ function BriefBody({ st, post }) {
           <span key={k} style={{ display: 'block', borderLeft: `2px solid ${C.line}`, paddingLeft: '8px', marginBottom: '6px' }}>
             <span style={{ display: 'block', ...mono, fontSize: '9.5px', letterSpacing: '0.08em', textTransform: 'uppercase', color: C.faint }}>{head}</span>
             {v === 'busy' ? <span style={{ fontSize: '12.5px', color: C.faint }}>thinking...</span>
-              : v.error ? <span style={{ fontSize: '12.5px', color: C.red || C.dim }}>{v.error}</span>
+              : v.error ? <span style={{ fontSize: '12.5px', color: C.dim }}>{v.error}</span>
               : <span style={{ display: 'block', fontSize: '12.5px', color: C.ink }}>{v.text}
                   <a data-nopick="1" onClick={(e) => { e.stopPropagation(); post(k, v.text) }} title="Ask this in the thread so it stays in the conversation"
                     style={{ ...mono, display: 'block', marginTop: '3px', fontSize: '10px', color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>post to thread</a></span>}
