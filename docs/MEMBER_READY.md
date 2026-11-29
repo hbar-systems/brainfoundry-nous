@@ -1,5 +1,7 @@
 # A member brain is ready (MEMBERS-11, 2026-11-23)
 
+> Part of the member brain standard: [MEMBER_STANDARD.md](MEMBER_STANDARD.md) (the order to read these pages in, 2026-11-29).
+
 Created: 2026-11-23. The operator's word: one standard for every member brain.
 
 Ready means the member opens it and their daily work is the first thing they can press, and it is easier than what they did before (ChatGPT, their computer). A green update, a sign-in or a health check never makes a brain ready on its own.

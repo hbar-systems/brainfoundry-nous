@@ -2,6 +2,8 @@
 
 # Member lifecycle on a shared box
 
+> Part of the member brain standard: [MEMBER_STANDARD.md](MEMBER_STANDARD.md) (the order to read these pages in, 2026-11-29).
+
 A shared box (docs/MULTI_INSTANCE.md) hosts one brain per member under `/srv/brains/<m>`.
 This page is for when a member leaves, when one of their keys leaks, and when they want their data.
 Four procedures: (a) remove a member, (b) revoke and rotate keys and tell peers, (c) export a member's data to them, (d) incident response.

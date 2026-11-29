@@ -2,6 +2,8 @@ created: 2026-11-06
 
 # Member limits on a shared box
 
+> Part of the member brain standard: [MEMBER_STANDARD.md](MEMBER_STANDARD.md) (the order to read these pages in, 2026-11-29).
+
 A shared box (docs/MULTI_INSTANCE.md) runs several members' brains side by side.
 Without limits, one member, its reasoner or one of its jobs can take the whole box: all the memory, all the CPU, every process slot, the disk, or the money behind a key.
 These limits keep each member to its share.

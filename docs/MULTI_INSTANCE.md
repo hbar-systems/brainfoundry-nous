@@ -1,5 +1,7 @@
 # Several members on one box
 
+> Part of the member brain standard: [MEMBER_STANDARD.md](MEMBER_STANDARD.md) (the order to read these pages in, 2026-11-29).
+
 Dated 2026-10-19. Status: built and tested in a sandbox (every host effect stubbed); the cut-over
 test on a real box (below) has not been run yet, so the RAM figures are still to be measured.
 

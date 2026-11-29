@@ -1,5 +1,7 @@
 # Import: a year of ChatGPT, Claude or any other AI into the brain
 
+> Part of the member brain standard: [MEMBER_STANDARD.md](MEMBER_STANDARD.md) (the order to read these pages in, 2026-11-29).
+
 Created: 2026-10-13.
 Tool: `scripts/import_chats.py`. Tests: `tests/test_import_chats.py` (synthetic fixtures only).
 

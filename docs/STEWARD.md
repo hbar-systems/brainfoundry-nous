@@ -5,6 +5,8 @@ job: STEWARD-1
 
 # The setup period: a helper finishes the move-in
 
+> Part of the member brain standard: [MEMBER_STANDARD.md](MEMBER_STANDARD.md) (the order to read these pages in, 2026-11-29).
+
 A member's move-in took four days of the operator at her laptop, reading photos of her screen into a thread: the import stalled, three counts disagreed, a queue was lost on restart, a re-run brought 95 files twice, and her own brain told her to run another import line with a token, because it could not see what it already held. The setup period replaces that relay. A helper (the operator's steward run, outside this template) does the setup through the brain's own doors, under a key the member agreed to, and stops at the steps only a person can do.
 
 ## What the person does, and only that

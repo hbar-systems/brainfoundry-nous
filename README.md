@@ -36,6 +36,7 @@ Quickstart; the deeper model is in [Trust model](#trust-model-v09--read-this-bef
 _See a brain live right now: **[nous.brainfoundry.ai](https://nous.brainfoundry.ai)** — a demo GIF lands here shortly._
 
 Have a brain already? Start with the [Member Handbook](docs/handbook/README.md): eight short pages, plain language.
+Making brains for friends or members on a shared box: [docs/MEMBER_STANDARD.md](docs/MEMBER_STANDARD.md).
 
 ## Quickstart
 
