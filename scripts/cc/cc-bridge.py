@@ -119,6 +119,12 @@ CWD = os.environ.get("CC_CWD", str(Path.home() / "brain"))
 HANDS_USER = os.environ.get("CC_HANDS_USER", "").strip()
 HANDS_HOME = Path(os.environ.get("CC_HANDS_HOME", "").strip() or (f"/home/{HANDS_USER}" if HANDS_USER else str(Path.home())))
 REASONER = os.environ.get("CC_BIN", str(HANDS_HOME / ".local" / "bin" / "claude"))
+# The inbox (BRIDGE-IN-1, 2026-12-01): attachments, big uploads and the memo tape's default live in CC_IN_DIR,
+# default HANDS_HOME/in. A box whose home disk is small points it at a bigger volume by setting, not by a link:
+# open_dir refuses a link the hands made (cc_extras._link_trusted), and the free-space floor is measured on
+# the disk of the folder written to.
+IN_DIR = Path(os.path.expanduser(os.environ.get("CC_IN_DIR", "").strip() or str(HANDS_HOME / "in")))
+TAPE_DIR = os.environ.get("CC_TAPE_DIR", "").strip() or str(IN_DIR / "memos")
 # The operator token: the console's proxy adds it to every request that came through the
 # owner's login (X-CC-Operator); the bridge refuses page routes without it when it is set.
 # A process on the box itself (the hands) has no way to obtain it.
@@ -435,7 +441,7 @@ SYSTEM += _apps_line()
 # Just thoughts (hbar 2026-10-24): the panel's fourth door. A thought is kept, never acted on.
 SYSTEM += (
     " Just thoughts: a message that starts with `just thoughts:` is a thought to keep, not a task. Write its text "
-    "(without the prefix) as a new file /home/hands/in/memos/inbox/<YYYY-MM-DD_HHMM>_<slug>.txt, group-readable, "
+    f"(without the prefix) as a new file {TAPE_DIR}/inbox/<YYYY-MM-DD_HHMM>_<slug>.txt, group-readable, "
     "so the memo tape takes it as a memo; for each attached file write a marker <name>.take.txt in that inbox "
     "holding the file's absolute path, so the tape takes it too (a video with sound becomes a memo and stays on the "
     "box as the person's own likeness material). Do not analyse it, do not propose tasks, do not start agents, "
@@ -667,12 +673,11 @@ LOCAL_SYSTEM = CODEX_SYSTEM.split(" When the person wants a change,")[0] + (
 RECENT_HOURS = int(os.environ.get("CC_RECENT_HOURS", "48"))
 RECENT_PROJECTS = HANDS_HOME / ".claude" / "projects" / cc_recent.project_slug(RUN_CWD)
 OUT_DIR = HANDS_HOME / "out"
-IN_DIR = HANDS_HOME / "in"
 for _d in (OUT_DIR, IN_DIR):
     try:
-        _d.mkdir(exist_ok=True)
+        _d.mkdir(exist_ok=True, parents=_d is IN_DIR and bool(os.environ.get("CC_IN_DIR", "").strip()))
     except OSError:
-        pass   # the hands' home is not ours to create in; split-hands.sh makes these
+        pass   # the hands' home is not ours to create in; split-hands.sh makes these (a CC_IN_DIR: the operator)
 FILES = cc_extras.Files({"out": str(OUT_DIR), "in": str(IN_DIR), **({} if SAME_ROOT else {"work": WORK_DIR}), "world": WORLD_DIR, "brain": CWD})
 PAGES = cc_extras.Pages(OUT_DIR)   # /cc/page/<name>/: brain-built working pages on the console origin (COURT-8)
 # The spend meter (2026-10-17, new-mind standard section 4): the brain's own ledger, ~/.cc-bridge/spend.jsonl.
@@ -725,7 +730,7 @@ BIG_UPLOADS = cc_extras.BigUploads(IN_DIR)
 # The memo tape (TAPE-2, 2026-11-14, scripts/cc/cc_tape.py): the console's /tape page reads and writes this one
 # folder through /cc/tape/*; a brain without one (no index.json there) answers {tape: false}. CC_TAPE_SIGNER is
 # the name a sign-off on the page records (default "owner").
-TAPE = cc_tape.Tape(os.environ.get("CC_TAPE_DIR", "").strip() or str(IN_DIR / "memos"),
+TAPE = cc_tape.Tape(TAPE_DIR,
                     signer=os.environ.get("CC_TAPE_SIGNER", "").strip() or "owner")
 # The booth (SING-FREE-1, 2026-11-24, scripts/cc/cc_booth.py): /sing records the microphone and keeps one WAV per take
 # here, one folder per day, named afterwards; CC_BOOTH_DIR overrides <out>/studio/booth.
@@ -5557,7 +5562,7 @@ def _tide_uploads_fresh() -> int:
     """Resumable uploads with a piece in the last 10 minutes (between two pieces no request is open)."""
     try:
         now = time.time()
-        return sum(1 for p in BIG_UPLOADS.partial().iterdir() if now - p.stat().st_mtime < cc_tide.UPLOAD_FRESH)
+        return sum(1 for p in BIG_UPLOADS.partial.iterdir() if now - p.stat().st_mtime < cc_tide.UPLOAD_FRESH)
     except Exception:
         return 0
 
