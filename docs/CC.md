@@ -354,6 +354,7 @@ The settings named in the sections above are explained where they are used. Thes
 | `CC_BIN` | `<hands home>/.local/bin/claude` | cc-bridge.py | The reasoner binary |
 | `CC_CODEX_BIN` | found in the hands' home | cc-bridge.py | The Codex binary for the Codex and local seats |
 | `CC_HANDS_HOME` | `/home/<CC_HANDS_USER>`, else the bridge's home | cc-bridge.py | Home of the hands user |
+| `CC_THREAD_SWAP` | off | cc-bridge.py | `1` lets a standing thread of /systems start a fresh reasoner session under itself when its context is large ("The thread swap") (THREAD-SWAP-1, 2026-12-02) |
 | `CC_IN_DIR` | `<CC_HANDS_HOME>/in` | cc-bridge.py | The inbox: attachments (`<in>/<date>/`), big uploads (`<in>/.partial/`), the memo tape's default. Point it at a bigger volume by setting, not by a link: the bridge refuses a link the hands made. The 5 GB floor is measured on this folder's disk (BRIDGE-IN-1, 2026-12-01) |
 | `CC_MODEL` | empty (the reasoner's default) | cc-bridge.py | Model of the reasoner; the model switch writes it |
 | `CC_TIMEOUT` | `900` with `CC_BOX=1`, else `300` | cc-bridge.py | Seconds of silence before a turn is stopped |
@@ -517,6 +518,18 @@ Steering: when the person asks the central chat to tell another system something
 When a thread carries several open branches, the brain ends its answer with a tree of them: one row per branch, with its state (done, yours, running, scheduled, later, blocked, killed) and a short note. Press a row and its card opens under it: why the branch is in that state, one full link, and **talk**, which puts a question about that branch in the chat box for you to finish and send. A branch with branches under it has a small fold at the right. Branches stay on the tree from answer to answer until they are done or killed.
 
 For the reasoner: one `<tree>{"title": ..., "nodes": [{"id", "label", "state", "note", "why", "link", "ask", "children"}]}</tree>` block before any choices or pane block (parser `ui/lib/tree.js`, drawing `ui/components/ThreadTree.js`). A block that does not parse shows nothing. Links are limited to https addresses, `/talk` threads and console routes. The block is never read aloud. Telegram still shows the block as text (not handled yet).
+
+## The thread swap (THREAD-SWAP-1, 2026-12-02)
+
+A standing thread of `/systems` can run for weeks; the reasoner session under it then carries hundreds of thousands of tokens on every call. The swap replaces that session and nothing else: the thread's id, title, tile and history stay. **Off by default**; one setting, `CC_THREAD_SWAP=1` in the bridge env (`printf 1 | bash scripts/cc/set-env.sh CC_THREAD_SWAP`), switches it on for that brain. Code: `scripts/cc/cc_swap.py` and the `_swap_*` functions of `cc-bridge.py`; tests: `tests/test_cc_swap.py`.
+
+- When: before a Claude turn on a standing thread, when its last call carried more than 150k tokens, or more than 100k after more than 60 idle minutes. The size is the last main-line call's (fresh input + cache write + cache read), kept as `ctx` on the thread's row; the turn's own usage total is a sum over its steps and is not used. A thread not measured yet is read from the end of its transcript.
+- Never: while a job the thread started runs, while a card of it waits, when its turns cannot be read from the brain, or when the state card could not be written. Each of these is an ordinary turn on the old session, with a line in the bridge log.
+- Card first: the state card (a card in `ops/cards` whose `Thread:` line names the session, else `ops/cards/<system>.md`, `ops/lanes/<system>.md`, the card mapped in `ops/wall/states.json`, else a new `ops/cards/<system>.md`) gets one block, "Where it stopped", replaced each time, written as the hands user.
+- The seed, built without a reasoner: the card, the person's standing rules in the thread (their own sentences, found by word match), running jobs of the system, what the person owes, open decisions and next rows (`ops/systems/<id>/open.tsv`), the last 10 turns verbatim, and the path of the older session. Every block is fenced with a random mark; only the `person` blocks hold the person's words, the rest is marked as data.
+- The old session is never deleted. A swapped turn that fails or is stopped keeps it, and the next hour's turns run on it. `POST /cc/systems/swap-back {"system"}` (a page route, operator token) is the "go back" press in the pane's head: the thread resumes the session before its last swap, is told the turns it missed, and stays there until the press on "held" (`{"hold": false}`). The reasoner deletes its own transcripts after its cleanup period (30 days unless set); after that a press back is refused.
+- The record: `~/.cc-bridge/swaps.tsv` (at, system, thread, old, new, ctx, event, why; events swap, failed, back, release); `GET /cc/board` carries `swaps` (per day) and the board shows it.
+- The size mark: each standing thread's tile and pane head on `/systems` shows what its last call carried (green under 150k, amber to 400k, red above), whether or not the swap is on.
 
 ## Cards are a log, and talk in place (INLINE-1, 2026-11-23)
 

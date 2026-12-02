@@ -127,6 +127,7 @@ function framesLayout(shown, focus, central, strip = 'clamp(190px, 18%, 280px)')
 //         another thing: an instrument's own page, WALL-3)
 //   his   of those, the ones that wait on him         (tile.open_rows.his: court decisions and his tasks; the accent)
 //   last  the time of the last turn in its thread     (tile.said.at; "live" while it answers)
+//   ctx   what its last call carried, in k tokens     (tile.ctx: green under 150k, amber to 400k, red above; THREAD-SWAP-1)
 // -> [{ k, text, title }], numbers first, few words.
 function hhmm(iso, now) {
   const d = new Date(iso)
@@ -155,6 +156,11 @@ function paneMarks(tile, now) {
   else if (s && s.at) {
     const w = hhmm(s.at, now)
     if (w) out.push({ k: 'last', text: w, title: `last turn in the ${sid} thread: ${new Date(s.at).toLocaleString('en-GB')}` })
+  }
+  const x = t.ctx && typeof t.ctx === 'object' ? t.ctx : null
+  if (x && Number(x.tok) > 0) {
+    out.push({ k: 'ctx ' + (x.level || 'green'), text: `${Math.max(1, Math.round(x.tok / 1000))}k`,
+      title: `the ${sid} thread carries ${Math.round(x.tok / 1000)}k tokens of context` + (x.hold ? '; held on the session before its last swap' : '') })
   }
   return out
 }

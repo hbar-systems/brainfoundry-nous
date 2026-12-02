@@ -167,6 +167,10 @@ const CSS = `
 .sy-mk.run{color:var(--rust);display:inline-flex;align-items:center;gap:5px}
 .sy-mk.run::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;animation:sy-pulse 2.4s ease-in-out infinite}
 .sy-mk.his{color:var(--rust);font-weight:500}
+.sy-mk.ctx{display:inline-flex;align-items:center;gap:4px}
+.sy-th .sy-mk.ctx{margin-left:8px;font-size:12px;color:var(--muted);vertical-align:2px}
+.sy-mk.ctx::before{content:'';width:5px;height:5px;border-radius:50%;background:#5d7a4a}
+.sy-mk.ctx.amber::before{background:#b9822b}.sy-mk.ctx.red::before{background:#a3392b}
 .sy-all{font-size:13px;color:var(--muted);padding:3px 9px;border-radius:999px;background:var(--bg)}
 .sy-all:hover,.sy-all:focus-visible{color:var(--rust)}
 .sy-deck{position:sticky;top:var(--top);height:calc(100vh - var(--top));display:flex;flex-direction:column;min-width:0;overscroll-behavior-x:none;overflow:clip}
@@ -282,6 +286,7 @@ function Tile({ t, open, kind, sel, onKind, onName, onTalk, surfs, onPad }) {
       style={surfs && surfs.length ? { '--sfh': surfs[0].hue } : undefined}>
       <button className="sy-th" onClick={() => onName(t.id)} title={t.description || t.id} aria-pressed={sel ? 'true' : 'false'}>
         <span className="sy-nm">{t.id}</span>
+        {t.ctx && t.ctx.tok > 0 ? <span className={'sy-mk ctx ' + t.ctx.level} title={`its thread carries ${Math.round(t.ctx.tok / 1000)}k tokens of context`}>{Math.max(1, Math.round(t.ctx.tok / 1000))}k</span> : null}
       </button>
       <div className="sy-ns">
         {KINDS.map(([k, label]) => (c[k] ? (
@@ -464,6 +469,17 @@ function Thread({ sid, tile, thread, err, show, onBack, onClose, central, place,
   const c = (tile && tile.counts) || {}
   const st = state && state.busy ? (state.waiting ? 'waits for you' : state.writing ? 'writing' : 'thinking') : ''
   const name = central ? 'central' : sid
+  const [swapping, setSwapping] = useState(false)
+  // THREAD-SWAP-1: one press puts the thread back on the session before its last swap; a press on "held" lets it swap again
+  const swapBack = async (hold) => {
+    setSwapping(true)
+    try {
+      const r = await fetch('/cc/systems/swap-back', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ system: sid, hold }) })
+      const d = await r.json().catch(() => ({}))
+      setMsg(r.ok ? { text: hold ? 'back on the session before' : 'it may start fresh again' } : { error: d.error || `the bridge said ${r.status}` })
+    } catch { setMsg({ error: 'the bridge did not answer' }) }
+    setSwapping(false)
+  }
   const marks = sid ? paneMarks({ ...(tile || {}), id: name }) : []
   const big = zoom === 'focus'
   const grow = big ? `back to all (Esc)` : `read ${name || 'it'} large; Esc comes back`
@@ -505,6 +521,11 @@ function Thread({ sid, tile, thread, err, show, onBack, onClose, central, place,
           <button className="sy-pm mv" onClick={() => { setLayer(false); setMoving(true) }} title={`${name} is on page ${page + 1}; press to move it`} aria-label={`move ${name} to another page`}>
             <Svg k="page" />{pages > 1 ? page + 1 : ''}</button>
         )) : null}
+        {sid && tile && tile.ctx && (tile.ctx.back || tile.ctx.hold) && zoom !== 'mini' ? (
+          <button className="sy-pm" disabled={swapping} onClick={() => swapBack(!tile.ctx.hold)}
+            title={tile.ctx.hold ? `${name} stays on its older session; press to let it start fresh again when it grows large` : `${name} goes on in a fresh session; press to go back to the one before`}>
+            {tile.ctx.hold ? 'held' : 'go back'}</button>
+        ) : null}
         {sid ? <Mic sid={sid} onDone={setMsg} /> : null}
         {thread ? <a className="sy-m" href={`/talk?thread=${encodeURIComponent(thread)}`} aria-label="open the thread in full" title="open the thread in full"><Svg k="link" /></a> : null}
         {onZoom && !big ? <button className="sy-m" onClick={onZoom} aria-label={grow} title={grow}><Svg k="grow" /></button> : null}
