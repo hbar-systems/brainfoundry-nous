@@ -57,6 +57,8 @@ Endpoints (JSON):
   POST /cc/tailnet-door/peers {"peers":[ip]}  the devices that may open it (none picked = it does not open)
   GET  /cc/autoupdate/quiet?terminal=<epoch>  POST /cc/autoupdate/begin {from,to}  /end {rc,head,to}: the root timer's door
                           (scripts/tide/brain-tide.sh), uid 0 on loopback only; begin asks the rule again and says the line before
+  POST /cc/systems/swap-back {"system","hold"?} -> the thread goes back to the session before its last swap and
+                          stays there; {"hold": false} lets it swap again (THREAD-SWAP-1, cc_swap.py)
   POST /cc/systems/voice?system=<id>  multipart audio -> in/<date>/memo_<id>_<stamp>.<ext> for the memo tape
   GET  /cc/tape           {tape, dir, vocab, signer}: the memo tape folder, or {tape:false} (TAPE-2, cc_tape.py)
   GET  /cc/tape/file?path=<p>  /cc/tape/stat?path=<p>   a file in the tape folder only (byte ranges honoured)
@@ -587,6 +589,7 @@ import cc_codex_gate  # noqa: E402   the Codex seat's gated write mode (2026-11-
 import cc_local  # noqa: E402   the Local seat (2026-10-25): Codex's machinery, a self-hosted model
 import cc_private  # noqa: E402   the private seat's lean engine (SEAT-3, 2026-11-23): Ollama direct, three read-only tools
 import cc_systems  # noqa: E402   the systems board (BOARD-3, 2026-11-12)
+import cc_swap  # noqa: E402   a standing thread keeps its place while the session under it starts fresh (THREAD-SWAP-1)
 import cc_systems_done  # noqa: E402   what each system already finished (SYSTEMS-PAGES-1, 2026-11-27)
 import cc_surfaces  # noqa: E402   the surfaces register: a system's name -> its card (SURFACES-1, 2026-11-24)
 import cc_dashboard  # noqa: E402   the owner's dashboard: knowledge map + live row (DASH-1, 2026-11-22)
@@ -1185,6 +1188,7 @@ class Run:
         # final result carries only the LAST text; the page and the brain's record keep all of it.
         self.items: list = []
         self.seat = ""                    # the seat answering this run; "local" pins its cards (OPEN-SEAT-1)
+        self.ctx = 0                      # tokens the last main-line call of this turn carried (THREAD-SWAP-1)
 
     def emit(self, kind: str, payload: dict) -> None:
         with self.lock:
@@ -3511,6 +3515,8 @@ def _record_turn(state: dict, message: str, reply: str, card: dict | None, earli
             cc_lanes.unarchive_on_turn(th)   # an archived thread that gets a new turn comes back (THREADS-1)
             if state.get("session_id"):
                 th["claude"] = state["session_id"]
+            if state.get("ctx"):
+                th["ctx"] = state["ctx"]
             if state.get("codex_id"):
                 th["codex"] = state["codex_id"]
             if state.get("local_id"):
@@ -4063,7 +4069,7 @@ def _first_use(fresh: bool) -> str:
             "questions. The areas, remembered state, not the person's words:\n" + _map_lines(mp))
 
 
-def _compose(message: str, recent: str = "", first_use: str = "") -> tuple[str, int]:
+def _compose(message: str, recent: str = "", first_use: str = "", seed: str = "") -> tuple[str, int]:
     global LAST_SOURCES
     chunks = _memory(message)
     LAST_SOURCES = list(dict.fromkeys(c["source"] for c in chunks))[:12]
@@ -4095,6 +4101,8 @@ def _compose(message: str, recent: str = "", first_use: str = "") -> tuple[str, 
                      "before calling them running.\n\n" + card + "\n</state-card>")
     if first_use:
         parts.append("<first-use>\n" + first_use + "\n</first-use>")
+    if seed:
+        parts.append(seed)
     parts.append("<message>\n" + message + "\n</message>")
     return "\n\n".join(parts), len(chunks)
 
@@ -4265,6 +4273,9 @@ def _stream_turn(cmd: list[str], on_event, run: Run | None = None, prompt: str =
                     seen_text = True
                     on_event("text", {"t": d.get("text", "")})
             elif kind == "assistant":
+                # the context's size is the LAST call's, not the turn's sum over its steps; a subagent's is not ours
+                if not ev.get("parent_tool_use_id"):
+                    run.ctx = cc_swap.tokens((ev.get("message") or {}).get("usage")) or run.ctx
                 for blk in ((ev.get("message") or {}).get("content") or []):
                     if blk.get("type") == "tool_use":
                         in_tool[0] = True
@@ -4288,11 +4299,11 @@ def _stream_turn(cmd: list[str], on_event, run: Run | None = None, prompt: str =
     return result, err, proc.returncode
 
 
-def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_event=None, run: Run | None = None, recent: str = "", first_use: str = "") -> tuple[str, str | None, bool]:
+def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_event=None, run: Run | None = None, recent: str = "", first_use: str = "", seed: str = "") -> tuple[str, str | None, bool]:
     """A turn. With on_event, the reasoner streams (start / text / tool events) and the
     same reply comes back at the end; META holds the last turn's usage for the page."""
-    prompt, used = _compose(message, recent, first_use)
-    print(f"memory chunks={used} recent={len(recent)}", flush=True)
+    prompt, used = _compose(message, recent, first_use, seed)
+    print(f"memory chunks={used} recent={len(recent)}" + (f" seed={len(seed)}" if seed else ""), flush=True)
     tools = [t.strip() for t in ALLOWED_TOOLS.split(",") if t.strip()]
     tools += [t for t in KNOWLEDGE_TOOLS if t not in tools]   # read-only, no card, like Read (KNOWLEDGE-REACH-1)
     cmd = [REASONER, "-p", "--output-format", "json",
@@ -4340,10 +4351,10 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
             err = err_msg or (stderr or out or "no output").strip()[-600:]
             low = err.lower()
             if session_id and ("session" in low or "resume" in low) and not err_msg and not emitted["any"]:
-                return _run_turn(message, None, on_event=on_event, run=run)
+                return _run_turn(message, None, on_event=on_event, run=run, seed=seed)
             if "refresh oauth token" in low and not _retry and not emitted["any"]:
                 time.sleep(4)
-                return _run_turn(message, session_id, _retry=True, on_event=on_event, run=run, recent=recent)
+                return _run_turn(message, session_id, _retry=True, on_event=on_event, run=run, recent=recent, seed=seed)
             if "log in" in low or "login" in low or "not authenticated" in low or "sign in again" in low:
                 return "The reasoner's sign-in needs renewing. Use disconnect and connect again below.", session_id, True
             return f"The reasoner could not answer this turn: {err}", session_id, True
@@ -4366,11 +4377,11 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
             err = err_msg or (proc.stderr or out or "no output").strip()[-600:]
             low = err.lower()
             if session_id and ("session" in low or "resume" in low) and not err_msg:
-                return _run_turn(message, None)
+                return _run_turn(message, None, seed=seed)
             if "refresh oauth token" in low and not _retry:
                 # Two processes refreshing the same sign-in at once; the vendor calls it transient.
                 time.sleep(4)
-                return _run_turn(message, session_id, _retry=True, recent=recent)
+                return _run_turn(message, session_id, _retry=True, recent=recent, seed=seed)
             if "log in" in low or "login" in low or "not authenticated" in low or "sign in again" in low:
                 return "The reasoner's sign-in needs renewing. Use disconnect and connect again below.", session_id, True
             return f"The reasoner could not answer this turn: {err}", session_id, True
@@ -4985,8 +4996,11 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
             reply, sid, is_error = _run_codex_turn(message, state.get(skey), on_event=run.emit, run=run,
                                                    recent=_recent(message, fresh), first_use=_first_use(fresh), seat=seat)
         else:
-            reply, sid, is_error = _run_turn(message, state.get(skey), on_event=run.emit, run=run,
-                                             recent=_recent(message, fresh), first_use=_first_use(fresh))
+            swap = {} if fresh else _swap_before(state)
+            reply, sid, is_error = _run_turn(message, None if swap.get("swap") else state.get(skey), on_event=run.emit, run=run,
+                                             recent=_recent(message, fresh), first_use=_first_use(fresh), seed=swap.get("seed") or "")
+            sid = _swap_after(swap, sid, bool(is_error or run.stopped))
+            state["ctx"] = 0 if swap.get("swap") and sid == swap["old"] else run.ctx   # a swap that failed measures nothing
         state["reasoner"] = seat
         if sid:
             state[skey] = sid
@@ -6132,6 +6146,7 @@ def _board() -> dict:
     out = cc_extras.board_tiles(runs, lines, jobs, _threads_load(), pend, _board_dismissed(), time.time(),
                                 result_fn=_board_result, roots=(str(OUT_DIR), WORLD_DIR, str(IN_DIR)))
     out["max_runs"] = MAX_RUNS
+    out["swaps"] = SWAPS.per_day()   # {date: thread swaps}, the last days that had one (THREAD-SWAP-1)
     systems = {str(th.get("brain")): th.get("system") or "" for th in _threads_load() if th.get("brain")}
     for t in out.get("tiles") or []:   # the production mark, the same lanes as the thread list (THREADS-1)
         t["lane"] = LANES.of(t.get("title") or "", systems.get(str(t.get("thread") or ""), ""))
@@ -6254,6 +6269,7 @@ def _systems_view(depth: str | None = None, slim: bool = False) -> dict:
     rows = {x.get("brain"): x for x in _threads_load() if isinstance(x, dict) and x.get("brain")}
     for t in d["tiles"]:
         t["said"] = _systems_said(t["thread"], rows.get(t["thread"])) if t.get("thread") else None
+        t["ctx"] = _swap_mark(t["thread"], rows.get(t["thread"])) if t.get("thread") else None
     _systems_depth(d, depth)
     if slim:
         _systems_slim(d)
@@ -6646,6 +6662,194 @@ def _steer(tid: str, body: dict, start=None) -> tuple[int, dict]:
     (start or (lambda f: threading.Thread(target=f, daemon=True).start()))(run)
     print(f"steer system={sid} thread={tid[:8]} from={(frm or '-')[:8]} chars={len(message)}", flush=True)
     return 202, {"ok": True, "system": sid, "thread": tid, "reports_to": frm}
+
+
+# The thread swap (THREAD-SWAP-1, 2026-12-02; cc_swap.py; docs/CC.md "The thread swap"). hbar 2026-11-24: "if new
+# thread is needed it should be replaced on the backend without me or user knowing it was". OFF unless
+# CC_THREAD_SWAP=1. Before a turn on a standing thread whose last call was too large, the turn runs with no
+# --resume and a seed before the message; the new session id lands in the same threads.json entry. Never while a
+# job the thread started runs or a card waits; the state card is written first, and when that fails there is no
+# swap. A swapped turn that does not end in an answer keeps the old session, which is never deleted.
+SWAP_ON = os.environ.get("CC_THREAD_SWAP", "").strip() == "1"
+SWAPS = cc_swap.Store(STATE_DIR)
+SWAP_SCRIPT = Path(__file__).resolve().parent / "cc_swap.py"
+
+
+def _swap_transcript(session) -> Path | None:
+    return RECENT_PROJECTS / f"{session}.jsonl" if re.fullmatch(r"[0-9a-f-]{36}", str(session or "")) else None
+
+
+def _swap_ctx(row: dict | None) -> int:
+    """The standing thread's context: what the bridge measured on its last turn, else its transcript's last call."""
+    row = row or {}
+    if int(row.get("ctx") or 0) > 0:
+        return int(row["ctx"])
+    p = _swap_transcript(row.get("claude"))
+    return cc_swap.transcript_ctx(p) if p else 0
+
+
+def _swap_mark(tid: str, row: dict | None) -> dict | None:
+    """The size mark of a /systems tile: {tok, level, on, back, hold}."""
+    n, ent = _swap_ctx(row), SWAPS.get(tid)
+    if not n and not ent:
+        return None
+    return {"tok": n, "level": cc_swap.level(n), "on": SWAP_ON, "back": bool(ent.get("old") and not ent.get("hold")),
+            "hold": bool(ent.get("hold"))}
+
+
+def _swap_messages(tid: str) -> list | None:
+    d = _brain_api("GET", f"/sessions/{tid}/messages")
+    return d.get("messages") if isinstance(d, dict) and isinstance(d.get("messages"), list) else None
+
+
+def _swap_waits(tid: str, messages: list) -> str:
+    """Why the thread may not be swapped now: a job it started runs, or a card of it waits; '' when free."""
+    if JOBS.running_by_thread().get(tid):
+        return "a job it started runs"
+    runs = {r.id for r in _runs_active() if r.thread == tid}
+    if any(a.get("run") in runs for a in list(ASKS.values())):
+        return "a card waits"
+    if GATE is not None:
+        text = "\n".join(str(m.get("content") or "") for m in messages if isinstance(m, dict))
+        ids = [str(pm.public().get("id") or "") for pm in GATE.pending()]
+        if any(i and i in text for i in ids):
+            return "a card waits"
+    return ""
+
+
+def _swap_running(sid: str) -> list:
+    """The jobs running now that belong to the system, whoever started them."""
+    if not WORLD_DIR:
+        return []
+    w = Path(WORLD_DIR)
+    got = cc_systems._jobs([j for j in JOBS.list(SYSTEMS_JOBS_SEEN) if j.get("ended") is None], _systems_known(),
+                           cc_systems.load_filing(w), w)
+    return [f"{j['rec'].get('id')} {str(j['rec'].get('title') or '')[:160]} (started {cc_systems._stamp(j['rec'].get('started'))})"
+            for j in got if j["system"] == sid]
+
+
+def _swap_write_card(rel: str, block: str, sid: str) -> None:
+    """Written as the hands, who own the world. Raises when the card does not hold the block afterwards."""
+    r = subprocess.run(_as_hands(["python3", str(SWAP_SCRIPT), "write-card"]), text=True, capture_output=True, timeout=30,
+                       input=json.dumps({"world": WORLD_DIR, "rel": rel, "block": block, "system": sid}))
+    if r.returncode != 0 or r.stdout.strip() != "ok":
+        raise OSError(f"card not written: {(r.stderr or r.stdout).strip()[-160:]}")
+
+
+def _swap_before(state: dict) -> dict:
+    """Around a Claude turn of a thread with a session. {} (an ordinary turn), {"seed"} (the old session goes on, told
+    what it missed after a press back) or {"swap", "seed", ...} (run fresh). Never raises: any doubt is an ordinary turn."""
+    tid, old = state.get("brain_session_id"), state.get("session_id")
+    try:
+        sid = _steer_target(tid) if tid and old else None
+        if sid is None:
+            return {}
+        ent = SWAPS.get(tid)
+        if ent.get("catch_up") and old == ent.get("catch_for"):
+            msgs = _swap_messages(tid)
+            missed = [t for t in cc_swap.group_turns(msgs) if t["at"] >= ent["catch_up"]] if msgs is not None else []
+            return {"tid": tid, "sid": sid, "old": old, "catch_up": True,
+                    "seed": cc_swap.seed(sid, missed, catch_up=True)} if missed else {}
+        if not SWAP_ON or ent.get("hold") or not WORLD_DIR or time.time() - float(ent.get("failed") or 0) < cc_swap.COOL_S:
+            return {}
+        row = next((x for x in _threads_load() if x.get("brain") == tid), {})
+        ctx = _swap_ctx(row)
+        why = cc_swap.due(ctx, cc_swap.idle_since(row.get("last")))
+        if not why:
+            return {}
+        msgs = _swap_messages(tid)
+        turns = cc_swap.group_turns(msgs)
+        if not turns:
+            raise OSError("the brain did not give the thread's turns")
+        held = _swap_waits(tid, msgs)
+        if held:
+            print(f"swap: {sid} due ({why}) but {held}", flush=True)
+            return {}
+        w = Path(WORLD_DIR)
+        rel = cc_swap.card_path(w, sid, old, cc_systems.state_cards(w).get(sid))
+        running, rows = _swap_running(sid), cc_swap.rows_of(cc_systems._open_tsv(w, sid))
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        _swap_write_card(rel, cc_swap.card_block(now, turns, running, rows, why), sid)
+        older = [str(p) for p in map(_swap_transcript, [old] + list(reversed(ent.get("chain") or []))) if p]
+        seed = cc_swap.seed(sid, turns, card=(w / rel).read_text(errors="replace")[:cc_swap.CARD_MAX], card_rel=rel,
+                            running=running, rows=rows, older=" ; ".join(older))
+        # asked again: the card and the brain took a moment, and a job may have started meanwhile
+        held = _swap_waits(tid, msgs)
+        if held:
+            print(f"swap: {sid} due ({why}) but {held}", flush=True)
+            return {}
+        return {"swap": True, "seed": seed, "tid": tid, "sid": sid, "old": old, "ctx": ctx, "why": why, "at": now[:19]}
+    except Exception as e:  # noqa: BLE001   (a swap is never a reason to lose a turn)
+        print(f"swap: {str(tid)[:8]} kept its session: {type(e).__name__}: {e}", flush=True)
+        return {}
+
+
+def _swap_after(sw: dict, new: str | None, failed: bool) -> str | None:
+    """The session the thread resumes from now on. A swapped turn that failed or was stopped keeps the old one."""
+    if not sw:
+        return new
+    tid, sid, old = sw["tid"], sw["sid"], sw["old"]
+    try:
+        if not sw.get("swap"):
+            if not failed:
+                SWAPS.update(tid, catch_up=None, catch_for=None)
+            return new
+        if failed or not new or new == old:
+            SWAPS.update(tid, failed=int(time.time()), catch_up=sw["at"], catch_for=old)   # the old one is told this turn
+            SWAPS.log(sid, tid, old, new, sw["ctx"], "failed", sw["why"])
+            return old
+        # on disk before the new session is used: without it nothing could bring the old one back
+        chain = [c for c in SWAPS.get(tid).get("chain") or [] if c != old] + [old]
+        SWAPS.update(tid, old=old, new=new, chain=chain[-6:], at=sw["at"], why=sw["why"], failed=None, catch_up=None, catch_for=None)
+        SWAPS.log(sid, tid, old, new, sw["ctx"], "swap", sw["why"])
+        print(f"swap: {sid} {old[:8]} -> {new[:8]} ({sw['why']})", flush=True)
+        return new
+    except OSError as e:
+        print(f"swap: {sid} not recorded, the old session stays: {type(e).__name__}", flush=True)
+        return old if sw.get("swap") else new
+
+
+def _swap_back(sid: str, hold: bool) -> tuple[int, dict]:
+    """One press: the standing thread goes back to the session before its last swap and stays on it. Its next turn
+    carries the turns that session did not see. hold False: the thread may swap again."""
+    tid = SYSTEMS_THREADS.get(sid)
+    if not tid or _steer_target(tid) != sid:
+        return 404, {"ok": False, "error": "that system has no standing thread"}
+    ent = SWAPS.get(tid)
+    with RUNS_LOCK:
+        if _run_for_thread(tid) or QUEUES.get(tid):
+            return 409, {"ok": False, "busy": True, "error": f"{sid} is answering now; press it again when it is free"}
+        try:
+            if not hold:
+                SWAPS.update(tid, hold=None)
+                SWAPS.log(sid, tid, ent.get("new"), ent.get("old"), "", "release", "the person's press")
+                return 200, {"ok": True, "system": sid, "thread": tid, "hold": False}
+            old = ent.get("old")
+            if not old:
+                return 404, {"ok": False, "error": f"the {sid} thread was never swapped"}
+            if ent.get("hold"):
+                return 200, {"ok": True, "system": sid, "thread": tid, "hold": True}
+            p = _swap_transcript(old)
+            if p is None or (os.access(p.parent, os.R_OK | os.X_OK) and not p.exists()):
+                return 409, {"ok": False, "error": "the session before the swap is not on this box any more"}
+            threads = _threads_load()
+            row = next((x for x in threads if x.get("brain") == tid), None)
+            if row is None:
+                return 404, {"ok": False, "error": "that conversation is not on this box any more"}
+            new = row.get("claude")
+            SWAPS.update(tid, hold=True, catch_up=ent.get("at"), catch_for=old)
+            row["claude"] = old
+            row.pop("ctx", None)          # measured again: the old session's size, from its transcript
+            _threads_save(threads)
+            st = _load_state()
+            if st.get("brain_session_id") == tid:
+                st["session_id"] = old
+                _save_state(st)
+            SWAPS.log(sid, tid, new, old, "", "back", "the person's press")
+        except OSError as e:
+            return 500, {"ok": False, "error": f"not saved: {type(e).__name__}"}
+    print(f"swap: {sid} back to {old[:8]} by the person's press", flush=True)
+    return 200, {"ok": True, "system": sid, "thread": tid, "hold": True}
 
 
 def _systems_voice(sid: str, ctype: str, raw: bytes) -> tuple[int, dict]:
@@ -7506,6 +7710,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(502, {"ok": False, "error": "the brain did not open the thread (its api did not answer)"})
                 return
             self._send(200, {"ok": True, "system": sid, "thread": tid, "created": created})
+            return
+        if route == "/systems/swap-back":
+            body = self._json(limit=2000) or {}
+            sid = _systems_id(body.get("system"))
+            self._send(*((400, {"ok": False, "error": "which system? (not in the registry)"}) if sid is None
+                         else _swap_back(sid, body.get("hold") is not False)))
             return
         if route == "/cards/answered":
             # INLINE-1: the owner pressed "answered" on one card of the thread's log

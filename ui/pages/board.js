@@ -171,6 +171,10 @@ export default function Board() {
           <a href="/talk?thread=new" title="Start a new conversation" aria-label="new conversation"
              style={{ ...mono, fontSize: '13px', lineHeight: 1, padding: '3px 10px', borderRadius: '6px', border: `1px solid ${C.gold}`, color: C.gold, textDecoration: 'none' }}>+ new</a>
           {board && board.max_runs ? <span style={{ ...mono, fontSize: '11px', color: C.dim }}>up to {board.max_runs} answer at once</span> : null}
+          {board && board.swaps && Object.keys(board.swaps).length ? (
+            <span title="standing threads that went on in a fresh session, per day" style={{ ...mono, fontSize: '11px', color: C.dim }}>
+              swaps {Object.entries(board.swaps).map(([d, n]) => `${d.slice(5)} ${n}`).join(' · ')}</span>
+          ) : null}
           <a href="/map" style={link}>map</a>
           <a href="/cortex" style={link}>cortex</a>
           <a href="/agents" style={link}>agents</a>
