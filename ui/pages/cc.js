@@ -20,6 +20,7 @@ import FirstSignIn from '../components/FirstRun'
 import SignInSteps from '../components/SignInSteps'
 import SeatChoice from '../components/SeatChoice'
 import { currentStep, showFirstRun } from '../lib/firstRun'
+import { CARDS_WAIT, readJson, retryIn, underLive } from '../lib/opening'
 import { VEILS, readWall, setVeil, clearWall, setWallFromFile } from '../lib/wallpaper'
 import { press, routeName, slashName, choiceName } from '../lib/presses'
 import { synopsis, splitChoices, remarkMoney, remarkActions, remarkAgents, sentenceAround } from '../lib/choices'
@@ -90,7 +91,7 @@ function sharedHealth(fresh) {
   const url = fresh === true ? '/cc/health?fresh=1' : '/cc/health'
   const c = host.__ccHealth
   if (fresh !== true && c && Date.now() - c.at < 5000) return c.p
-  const p = host.fetch(url, { cache: 'no-store' }).then(r => (r.ok ? r.json() : Promise.reject(r.status)))
+  const p = readJson(url, undefined, host)   // a check that never answers ends, and is asked again (COLUMN-1)
   host.__ccHealth = { at: Date.now(), p }
   p.catch(() => { if (host.__ccHealth && host.__ccHealth.p === p) host.__ccHealth = null })
   return p
@@ -2004,6 +2005,10 @@ function CC() {
   const [paneDetails, setPaneDetails] = useState(false)
   const exportRef = useRef(null)
   const runningRef = useRef({})
+  const [hist, setHist] = useState(null)   // { key, state: reading | again | failed | ready, why, wait } (COLUMN-1)
+  const histReady = useRef(null)           // the thread whose record has been read once
+  const histRequest = useRef(0)
+  const histTimer = useRef(null)
   const runIdRef = useRef({})     // thread key -> run id from the stream's 'begin', to re-follow a broken stream
   const showThread = (key) => {
     curRef.current = key; setCur(key); setBusy(!!runningRef.current[key])
@@ -2394,23 +2399,37 @@ function CC() {
   // shows the conversation instead of an empty screen.
   // INLINE-1 (2026-11-23): the thread's cards come from its log on the box (GET /cc/cards), merged in
   // time order between the messages with their state, so a reload or a crashed browser loses none.
-  const loadHistory = (brainId) => {
+  // COLUMN-1 (2026-12-02): the read has a time limit, the words never wait on the cards, and until the first read of
+  // a thread succeeds the conversation says what happens ("reading this thread", or the reason and the next try).
+  const loadHistory = (brainId, tries = 0) => {
     if (!brainId) return
-    const cards = fetch(`/cc/cards?thread=${encodeURIComponent(brainId)}`, { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null)).then(d => (d && Array.isArray(d.cards) ? d.cards : [])).catch(() => [])
-    fetch(`/api/bf/sessions/${encodeURIComponent(brainId)}/messages`, { cache: 'no-store' })
-      .then(r => (r.ok ? r.json() : null))
+    const request = ++histRequest.current
+    clearTimeout(histTimer.current)
+    if (histReady.current !== brainId) setHist({ key: brainId, state: tries ? 'again' : 'reading' })
+    const now = () => curRef.current === brainId && request === histRequest.current
+    const cards = readJson(`/cc/cards?thread=${encodeURIComponent(brainId)}`).then(d => (d && Array.isArray(d.cards) ? d.cards : [])).catch(() => [])
+    readJson(`/api/bf/sessions/${encodeURIComponent(brainId)}/messages`)
       .then(async d => {
-        if (!d || !Array.isArray(d.messages)) return
+        if (!d || !Array.isArray(d.messages)) throw new Error('the record came back unreadable')
         // a hand-back is recorded as a bracketed line ("[agent report received: ...]"); it shows as a small line again
         const msgs = d.messages.map(m => ({ ...(m.role !== 'user' && /^\[agent report received[^\]]*\]$/.test((m.content || '').trim())
           ? { who: 'note', text: m.content.trim().slice(1, -1) }
           : { who: m.role === 'user' ? 'me' : 'brain', text: m.content }), ...(logWhen(m.created_at) != null ? { at: logWhen(m.created_at) } : {}) }))
-        const log = await cards
-        if (curRef.current !== brainId) return
-        setTurns(logMerge(msgs, log))
+        const soon = await Promise.race([cards, new Promise(r => setTimeout(() => r(null), CARDS_WAIT))])
+        if (!now()) return
+        const first = histReady.current !== brainId
+        histReady.current = brainId; setHist({ key: brainId, state: 'ready' })
+        let shown = null
+        const put = (list) => setTurns(ts => (shown = first && ts.length ? underLive(list, ts) : list))
+        put(logMerge(msgs, soon || []))
+        if (!soon) cards.then(log => { if (log.length && now()) setTurns(ts => (ts === shown ? logMerge(msgs, log) : ts)) })
       })
-      .catch(() => {})
+      .catch(e => {
+        if (!now() || histReady.current === brainId) return   // a later refresh that fails keeps what is shown
+        const wait = retryIn(tries)
+        setHist({ key: brainId, state: 'failed', why: (e && e.message) || 'no reason given', wait: Math.round(wait / 1000) })
+        histTimer.current = setTimeout(() => { if (curRef.current === brainId) loadHistory(brainId, tries + 1) }, wait)
+      })
   }
   const markAnswered = (t) => {
     if (!t || !t.logId || !curRef.current) return
@@ -2627,13 +2646,16 @@ function CC() {
         window.history.replaceState(window.history.state, '', u.href)
       }
     } catch {}
+    // a pane's own thread is read at once; it does not wait for the sign-in check (COLUMN-1)
+    const early = !!(paneModeRef.current && pin && pin !== 'new')
+    if (early) { showThread(pin); loadHistory(pin) }
     const firstHealth = () => sharedHealth()
       .then(h => {
         setHealth(h); setOpened(true)
         // the bare console opens a NEW thread (hbar 2026-11-04); an old one opens from threads or ?thread=<id>
         if (pin === 'new' || (!pin && !paneModeRef.current)) { freshRef.current = true }
         else if (pin) {
-          showThread(pin); loadHistory(pin)
+          if (!early) { showThread(pin); loadHistory(pin) }
           if ((h.runs || []).some(r => r.thread === pin)) attach(pin)
         } else if (h && h.brain_session_id) {
           showThread(h.brain_session_id); loadHistory(h.brain_session_id)
@@ -2828,7 +2850,7 @@ function CC() {
     // Allowed while another thread answers: that stream keeps running on the box and detaches
     // from this page; this thread's own turn, if one is in flight, is followed through /cc/live.
     if (th.brain === curRef.current) { setShowThreads(false); return }
-    setTurns([]); keepListPane(); showThread(th.brain); loadHistory(th.brain)
+    histReady.current = null; setTurns([]); keepListPane(); showThread(th.brain); loadHistory(th.brain)
     if (!paneModeRef.current) {
       try {
         await fetch('/cc/threads/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ brain: th.brain }) })
@@ -3931,7 +3953,17 @@ function CC() {
               ))}
             </div>
           )}
-          {turns.length === 0 && loggedIn && pending.length === 0 && !(quietHome && !paneMode) && (
+          {turns.length === 0 && paneMode && hist && hist.key === cur && hist.state !== 'ready' && (
+            <p className="cc-opening" role="status" style={{ alignSelf: 'flex-start', width: 'fit-content', maxWidth: '100%', margin: '12px 0', padding: '8px 12px', borderRadius: '10px', backgroundColor: C.card, border: `1px solid ${C.line}`, color: C.ink, fontSize: '14px', lineHeight: 1.5 }}>
+              {hist.state === 'failed'
+                ? <>This thread could not be read: {hist.why}. Trying again in {hist.wait} s. <a onClick={() => loadHistory(cur)} style={{ color: C.gold, cursor: 'pointer', textDecoration: 'underline' }}>try now</a></>
+                : 'Reading this thread…'}
+            </p>
+          )}
+          {turns.length === 0 && paneMode && hist && hist.key === cur && hist.state === 'ready' && !loggedIn && pending.length === 0 && (
+            <p className="cc-opening" style={{ width: 'fit-content', margin: '12px 0', padding: '8px 12px', borderRadius: '10px', backgroundColor: C.card, border: `1px solid ${C.line}`, color: C.ink, fontSize: '14px' }}>Nothing said in this thread yet.</p>
+          )}
+          {turns.length === 0 && loggedIn && pending.length === 0 && !(quietHome && !paneMode) && !(paneMode && hist && hist.key === cur && hist.state !== 'ready') && (
             <p style={{ color: C.faint, fontSize: '14px', lineHeight: 1.7, margin: '24px 0' }}>
               {W.empty}
               {health.session ? ' The previous thread continues.' : ''}
