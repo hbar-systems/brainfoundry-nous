@@ -1,0 +1,177 @@
+{
+ "dialect": "brain-learn-subject/v1",
+ "id": "history",
+ "version": "0.1.0",
+ "created": "2026-12-02",
+ "title": {
+  "ru": "История",
+  "en": "History"
+ },
+ "blurb": {
+  "ru": "Люди, события и источники: что мы знаем, откуда, и где историки спорят.",
+  "en": "People, events and sources: what we know, how we know it, and where historians disagree."
+ },
+ "shelf": [
+  {
+   "title": "Histories",
+   "title_ru": "История в девяти книгах",
+   "author": "Геродот; пер. Ф. Г. Мищенко",
+   "year": "V в. до н. э.; пер. 1885-86",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/История_(Геродот;_Мищенко)/1",
+   "licence": "PD-old-70",
+   "licence_note": "Мищенко умер в 1906.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 415806,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "«Отец истории»: живые рассказы о народах древнего мира."
+  },
+  {
+   "title": "Course of Russian History",
+   "title_ru": "Курс русской истории",
+   "author": "В. О. Ключевский",
+   "year": "1904-1910",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Курс_русской_истории_(Ключевский)",
+   "licence": "PD-old-70",
+   "licence_note": "Автор умер в 1911.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 167915,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Классический курс русской истории, блестящий язык."
+  },
+  {
+   "title": "The Jewish War",
+   "title_ru": "Иудейская война",
+   "author": "Иосиф Флавий; пер. Я. Л. Чертока",
+   "year": "I в.; пер. 1893-1900",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Иудейская_война_(Иосиф_Флавий;_Черток)/Книга_первая",
+   "licence": "PD",
+   "licence_note": "Черток умер в 1913; Викитека: PD-simple-translate.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 788418,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Еврейская история I века глазами очевидца, в русском переводе."
+  },
+  {
+   "title": "World History, Volume 1: to 1500",
+   "title_ru": "Всемирная история, т. 1: до 1500 г.",
+   "author": "OpenStax",
+   "year": "2022",
+   "lang": "en",
+   "url": "https://openstax.org/books/world-history-volume-1/pages/1-introduction",
+   "licence": "CC BY 4.0",
+   "licence_note": "OpenStax, Rice University.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 268023,
+    "type": "text/html",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Современный обзор мировой истории."
+  },
+  {
+   "title": "History of the Peloponnesian War",
+   "title_ru": "История Пелопоннесской войны",
+   "author": "Thucydides; tr. Richard Crawley",
+   "year": "V в. до н. э.; пер. 1874",
+   "lang": "en",
+   "url": "https://gutenberg.pglaf.org/7/1/4/7142/7142-0.txt",
+   "licence": "PD",
+   "licence_note": "Кроули умер в 1893. Project Gutenberg #7142.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 1178720,
+    "type": "text/plain",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Первая критическая история: власть, война, демократия."
+  }
+ ],
+ "shelf_gaps": "Русский Фукидид (Мищенко) на Викитеке только фрагментами. Платонов (умер 1933, репрессирован) пропущен: статус неясен.",
+ "practice": {
+  "mode": "story",
+  "items": [
+   {
+    "id": "his-1",
+    "topic": "Древность",
+    "kind": "number",
+    "number": 9,
+    "story": "Геродот из Галикарнаса записал всё, что узнал о войне греков с персами, и о народах, которых видел в пути. Цицерон назвал его отцом истории. Позднее его книгу разделили на части и назвали их именами муз.",
+    "ask": "На сколько книг разделена «История» Геродота?",
+    "answer": "9 (по числу муз)",
+    "source": "Геродот, «История»; деление на девять книг по музам (александрийские издатели)"
+   },
+   {
+    "id": "his-2",
+    "topic": "Древность",
+    "kind": "year",
+    "number": 431,
+    "story": "Афинянин Фукидид начал писать, как только началась большая война Афин со Спартой: он был уверен, что она станет самой значительной из всех.",
+    "ask": "В каком году до нашей эры началась Пелопоннесская война?",
+    "answer": "431 до н. э.",
+    "source": "Фукидид, «История», кн. I–II"
+   },
+   {
+    "id": "his-3",
+    "topic": "Древность",
+    "kind": "year",
+    "number": 70,
+    "story": "Иосиф Флавий, сам командовавший в Галилее, а потом оказавшийся у римлян, описал осаду Иерусалима и разрушение Второго Храма войсками Тита.",
+    "ask": "В каком году нашей эры был разрушен Второй Храм?",
+    "answer": "70 н. э.",
+    "source": "Иосиф Флавий, «Иудейская война», кн. VI"
+   },
+   {
+    "id": "his-4",
+    "topic": "Средние века",
+    "kind": "year",
+    "number": 1215,
+    "story": "Английские бароны заставили короля Иоанна Безземельного подписать грамоту на лугу Раннимид: даже король подчиняется закону.",
+    "ask": "В каком году была подписана Великая хартия вольностей?",
+    "answer": "1215",
+    "source": "Magna Carta (1215); текст в открытом доступе"
+   },
+   {
+    "id": "his-5",
+    "topic": "Средние века",
+    "kind": "year",
+    "number": 1453,
+    "story": "Османский султан Мехмед II после почти двух месяцев осады взял город, тысячу лет бывший столицей Восточной Римской империи.",
+    "ask": "В каком году пал Константинополь?",
+    "answer": "1453",
+    "source": "Общепринятая дата; см. «Константинополь» в любой энциклопедии"
+   },
+   {
+    "id": "his-6",
+    "topic": "Новое время",
+    "kind": "year",
+    "number": 1455,
+    "story": "Иоганн Гутенберг в Майнце напечатал Библию подвижными литерами, примерно в 180 экземплярах. Книга перестала быть редкостью.",
+    "ask": "Около какого года была закончена Библия Гутенберга?",
+    "answer": "около 1455",
+    "source": "Библия Гутенберга; дата по свидетельству Энеа Сильвио Пикколомини (1455)"
+   }
+  ]
+ },
+ "persona_proposal": {
+  "ru": "История (предложение, 2026-12-02). Когда человек учит с тобой историю, рассказывай историями: кто, где, что поставлено на кон, чем кончилось. Каждую историю заканчивай источником: кто это записал и когда. Если историки спорят, скажи, о чём. Сначала спроси, что он сам знает и помнит, и дай ему рассказать первым.",
+  "en": "History (proposal). Teach in stories: who, where, what was at stake, how it ended. End each with its source: who wrote it down and when. Where historians disagree, say about what. Ask what they know and remember first, and let them tell it first.",
+  "status": "proposal only: the persona text is theirs; nothing here is applied"
+ }
+}

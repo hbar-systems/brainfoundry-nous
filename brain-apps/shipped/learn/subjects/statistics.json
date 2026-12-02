@@ -1,0 +1,195 @@
+{
+ "dialect": "brain-learn-subject/v1",
+ "id": "statistics",
+ "version": "0.1.0",
+ "created": "2026-12-02",
+ "title": {
+  "ru": "Статистика",
+  "en": "Statistics"
+ },
+ "blurb": {
+  "ru": "Как из многих случаев увидеть закономерность и не обмануться: среднее, разброс, вероятность, выборка.",
+  "en": "How to see a pattern in many cases without being fooled: the mean, the spread, probability, the sample."
+ },
+ "shelf": [
+  {
+   "title": "Adolphe Quetelet: His Life and Scientific Work",
+   "title_ru": "Адольф Кетле. Его жизнь и научная деятельность",
+   "author": "Н. М. Рейхесберг",
+   "year": "1894",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Адольф_Кетле_(Рейхесберг)/Введение",
+   "licence": "PD-old-70",
+   "licence_note": "Автор умер в 1928; написано по-русски. Викитека, оглавление на странице «Адольф_Кетле_(Рейхесберг)».",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 81310,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Как родилась социальная статистика: «средний человек» Кетле."
+  },
+  {
+   "title": "Moral Statistics (Brockhaus-Efron)",
+   "title_ru": "Нравственная статистика (ЭСБЕ)",
+   "author": "А. А. Чупров",
+   "year": "1897",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/ЭСБЕ/Нравственная_статистика",
+   "licence": "PD",
+   "licence_note": "Статья ЭСБЕ, подписана А. А. Чупровым (умер в 1926).",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 122951,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Статистика преступлений, браков, самоубийств: прямой мост к социологии."
+  },
+  {
+   "title": "Mathematics of Chance",
+   "title_ru": "Математика случая",
+   "author": "А. И. Орлов (Викиучебник)",
+   "year": "2000s",
+   "lang": "ru",
+   "url": "https://ru.wikibooks.org/wiki/Математика_случая",
+   "licence": "CC BY-SA (Wikibooks)",
+   "licence_note": "Текст опубликован в Викиучебнике под лицензией CC BY-SA; автор жив, но лицензия дана размещением в Викиучебнике.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 1993200,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Современный русский курс вероятности и статистики, без перевода."
+  },
+  {
+   "title": "Introductory Statistics 2e",
+   "title_ru": "Введение в статистику (2-е изд.)",
+   "author": "OpenStax (Illowsky, Dean)",
+   "year": "2023",
+   "lang": "en",
+   "url": "https://openstax.org/books/introductory-statistics-2e/pages/1-introduction",
+   "licence": "CC BY 4.0",
+   "licence_note": "OpenStax, Rice University.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 264832,
+    "type": "text/html",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Стандартный вводный курс с задачами и ответами."
+  },
+  {
+   "title": "Introduction to Modern Statistics 2e",
+   "title_ru": "Введение в современную статистику (2-е изд.)",
+   "author": "OpenIntro (Çetinkaya-Rundel, Hardin)",
+   "year": "2024",
+   "lang": "en",
+   "url": "https://openintro-ims.netlify.app/",
+   "licence": "CC BY-SA 3.0",
+   "licence_note": "Лицензия указана на странице книги.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 45335,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Статистика через реальные данные, хорош для социолога."
+  },
+  {
+   "title": "Online Statistics Education: A Multimedia Course of Study",
+   "title_ru": "Онлайн-курс статистики",
+   "author": "David M. Lane et al. (Rice University)",
+   "year": "2003-2013",
+   "lang": "en",
+   "url": "https://onlinestatbook.com/2/index.html",
+   "licence": "Public domain",
+   "licence_note": "На странице: «This work is in the public domain».",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 12238,
+    "type": "text/html",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Короткие главы с интерактивными демонстрациями."
+  }
+ ],
+ "shelf_gaps": "Классических русских учебников статистики до 1925 года (Чупров «Очерки по теории статистики», Марков «Исчисление вероятностей») в открытом проверенном тексте не нашёл.",
+ "practice": {
+  "mode": "recall",
+  "items": [
+   {
+    "id": "sta-1",
+    "topic": "Нормальное распределение",
+    "kind": "number",
+    "number": 68,
+    "story": "Рост взрослых, ошибки измерений, оценки большого класса: многое ложится колоколом. У колокола есть середина (среднее) и ширина (стандартное отклонение).",
+    "ask": "Какая доля значений (в процентах) лежит в пределах одного стандартного отклонения от среднего?",
+    "answer": "около 68%",
+    "source": "Свойство нормального распределения; любой учебник статистики (напр. OpenStax «Introductory Statistics», гл. 6)"
+   },
+   {
+    "id": "sta-2",
+    "topic": "Нормальное распределение",
+    "kind": "number",
+    "number": 95,
+    "story": "Тот же колокол, но шире: два стандартных отклонения в обе стороны от среднего. Отсюда и знаменитые «95 процентов» в опросах.",
+    "ask": "Какая доля значений (в процентах) лежит в пределах двух стандартных отклонений?",
+    "answer": "около 95%",
+    "source": "Свойство нормального распределения; OpenStax «Introductory Statistics», гл. 6"
+   },
+   {
+    "id": "sta-3",
+    "topic": "Вероятность",
+    "kind": "number",
+    "number": 23,
+    "story": "В комнате собираются люди. Вопрос: сколько их должно быть, чтобы скорее да, чем нет (вероятность больше половины), у двоих совпал день рождения? Интуиция обычно ошибается в разы.",
+    "ask": "Сколько людей для этого достаточно?",
+    "answer": "23",
+    "source": "Задача о днях рождения; любой учебник теории вероятностей"
+   },
+   {
+    "id": "sta-4",
+    "topic": "История",
+    "kind": "year",
+    "number": 1908,
+    "story": "Химик пивоварни Гиннесса в Дублине работал с маленькими выборками ячменя. Компания не разрешала публиковаться под своим именем, и он подписал статью псевдонимом «Student».",
+    "ask": "В каком году вышла статья Стьюдента «The probable error of a mean» (журнал Biometrika)?",
+    "answer": "1908 (автор Уильям Госсет)",
+    "source": "Student, «The probable error of a mean», Biometrika 6 (1908)"
+   },
+   {
+    "id": "sta-5",
+    "topic": "История",
+    "kind": "year",
+    "number": 1835,
+    "story": "Бельгийский астроном Адольф Кетле перенёс методы астрономии на людей: рост, вес, преступления, браки. Он придумал «среднего человека».",
+    "ask": "В каком году вышла его книга «О человеке» («Sur l'homme»)?",
+    "answer": "1835",
+    "source": "A. Quetelet, «Sur l'homme et le développement de ses facultés» (Париж, 1835)"
+   },
+   {
+    "id": "sta-6",
+    "topic": "История",
+    "kind": "year",
+    "number": 1889,
+    "story": "Фрэнсис Гальтон, двоюродный брат Дарвина, сыпал дробь через доску с гвоздями и смотрел, как она ложится колоколом. Отсюда пошли слова «регрессия» и «корреляция».",
+    "ask": "В каком году вышла его книга «Natural Inheritance» с этой доской?",
+    "answer": "1889",
+    "source": "F. Galton, «Natural Inheritance» (Лондон, 1889)"
+   }
+  ]
+ },
+ "persona_proposal": {
+  "ru": "Статистика (предложение, 2026-12-02). Когда человек учит с тобой статистику, начинай с вопроса «как ты думаешь, сколько?» и только потом показывай число. Объясняй на одном живом примере (опрос, рост людей, лотерея) без формул, формулу давай, только если он попросит. Всегда говори, откуда данные, сколько было случаев и чего мы не знаем.",
+  "en": "Statistics (proposal). Start with 'how many do you think?' and only then show the figure. Explain on one live example (a survey, people's height, a lottery) without formulas; a formula only if asked. Always say where the data come from, how many cases, and what we do not know.",
+  "status": "proposal only: the persona text is theirs; nothing here is applied"
+ }
+}

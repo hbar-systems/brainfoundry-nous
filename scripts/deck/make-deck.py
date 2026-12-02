@@ -6,7 +6,7 @@ Created 2026-10-25 (Deck v1; first case a teaching professor's lectures). Stdlib
 editable PPTX (the deck venv, see docs/DECK.md), the Marp CLI (npx) and a headless chromium for PDF and previews.
 
     make-deck.py <input> --out <dir> [--lang auto|ru|en|sk] [--theme default|gaia|uncover] [--title ...]
-                 [--draft-only] [--slug ...]
+                 [--draft-only] [--slug ...] [--features visuals,citations,notes,cards,summary | <file.json> | none]
 
 Inputs
     .md    Marp markdown (front matter with "marp: true"): passed through as is (this is how a deck.md the
@@ -34,6 +34,17 @@ Output: <out>/<slug>/deck.md, deck.pptx (editable: real title and bullet placeho
 deck.pdf (Marp), preview/deck.NNN.png, notes.md, manifest.json.
 --draft-only stops after deck.md + notes.md + manifest.json so a reasoner can refine deck.md, then run this
 script again on that deck.md (it has front matter, so it passes through) to render.
+
+Features (2026-12-02, PARENTS-PACKS-1; the person ticks them, all five ticked by default):
+    visuals    images in deck.md are placed on the editable PPTX slide too; the manifest lists slides with none
+    citations  a line "Источник: ..." / "Source: ..." (or <span class="small">) stays on the slide and in the PPTX;
+               the manifest lists slides without one; unticked, those lines are taken off
+    notes      speaker notes go into the PPTX notes pane and the PDF; unticked, they stay only in deck.md
+    cards      cards.md and cards.html: one study card per slide (the heading, what is said, the source)
+    summary    a closing slide "Итоги" / "Summary" with the slides' headings, unless the deck has one
+Where they come from: --features, else the JSON file named by DECK_FEATURES, else ~/.config/deck/features.json
+(written by the lectures pack, scripts/deck-features.sh), else all five. deck.md itself is never rewritten:
+when a feature changes the deck, the rendered text is deck.render.md beside it.
 """
 import argparse
 import datetime as dt
@@ -72,10 +83,19 @@ CHROME_LIBS_DEFAULT = ":".join(os.path.expanduser(p) for p in (
 MARP_DEFAULT = "npx --yes @marp-team/marp-cli"
 
 WORDS = {
-    "ru": {"notes": "Заметки докладчика", "slide": "Слайд", "title": "Лекция"},
-    "en": {"notes": "Speaker notes", "slide": "Slide", "title": "Lecture"},
-    "sk": {"notes": "Poznámky prednášajúceho", "slide": "Snímka", "title": "Prednáška"},
+    "ru": {"notes": "Заметки докладчика", "slide": "Слайд", "title": "Лекция", "summary": "Итоги",
+           "cards": "Карточки для повторения", "say": "Что сказать", "source": "Источник"},
+    "en": {"notes": "Speaker notes", "slide": "Slide", "title": "Lecture", "summary": "Summary",
+           "cards": "Study cards", "say": "What to say", "source": "Source"},
+    "sk": {"notes": "Poznámky prednášajúceho", "slide": "Snímka", "title": "Prednáška", "summary": "Zhrnutie",
+           "cards": "Kartičky na opakovanie", "say": "Čo povedať", "source": "Zdroj"},
 }
+
+FEATURES = ("visuals", "citations", "notes", "cards", "summary")
+FEATURES_FILE = os.path.expanduser("~/.config/deck/features.json")
+CITE_RE = re.compile(r"^\s*(?:[-*]\s+)?(?:Источники?|Sources?|Zdroje?)\s*:", re.I)
+SMALL_RE = re.compile(r'^\s*<span class="small">.*</span>\s*$')
+SUMMARY_RE = re.compile(r"(итог|вывод|summary|conclusion|zhrnutie|záver)", re.I)
 
 # ---------------------------------------------------------------- text helpers
 
@@ -457,7 +477,9 @@ def marp_env():
 
 
 def run_marp(args, cwd, env):
-    cmd = os.environ.get("MARP_CMD", MARP_DEFAULT).split() + args
+    # --allow-local-files: the deck's own pictures (fig/ beside deck.md) render in the PDF and previews;
+    # without it Marp's chromium shows a broken image (2026-12-02, PARENTS-PACKS-1)
+    cmd = os.environ.get("MARP_CMD", MARP_DEFAULT).split() + ["--allow-local-files"] + args
     t0 = time.time()
     r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)  # marp reads a piped stdin
     secs = round(time.time() - t0, 2)
@@ -565,7 +587,7 @@ def marp_slides(md):
                 notes.append(c)
         text = re.sub(r"<!--.*?-->", "", ch, flags=re.S)
         text = re.sub(r"(?ms)^```.*?^```", "", text)
-        heading, level, items = "", 0, []
+        heading, level, items, images, cite = "", 0, [], [], []
         for ln in text.split("\n"):
             if not ln.strip():
                 continue
@@ -575,6 +597,12 @@ def marp_slides(md):
                 continue
             if re.match(r"^\s*!\[", ln):
                 notes.append("[image: %s]" % ln.strip())
+                im = re.match(r"^\s*!\[[^\]]*\]\(([^)\s]+)", ln)
+                if im:
+                    images.append(im.group(1))
+                continue
+            if CITE_RE.match(ln) or SMALL_RE.match(ln):
+                cite.append(re.sub(r"<[^>]+>", "", ln).strip().lstrip("-* ").strip())
                 continue
             m = re.match(r"^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$", ln)
             if m:
@@ -585,22 +613,73 @@ def marp_slides(md):
                 items.append((0, ln.strip()))
         items = [(d, re.sub(r"\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`", lambda m: next(g for g in m.groups() if g), t))
                  for d, t in items]
-        out.append({"heading": heading, "level": level, "items": items, "notes": notes, "lead": lead})
+        items = [(d, re.sub(r"<[^>]+>", "", t).strip()) for d, t in items]
+        items = [(d, t) for d, t in items if t]
+        out.append({"heading": heading, "level": level, "items": items, "notes": notes, "lead": lead,
+                    "images": images, "cite": " ".join(cite)})
     return out
 
 
-def write_pptx(md, path):
+def _image_size(path):
+    """(width, height) in pixels of a PNG or JPEG, without Pillow; None when unknown."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(26)
+            if head[:8] == b"\x89PNG\r\n\x1a\n":
+                return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+            if head[:2] == b"\xff\xd8":
+                f.seek(2)
+                while True:
+                    mark = f.read(4)
+                    if len(mark) < 4 or mark[0] != 0xFF:
+                        return None
+                    size = int.from_bytes(mark[2:4], "big")
+                    if 0xC0 <= mark[1] <= 0xCF and mark[1] not in (0xC4, 0xC8, 0xCC):
+                        d = f.read(5)
+                        return int.from_bytes(d[3:5], "big"), int.from_bytes(d[1:3], "big")
+                    f.seek(size - 2, 1)
+    except OSError:
+        return None
+    return None
+
+
+def _place_image(sl, path, left, top, width, height):
+    """The picture fitted inside the box, centred, its aspect kept."""
+    from pptx.util import Emu
+    wh = _image_size(path)
+    w, h = width, height
+    if wh and wh[0] and wh[1]:
+        r = wh[0] / wh[1]
+        if width / height > r:
+            w = int(height * r)
+        else:
+            h = int(width / r)
+    sl.shapes.add_picture(path, Emu(left + (width - w) // 2), Emu(top + (height - h) // 2), Emu(w), Emu(h))
+
+
+def write_pptx(md, path, base_dir=None, features=None):
     """An editable 16:9 PPTX from deck.md: title slide for the lead slide, Title and Content otherwise,
     bullets in the body placeholder at their depth, speaker notes in the notes pane. Returns False when
-    python-pptx is missing (the caller falls back to Marp's image PPTX)."""
+    python-pptx is missing (the caller falls back to Marp's image PPTX).
+    With the visuals feature (default) a slide's image files (relative to base_dir) are placed on the slide:
+    beside the bullets, or alone under the title. With citations, the slide's source line sits small at the
+    bottom. With notes off, the notes pane stays empty."""
     try:
         from pptx import Presentation
         from pptx.util import Emu, Pt
     except ImportError:
         return False
+    feats = features or dict.fromkeys(FEATURES, True)
     prs = Presentation()
-    prs.slide_width, prs.slide_height = Emu(12192000), Emu(6858000)
+    W, H = 12192000, 6858000
+    prs.slide_width, prs.slide_height = Emu(W), Emu(H)
     for i, s in enumerate(marp_slides(md)):
+        pics = []
+        if feats.get("visuals") and base_dir:
+            pics = [p for p in (os.path.join(base_dir, x) for x in s.get("images") or [])
+                    if os.path.isfile(p) and os.path.splitext(p)[1].lower() in (".png", ".jpg", ".jpeg")]
+            if pics:
+                s["notes"] = [n for n in s["notes"] if not n.startswith("[image:")]
         if s["lead"] or (i == 0 and s["level"] == 1):
             sl = prs.slides.add_slide(prs.slide_layouts[0])
             sl.shapes.title.text = s["heading"]
@@ -621,10 +700,151 @@ def write_pptx(md, path):
                             para.font.size = Pt(20)
         for ph in sl.placeholders:  # the default template is 4:3; stretch its boxes across 16:9
             ph.left, ph.width = Emu(int(ph.left * 4 / 3)), Emu(int(ph.width * 4 / 3))
-        if s["notes"]:
+        if pics and not (s["lead"] or (i == 0 and s["level"] == 1)):
+            top, bottom = 1500000, H - 700000
+            body = next((ph for ph in sl.placeholders if ph.placeholder_format.idx == 1), None)
+            if body is not None:      # bullets on the left half, the picture on the right
+                body.top, body.height, body.width = Emu(top), Emu(bottom - top), Emu(W // 2 - body.left)
+                _place_image(sl, pics[0], W // 2 + 150000, top, W // 2 - 600000, bottom - top)
+            else:
+                _place_image(sl, pics[0], 600000, top, W - 1200000, bottom - top)
+        if feats.get("citations") and s.get("cite"):
+            tb = sl.shapes.add_textbox(Emu(600000), Emu(H - 600000), Emu(W - 1200000), Emu(400000))
+            tb.text_frame.text = s["cite"]
+            tb.text_frame.word_wrap = True
+            tb.text_frame.paragraphs[0].font.size = Pt(12)
+        if s["notes"] and feats.get("notes", True):
             sl.notes_slide.notes_text_frame.text = "\n\n".join(s["notes"])
     prs.save(path)
     return True
+
+
+# ---------------------------------------------------------------- features (2026-12-02, PARENTS-PACKS-1)
+
+def resolve_features(arg=None):
+    """{feature: bool} and where it came from: --features (a comma list of the ticked ones, 'none', or a JSON
+    file), else $DECK_FEATURES (a JSON file), else ~/.config/deck/features.json, else all five ticked."""
+    feats, origin = dict.fromkeys(FEATURES, True), "default (all ticked)"
+    path = None
+    if arg:
+        if os.path.isfile(arg):
+            path = arg
+        else:
+            names = [x.strip() for x in arg.split(",") if x.strip() and x.strip() != "none"]
+            bad = [x for x in names if x not in FEATURES]
+            if bad:
+                sys.exit("make-deck: unknown feature(s) %s; known: %s" % (",".join(bad), ",".join(FEATURES)))
+            return {f: f in names for f in FEATURES}, "--features"
+    elif os.environ.get("DECK_FEATURES"):
+        path = os.environ["DECK_FEATURES"]
+    elif os.path.isfile(FEATURES_FILE):
+        path = FEATURES_FILE
+    if path:
+        try:
+            d = json.load(open(path, encoding="utf-8"))
+            d = d.get("features", d) if isinstance(d, dict) else {}
+            for f in FEATURES:
+                if isinstance(d.get(f), bool):
+                    feats[f] = d[f]
+            origin = path
+        except (OSError, ValueError) as e:
+            origin = "default (all ticked); %s unreadable: %s" % (path, e)
+    return feats, origin
+
+
+def _split_slides(md):
+    m = re.match(r"^---\n.*?\n---\n", md, re.S)
+    head = md[:m.end()] if m else ""
+    return head, re.split(r"(?m)^---\s*$", md[len(head):])
+
+
+def apply_features(md, feats, lang):
+    """The deck text as rendered under the ticked features, and what the checks found:
+    (md, {"uncited": [slide numbers], "no_visual": [...], "summary_added": bool})."""
+    w = WORDS.get(lang, WORDS["en"])
+    head, chunks = _split_slides(md)
+    out, report = [], {"uncited": [], "no_visual": [], "summary_added": False}
+    n = 0
+    for ch in chunks:
+        if not ch.strip():
+            out.append(ch)
+            continue
+        n += 1
+        lead = bool(re.search(r"<!--\s*_class:\s*[^>]*lead", ch)) or (n == 1 and re.search(r"(?m)^#\s", ch))
+        if not feats.get("notes"):
+            ch = re.sub(r"<!--(?!\s*_?[a-zA-Z]+\s*:)(.*?)-->\n?", "", ch, flags=re.S)
+        if not feats.get("citations"):
+            ch = "\n".join(ln for ln in ch.split("\n") if not (CITE_RE.match(ln) or SMALL_RE.match(ln)))
+        if not feats.get("visuals"):
+            ch = "\n".join(ln for ln in ch.split("\n") if not re.match(r"^\s*!\[", ln))
+        body = re.sub(r"<!--.*?-->", "", ch, flags=re.S)
+        if not lead:
+            if feats.get("citations") and not any(CITE_RE.match(l) or SMALL_RE.match(l) for l in body.split("\n")):
+                report["uncited"].append(n)
+            if feats.get("visuals") and not re.search(r"(?m)^\s*!\[", body):
+                report["no_visual"].append(n)
+        out.append(ch)
+    if feats.get("summary"):
+        heads = []
+        has = False
+        for ch in out:
+            h = re.search(r"(?m)^(#{1,3})\s+(.*)$", re.sub(r"<!--.*?-->", "", ch, flags=re.S))
+            if not h:
+                continue
+            if SUMMARY_RE.search(h.group(2)):
+                has = True
+            elif h.group(1) != "#":
+                heads.append(h.group(2).strip())
+        if not has and heads:
+            if len(heads) > 8:
+                heads = heads[:8]
+            block = "\n## %s\n\n%s\n" % (w["summary"], "\n".join("- %s" % x for x in heads))
+            if out and not out[-1].endswith("\n"):
+                out[-1] += "\n"
+            out.append(block)
+            report["summary_added"] = True
+    return head + "---".join(out), report
+
+
+def write_cards(md, outdir, title, lang):
+    """cards.md and cards.html: one study card per content slide (heading; what is said, from the notes;
+    the source line). Returns the card count."""
+    w = WORDS.get(lang, WORDS["en"])
+    cards = []
+    for i, s in enumerate(marp_slides(md), 1):
+        if s["lead"] or (i == 1 and s["level"] == 1) or not s["heading"]:
+            continue
+        say = [n for n in s["notes"] if not n.startswith("[image:")]
+        cards.append({"n": i, "q": s["heading"], "items": [t for _, t in s["items"]],
+                      "say": "\n\n".join(say), "cite": s.get("cite") or ""})
+    lines = ["# %s: %s" % (w["cards"], title), "", "created: %s" % dt.date.today().isoformat(), ""]
+    for c in cards:
+        lines += ["## %s %d. %s" % (w["slide"], c["n"], c["q"]), ""]
+        lines += ["- %s" % t for t in c["items"]]
+        if c["say"]:
+            lines += ["", "**%s:** %s" % (w["say"], c["say"])]
+        if c["cite"]:
+            lines += ["", "_%s_" % c["cite"]]
+        lines.append("")
+    with open(os.path.join(outdir, "cards.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(lines))
+    import html as _h
+    blocks = []
+    for c in cards:
+        blocks.append('<section class="card"><p class="n">%s %d</p><h2>%s</h2>%s%s%s</section>' % (
+            _h.escape(w["slide"]), c["n"], _h.escape(c["q"]),
+            ("<ul>%s</ul>" % "".join("<li>%s</li>" % _h.escape(t) for t in c["items"])) if c["items"] else "",
+            ('<details><summary>%s</summary><p>%s</p></details>' % (_h.escape(w["say"]), _h.escape(c["say"]).replace("\n\n", "</p><p>"))) if c["say"] else "",
+            ('<p class="src">%s</p>' % _h.escape(c["cite"])) if c["cite"] else ""))
+    page = ('<!doctype html><html lang="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
+            'initial-scale=1"><title>%s</title><style>body{font:18px/1.5 system-ui,sans-serif;max-width:46rem;margin:2rem auto;'
+            'padding:0 1rem;color:#1b1b1b}h1{font-size:1.6rem}.card{border:1px solid #ccc;border-radius:8px;padding:1rem 1.2rem;'
+            'margin:1rem 0;break-inside:avoid}.card h2{font-size:1.25rem;margin:.2rem 0 .6rem}.n{color:#777;font-size:.85rem;margin:0}'
+            '.src{color:#555;font-size:.85rem}summary{cursor:pointer;font-weight:600}</style></head><body><h1>%s</h1>%s</body></html>\n'
+            % (lang, _h.escape(title), _h.escape("%s: %s" % (w["cards"], title)), "".join(blocks)))
+    with open(os.path.join(outdir, "cards.html"), "w", encoding="utf-8") as f:
+        f.write(page)
+    return len(cards)
 
 
 # ---------------------------------------------------------------- main
@@ -638,7 +858,11 @@ def main():
     ap.add_argument("--title", default=None)
     ap.add_argument("--slug", default=None, help="folder name under --out (default: from the title)")
     ap.add_argument("--draft-only", action="store_true", help="write deck.md and notes.md, do not render")
+    ap.add_argument("--features", default=None,
+                    help="the ticked features: a comma list of %s, 'none', or a JSON file "
+                         "(default: $DECK_FEATURES, then %s, then all)" % (",".join(FEATURES), FEATURES_FILE))
     a = ap.parse_args()
+    feats, feats_from = resolve_features(a.features)
 
     src = os.path.abspath(a.input)
     if not os.path.isfile(src):
@@ -688,6 +912,16 @@ def main():
     else:
         with open(deck_md, "w", encoding="utf-8") as f:
             f.write(md)
+    # pictures named relative to a deck.md outside the deck folder come along (visuals; 2026-12-02)
+    srcdir = os.path.dirname(src)
+    if ext == ".md" and os.path.abspath(srcdir) != os.path.abspath(outdir):
+        for rel in re.findall(r"!\[[^\]]*\]\(([^)\s]+)", md):
+            if re.match(r"^[a-z]+:", rel) or os.path.isabs(rel) or ".." in rel.split("/"):
+                continue
+            a_, b_ = os.path.join(srcdir, rel), os.path.join(outdir, rel)
+            if os.path.isfile(a_) and not os.path.exists(b_):
+                os.makedirs(os.path.dirname(b_), exist_ok=True)
+                shutil.copyfile(a_, b_)
     if transcript is not None:
         with open(os.path.join(outdir, "transcript.txt"), "w", encoding="utf-8") as f:
             f.write(transcript + "\n")
@@ -696,7 +930,7 @@ def main():
 
     manifest = {
         "created": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "tool": "scripts/deck/make-deck.py v1.1",
+        "tool": "scripts/deck/make-deck.py v1.2",
         "input": {"path": src, "kind": kind, "bytes": os.path.getsize(src), "sha256": sha256(src),
                   "pptx_reader": reader},
         "title": title, "slug": slug, "lang": a.lang,
@@ -706,6 +940,7 @@ def main():
         "stage": "draft" if a.draft_only else "rendered",
         "outputs": {"deck_md": deck_md, "notes_md": os.path.join(outdir, "notes.md")},
         "render_seconds": {},
+        "features": feats, "features_from": feats_from,
     }
 
     if a.draft_only:
@@ -716,22 +951,39 @@ def main():
               % (deck_md, len(info), deck_md, os.path.abspath(a.out), slug))
         return
 
+    rmd, checks = apply_features(md, feats, a.lang)
+    manifest["checks"] = checks
+    src_name = "deck.md"
+    if rmd != md:
+        src_name = "deck.render.md"
+        with open(os.path.join(outdir, src_name), "w", encoding="utf-8") as f:
+            f.write(rmd)
+        manifest["outputs"]["deck_render_md"] = os.path.join(outdir, src_name)
+        _, info = parse_marp_markdown(rmd)
+        manifest["slide_count"] = len(info)
+    md = rmd
+    if feats.get("cards"):
+        manifest["cards"] = write_cards(md, outdir, title, a.lang)
+        manifest["outputs"].update({"cards_md": os.path.join(outdir, "cards.md"),
+                                    "cards_html": os.path.join(outdir, "cards.html")})
+
     env = marp_env()
     preview = os.path.join(outdir, "preview")
     if os.path.isdir(preview):
         shutil.rmtree(preview)
     os.makedirs(preview)
     manifest["marp_version"] = marp_version(env)
-    manifest["render_seconds"]["pdf"] = run_marp(["deck.md", "--pdf", "--pdf-notes", "-o", "deck.pdf"], outdir, env)
+    manifest["render_seconds"]["pdf"] = run_marp([src_name, "--pdf"] + (["--pdf-notes"] if feats.get("notes") else []) + ["-o", "deck.pdf"],
+                                                outdir, env)
     t0 = time.time()
-    if write_pptx(md, os.path.join(outdir, "deck.pptx")):
-        manifest["pptx_kind"] = "editable (python-pptx: title and bullet placeholders, speaker notes)"
+    if write_pptx(md, os.path.join(outdir, "deck.pptx"), base_dir=outdir, features=feats):
+        manifest["pptx_kind"] = "editable (python-pptx: title and bullet placeholders, pictures, speaker notes)"
     else:
-        run_marp(["deck.md", "--pptx", "-o", "deck.pptx"], outdir, env)
+        run_marp([src_name, "--pptx", "-o", "deck.pptx"], outdir, env)
         manifest["pptx_kind"] = ("images (Marp: one picture per slide, text not editable; install python-pptx "
                                  "in the deck venv for an editable PPTX, docs/DECK.md)")
     manifest["render_seconds"]["pptx"] = round(time.time() - t0, 2)
-    manifest["render_seconds"]["png"] = run_marp(["deck.md", "--images", "png", "-o", "preview/deck.png"],
+    manifest["render_seconds"]["png"] = run_marp([src_name, "--images", "png", "-o", "preview/deck.png"],
                                                  outdir, env)
     pngs = sorted(p for p in os.listdir(preview) if p.endswith(".png"))
     manifest["outputs"].update({
@@ -752,6 +1004,10 @@ def main():
         manifest["render_seconds"]["pdf"], manifest["render_seconds"]["pptx"],
         manifest["render_seconds"]["png"], ",".join(manifest["fonts"]["pdf_embedded"]) or "none",
         ("  WARNING: " + manifest["warning"]) if "warning" in manifest else ""))
+    print("features: %s (from %s)  cards=%s  summary added=%s  slides without a source: %s  without a picture: %s" % (
+        ",".join(f for f in FEATURES if feats.get(f)) or "none", feats_from, manifest.get("cards", "-"),
+        checks["summary_added"], ",".join(map(str, checks["uncited"])) or "none",
+        ",".join(map(str, checks["no_visual"])) or "none"))
 
 
 if __name__ == "__main__":

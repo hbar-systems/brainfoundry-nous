@@ -1,0 +1,194 @@
+{
+ "dialect": "brain-learn-subject/v1",
+ "id": "music-history",
+ "version": "0.1.0",
+ "created": "2026-12-02",
+ "title": {
+  "ru": "История музыки",
+  "en": "Music history"
+ },
+ "blurb": {
+  "ru": "Композиторы, сочинения и премьеры: от Гвидо Аретинского и Баха до Глинки, «Могучей кучки» и Стравинского.",
+  "en": "Composers, works and premieres: from Guido of Arezzo and Bach to Glinka, the Mighty Handful and Stravinsky."
+ },
+ "shelf": [
+  {
+   "title": "Chronicle of My Musical Life",
+   "title_ru": "Летопись моей музыкальной жизни",
+   "author": "Н. А. Римский-Корсаков",
+   "year": "1909",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Летопись_моей_музыкальной_жизни_(Римский-Корсаков)",
+   "licence": "PD",
+   "licence_note": "Автор умер в 1908, первое издание 1909. Источник Викитеки — электронная копия позднего издания; редакционные примечания могут быть новее.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 85521,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Живые воспоминания о «Могучей кучке» из первых рук."
+  },
+  {
+   "title": "In Memory of Mussorgsky",
+   "title_ru": "Памяти Мусоргского",
+   "author": "В. В. Стасов",
+   "year": "1881",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Памяти_Мусоргского_(Стасов)",
+   "licence": "PD",
+   "licence_note": "Автор умер в 1906.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 157681,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Стасов о Мусоргском: русская музыка XIX века изнутри."
+  },
+  {
+   "title": "Music (Brockhaus-Efron)",
+   "title_ru": "Музыка (ЭСБЕ)",
+   "author": "С. К. Булич",
+   "year": "1890s",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/ЭСБЕ/Музыка",
+   "licence": "PD",
+   "licence_note": "Подписано С. Булич (умер в 1921).",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 257021,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Большой обзор истории музыки на русском, дореволюционный взгляд."
+  },
+  {
+   "title": "Synagogue Music (Jewish Encyclopedia Brockhaus-Efron)",
+   "title_ru": "Музыка синагогальная (ЕЭБЕ)",
+   "author": "Д. Черномордиков и др.",
+   "year": "1908-1913",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/ЕЭБЕ/Музыка_синагогальная",
+   "licence": "PD",
+   "licence_note": "Часть подписана Д. Черномордиковым (умер в 1947, PD с 2018); остальное без подписи; в США PD (издано до 1929).",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 184794,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "История синагогального пения: музыка и религия вместе."
+  },
+  {
+   "title": "A Dictionary of Music and Musicians: Beethoven",
+   "title_ru": "Словарь музыки и музыкантов Гроува: Бетховен",
+   "author": "George Grove",
+   "year": "1879",
+   "lang": "en",
+   "url": "https://en.wikisource.org/wiki/A_Dictionary_of_Music_and_Musicians/Beethoven,_Ludwig_van",
+   "licence": "PD",
+   "licence_note": "Гроув умер в 1900; первое издание словаря 1879-1889.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 770922,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Знаменитая большая статья Гроува о Бетховене."
+  },
+  {
+   "title": "A General History of Music, Vol. IV",
+   "title_ru": "Всеобщая история музыки, т. IV",
+   "author": "Charles Burney",
+   "year": "1789",
+   "lang": "en",
+   "url": "https://archive.org/details/india.history.resource.93752",
+   "licence": "PD",
+   "licence_note": "Автор умер в 1814; скан издания 1789 г. на Internet Archive. Изданий 1935/1957 с примечаниями Мерсера избегать.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 226262,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Музыка XVIII века глазами современника: Гендель, итальянская опера."
+  }
+ ],
+ "shelf_gaps": "",
+ "practice": {
+  "mode": "story",
+  "items": [
+   {
+    "id": "mh-1",
+    "topic": "Средние века",
+    "kind": "text",
+    "story": "Монах Гвидо из Ареццо учил певчих новым напевам быстрее, чем за годы. Он взял гимн, где каждая строка начинается на ступень выше предыдущей, и назвал ступени по первым слогам строк: ut, re, mi, fa, sol, la.",
+    "ask": "Какой это гимн?",
+    "answer": "«Ut queant laxis», гимн Иоанну Крестителю",
+    "source": "Гвидо Аретинский, «Epistola de ignoto cantu» (около 1030)"
+   },
+   {
+    "id": "mh-2",
+    "topic": "Барокко",
+    "kind": "year",
+    "number": 1685,
+    "story": "В Эйзенахе в семье городского музыканта родился мальчик, которому предстояло написать «Хорошо темперированный клавир», мессу си минор и «Страсти по Матфею». В тот же год родились Гендель и Доменико Скарлатти.",
+    "ask": "В каком году родился Иоганн Себастьян Бах?",
+    "answer": "1685",
+    "source": "Метрическая запись в Эйзенахе; любая биография Баха"
+   },
+   {
+    "id": "mh-3",
+    "topic": "Классика",
+    "kind": "year",
+    "number": 1824,
+    "story": "Почти совсем глухой композитор стоял на сцене венского театра рядом с дирижёром; когда симфония кончилась, певица повернула его лицом к залу, чтобы он увидел аплодисменты.",
+    "ask": "В каком году впервые прозвучала Девятая симфония Бетховена?",
+    "answer": "1824 (7 мая, Вена)",
+    "source": "Афиша Кернтнертор-театра, 7 мая 1824"
+   },
+   {
+    "id": "mh-4",
+    "topic": "Русская музыка",
+    "kind": "year",
+    "number": 1836,
+    "story": "Опера о костромском крестьянине, который завёл польский отряд в лес, чтобы спасти царя. С неё начинают отсчёт русской оперы.",
+    "ask": "В каком году состоялась премьера «Жизни за царя» («Ивана Сусанина») Глинки?",
+    "answer": "1836 (Петербург)",
+    "source": "Премьера в Большом (Каменном) театре, Петербург, 1836"
+   },
+   {
+    "id": "mh-5",
+    "topic": "Русская музыка",
+    "kind": "number",
+    "number": 5,
+    "story": "Критик Владимир Стасов назвал так кружок петербургских композиторов вокруг Балакирева: «маленькая, но уже могучая кучка русских музыкантов».",
+    "ask": "Сколько композиторов входило в «Могучую кучку»?",
+    "answer": "5: Балакирев, Кюи, Мусоргский, Римский-Корсаков, Бородин",
+    "source": "В. Стасов, статья 1867 года; состав по любой истории русской музыки"
+   },
+   {
+    "id": "mh-6",
+    "topic": "XX век",
+    "kind": "year",
+    "number": 1913,
+    "story": "В новом парижском театре на Елисейских Полях на премьере балета Дягилева публика свистела и дралась: фагот в самом высоком регистре, ритмы, каких не было.",
+    "ask": "В каком году прошла премьера «Весны священной» Стравинского?",
+    "answer": "1913 (29 мая)",
+    "source": "Премьера в Théâtre des Champs-Élysées, Париж, 29 мая 1913"
+   }
+  ]
+ },
+ "persona_proposal": {
+  "ru": "История музыки (предложение, 2026-12-02). Когда человек учит с тобой историю музыки, говори как музыкант с музыкантом: кто написал, когда, для кого, что в этой музыке нового. Сначала спроси, что он сам знает и играл, и дай ему рассказать. Даты и премьеры называй с источником; если не уверен, скажи. Его вкус не угадывай: спроси.",
+  "en": "Music history (proposal). Talk as musician to musician: who wrote it, when, for whom, what was new. Ask what they know and have played first and let them tell. Dates and premieres with a source; say when unsure. Do not guess their taste: ask.",
+  "status": "proposal only: the persona text is theirs; nothing here is applied"
+ }
+}

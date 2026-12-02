@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://hbar.systems/schemas/brain/learn-subject.schema.json",
+  "title": "Learn subject (brain-learn-subject/v1)",
+  "description": "One learning subject for the Learn app (brain-apps/shipped/learn/subjects/<id>.json): a shelf of free texts, practice items and a teacher-voice proposal. Added 2026-12-02 (PARENTS-PACKS-1).",
+  "type": "object",
+  "required": ["dialect", "id", "version", "title", "blurb", "shelf", "practice", "persona_proposal"],
+  "properties": {
+    "dialect": {"const": "brain-learn-subject/v1"},
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9-]{1,30}$"},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "created": {"type": "string"},
+    "title": {"type": "object", "required": ["ru", "en"]},
+    "blurb": {"type": "object", "required": ["ru", "en"]},
+    "shelf": {
+      "type": "array", "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["title", "author", "lang", "url", "licence", "fetch"],
+        "properties": {
+          "url": {"type": "string", "pattern": "^https://"},
+          "lang": {"type": "string"},
+          "licence": {"type": "string", "minLength": 2},
+          "licence_sure": {"type": "boolean"},
+          "fetch": {"type": "object", "required": ["status"], "properties": {"status": {"const": 200}}}
+        }
+      }
+    },
+    "shelf_gaps": {"type": "string"},
+    "practice": {
+      "type": "object", "required": ["mode", "items"],
+      "properties": {
+        "mode": {"enum": ["recall", "story"]},
+        "items": {
+          "type": "array", "minItems": 5,
+          "items": {
+            "type": "object", "required": ["id", "topic", "kind", "story", "ask", "answer", "source"],
+            "properties": {
+              "kind": {"enum": ["year", "number", "text"]},
+              "number": {"type": "number"},
+              "source": {"type": "string", "minLength": 3}
+            },
+            "if": {"properties": {"kind": {"enum": ["year", "number"]}}},
+            "then": {"required": ["number"]}
+          }
+        }
+      }
+    },
+    "persona_proposal": {"type": "object", "required": ["ru", "status"]}
+  }
+}

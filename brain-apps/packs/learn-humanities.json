@@ -1,0 +1,28 @@
+{
+  "dialect": "brain-apps-pack/v1",
+  "name": "learn-humanities",
+  "version": "0.1.0",
+  "description": "Opt-in learning pack: the humanities (philosophy and literature). A shelf of free texts, guess-then-source practice and a teacher-voice proposal, in the Learn app (brain-apps/shipped/learn, subjects/humanities.json). Added 2026-12-02 (PARENTS-PACKS-1).",
+  "requires": [
+    "base"
+  ],
+  "apps": [
+    {
+      "id": "learn",
+      "shipped": "learn"
+    }
+  ],
+  "tools": [],
+  "md": [],
+  "compute": null,
+  "host": {
+    "needs": [],
+    "steps": [
+      {
+        "id": "subject",
+        "run": "scripts/learn-subject.sh {member} humanities {mode}",
+        "purpose": "adds humanities to the subjects the Learn app shows {member} (out/learn/subjects.json)"
+      }
+    ]
+  }
+}

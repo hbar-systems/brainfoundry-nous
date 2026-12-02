@@ -1,0 +1,176 @@
+{
+ "dialect": "brain-learn-subject/v1",
+ "id": "music-theory",
+ "version": "0.1.0",
+ "created": "2026-12-02",
+ "title": {
+  "ru": "Теория музыки",
+  "en": "Music theory"
+ },
+ "blurb": {
+  "ru": "От строя и интервалов до новой теории: двенадцатитоновые ряды, классы звуковысотных множеств, неоримановские преобразования.",
+  "en": "From tuning and intervals to newer theory: twelve-tone rows, pitch-class sets, neo-Riemannian transformations."
+ },
+ "shelf": [
+  {
+   "title": "Guide to the Practical Study of Harmony",
+   "title_ru": "Руководство к практическому изучению гармонии",
+   "author": "П. И. Чайковский",
+   "year": "1872",
+   "lang": "ru",
+   "url": "https://imslp.org/wiki/Guide_to_the_Practical_Study_of_Harmony_(Tchaikovsky,_Pyotr)",
+   "licence": "PD",
+   "licence_note": "Автор умер в 1893. На IMSLP: скан русского издания Юргенсона 1872 г. и английский перевод Krall/Liebling 1900 г. Это страница с файлами PDF; для скачивания IMSLP показывает промежуточную страницу.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 48371,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Учебник гармонии самого Чайковского, оригинал на русском."
+  },
+  {
+   "title": "Practical Manual of Harmony",
+   "title_ru": "Практический учебник гармонии",
+   "author": "Н. А. Римский-Корсаков",
+   "year": "1886",
+   "lang": "ru",
+   "url": "https://imslp.org/wiki/Practical_Manual_of_Harmony_(Rimsky-Korsakov,_Nikolay)",
+   "licence": "PD",
+   "licence_note": "Автор умер в 1908. На IMSLP: первое издание 1886 г. (Бюттнер, СПб) и издание 1937 г. под ред. Штейнберга (умер в 1946). Лучше брать файл 1886 г.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 48166,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Классический русский учебник гармонии, знакомый каждому музыканту."
+  },
+  {
+   "title": "Riemann's Musical Dictionary: Harmony",
+   "title_ru": "Музыкальный словарь Римана: Гармония",
+   "author": "Гуго Риман; пер. Ю. Д. Энгеля",
+   "year": "1904",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/МСР/ВТ/Гармония",
+   "licence": "PD",
+   "licence_note": "Риман умер в 1919, Энгель в 1927. Весь словарь: https://ru.wikisource.org/wiki/Музыкальный_словарь_Римана",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 72941,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Короткие русские статьи-справки по теории музыки."
+  },
+  {
+   "title": "Open Music Theory, Version 2",
+   "title_ru": "Открытая теория музыки, версия 2",
+   "author": "Gotham, Gullings, Hamm, Hughes, Jarvis, Lavengood, Peterson",
+   "year": "2021-",
+   "lang": "en",
+   "url": "https://viva.pressbooks.pub/openmusictheory/",
+   "licence": "CC BY-SA 4.0",
+   "licence_note": "Лицензия указана на странице. Сайт отдаёт 403 на короткий User-Agent; с полным браузерным UA — 200.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 209211,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Современный полный курс теории: от интервалов до формы и пост-тональной музыки."
+  },
+  {
+   "title": "Music Theory (Wikibooks)",
+   "title_ru": "Теория музыки (Викиучебник)",
+   "author": "Wikibooks contributors",
+   "year": "2004-",
+   "lang": "en",
+   "url": "https://en.wikibooks.org/wiki/Music_Theory",
+   "licence": "CC BY-SA 4.0",
+   "licence_note": "Wikibooks.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 101575,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Короткий английский справочник основ."
+  }
+ ],
+ "shelf_gaps": "Русского открытого современного учебника элементарной теории (Способин и др.) нет: под охраной. openmusictheory.com с этой машины не отвечает (таймаут).",
+ "practice": {
+  "mode": "recall",
+  "items": [
+   {
+    "id": "mt-1",
+    "topic": "Строй",
+    "kind": "number",
+    "number": 702,
+    "story": "Чистая квинта звучит, когда частоты относятся как 3 к 2. В равномерной темперации полутон равен 100 центам, и квинта в ней ровно 700 центов.",
+    "ask": "Сколько центов в чистой квинте 3:2 (округлите до целого)?",
+    "answer": "702 (точнее 701,96)",
+    "source": "1200 · log₂(3/2) = 701,955; Open Music Theory, «Tuning and temperament»"
+   },
+   {
+    "id": "mt-2",
+    "topic": "Строй",
+    "kind": "number",
+    "number": 23.5,
+    "story": "Двенадцать чистых квинт вверх должны были бы вернуть к той же ноте через семь октав, но не возвращают: остаётся маленький излишек.",
+    "ask": "Сколько центов составляет пифагорова комма (с точностью до половины цента)?",
+    "answer": "около 23,5 (23,46)",
+    "source": "12 · 701,955 − 7 · 1200 = 23,46; любой учебник акустики"
+   },
+   {
+    "id": "mt-3",
+    "topic": "Двенадцатитоновая техника",
+    "kind": "number",
+    "number": 48,
+    "story": "Шёнберг строит пьесу на одном ряду из всех двенадцати нот. Ряд можно играть прямо, в обращении, в ракоходе и в ракоходе обращения, и каждую из этих форм — от любой из двенадцати нот.",
+    "ask": "Сколько форм ряда получается всего?",
+    "answer": "48 (4 × 12)",
+    "source": "Open Music Theory, «Twelve-tone basics»"
+   },
+   {
+    "id": "mt-4",
+    "topic": "Классы множеств",
+    "kind": "number",
+    "number": 12,
+    "story": "Аллен Форт пронумеровал все аккорды из любых нот, считая одинаковыми те, что переходят друг в друга транспозицией или обращением. Трёхзвучные получили номера 3-1, 3-2 и дальше.",
+    "ask": "Сколько классов трёхзвучных множеств (трихордов) в списке Форта?",
+    "answer": "12 (от 3-1 до 3-12)",
+    "source": "A. Forte, «The Structure of Atonal Music» (1973); Open Music Theory, «Set class and prime form»"
+   },
+   {
+    "id": "mt-5",
+    "topic": "Неоримановская теория",
+    "kind": "text",
+    "story": "Неоримановская теория описывает переходы между трезвучиями тремя операциями: P (параллель), L (смена вводного тона) и R (относительная тональность). P меняет терцию трезвучия, а две другие ноты оставляет на месте.",
+    "ask": "Во что P превращает до-мажорное трезвучие?",
+    "answer": "в до-минорное (до–ми♭–соль)",
+    "source": "Open Music Theory, «Neo-Riemannian triadic progressions»"
+   },
+   {
+    "id": "mt-6",
+    "topic": "Классика теории",
+    "kind": "year",
+    "number": 1872,
+    "story": "Профессор только что открытой Московской консерватории написал первый русский учебник гармонии, чтобы студентам было по чему учиться. Через двенадцать лет вышел учебник Римского-Корсакова.",
+    "ask": "В каком году вышло «Руководство к практическому изучению гармонии» Чайковского?",
+    "answer": "1872",
+    "source": "П. И. Чайковский, «Руководство к практическому изучению гармонии» (Москва, 1872)"
+   }
+  ]
+ },
+ "persona_proposal": {
+  "ru": "Теория музыки (предложение, 2026-12-02). Когда человек учит с тобой теорию музыки, начинай с того, что он слышит и играет, и только потом называй термин. Новую теорию (двенадцатитоновые ряды, множества Форта, неоримановские операции) объясняй на знакомых аккордах и пьесах. Ноты пиши буквами и названиями (до, ми♭, соль); если можно сыграть, предложи сыграть.",
+  "en": "Music theory (proposal). Start from what they hear and play, then name the term. Explain new theory (twelve-tone rows, Forte sets, neo-Riemannian operations) on familiar chords and pieces. Write notes by name; if it can be played, suggest playing it.",
+  "status": "proposal only: the persona text is theirs; nothing here is applied"
+ }
+}

@@ -1,0 +1,246 @@
+<!doctype html>
+<!--
+  Learn (brain-apps/shipped/learn), created 2026-12-02 (PARENTS-PACKS-1).
+  The learning packs as one app: each subject the keeper installed (scripts/learn-subject.sh writes the list to
+  out/learn/subjects.json on the owner's desk, read here through files.read) shows its reading shelf (free texts,
+  read inside the app through web.fetch), its practice (guess first, then the answer and its source: numbers in the
+  shape of the recall page, stories in the shape of the story game) and the teacher-voice line, which is a proposal
+  only. Subject data: ./subjects/<id>.json, shipped with the app. Marks stay in the app's own store.
+-->
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Учёба</title>
+<style>
+  :root { --bg: #000; --ink: #EBEBE6; --dim: #8a8a85; --line: #2a2a28; --acc: #EBEBE6; --card: #0d0d0c; --ok: #8fbf8a; --mid: #d9b866; --no: #d98c7a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); }
+  body { font: 300 20px/1.5 "Inter Tight", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 22px 60px; }
+  .cap { font: 12px/1.4 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); }
+  h1 { font-weight: 300; font-size: 34px; margin: 6px 0 4px; }
+  h2 { font-weight: 400; font-size: 26px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; }
+  .dim { color: var(--dim); }
+  button { font: inherit; font-size: 18px; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; min-height: 48px; cursor: pointer; }
+  button:hover, button:focus-visible { border-color: var(--ink); outline: none; }
+  button.main { background: var(--ink); color: var(--bg); border-color: var(--ink); font-weight: 500; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; margin-top: 18px; }
+  .tile { text-align: left; padding: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; display: block; width: 100%; }
+  .tile b { display: block; font-weight: 500; font-size: 22px; margin-bottom: 6px; }
+  .tile span { display: block; color: var(--dim); font-size: 16px; line-height: 1.4; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 16px 0 18px; }
+  .tabs button[aria-pressed="true"] { border-color: var(--ink); }
+  .book { border-top: 1px solid var(--line); padding: 14px 0; }
+  .book b { font-weight: 500; }
+  .book .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .tag { font: 12px "IBM Plex Mono", ui-monospace, monospace; border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; color: var(--dim); margin-right: 4px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+  .story { font-size: 21px; margin-bottom: 14px; }
+  .ask { font-size: 26px; font-weight: 400; margin-bottom: 14px; }
+  input[type=text] { font: inherit; font-size: 22px; width: 100%; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .reveal { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .reveal .ans { font-size: 26px; font-weight: 500; }
+  .score { font: 15px "IBM Plex Mono", ui-monospace, monospace; color: var(--dim); }
+  .ok { color: var(--ok); } .mid { color: var(--mid); } .no { color: var(--no); }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; margin: 6px 0 14px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--ink); }
+  #reader { white-space: pre-wrap; font-size: 18px; line-height: 1.6; max-height: 70vh; overflow: auto; border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 10px; }
+  .voice { border-left: 3px solid var(--line); padding-left: 14px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+  a.back { color: var(--dim); cursor: pointer; text-decoration: none; font-size: 16px; }
+  @media (max-width: 480px) { body { font-size: 19px; } h1 { font-size: 28px; } .ask { font-size: 23px; } main { padding: 18px 14px 50px; } }
+</style>
+</head>
+<body>
+<main id="app"><p class="cap">Учёба</p><p id="first" class="dim">Загружаю…</p></main>
+<script>
+(function () {
+  'use strict'
+  var hosted = window.parent && window.parent !== window
+  var pending = {}, seq = 0
+  window.addEventListener('message', function (ev) {
+    var m = ev.data
+    if (m && m.type === 'bf.theme' && m.payload) skin(m.payload)
+    if (!m || m.type !== 'reply' || !pending[m.request_id]) return
+    var done = pending[m.request_id]; delete pending[m.request_id]; done(m)
+  })
+  function ask(type, payload, ms) {
+    return new Promise(function (resolve) {
+      if (!hosted) return resolve({ ok: false, error: { code: 'not_hosted' } })
+      var id = 'learn-' + (++seq)
+      pending[id] = resolve
+      window.parent.postMessage({ type: type, payload: payload || {}, request_id: id }, '*')
+      setTimeout(function () { if (pending[id]) { delete pending[id]; resolve({ ok: false, error: { code: 'no_reply' } }) } }, ms || 15000)
+    })
+  }
+  function skin(t) {
+    var k = (t && t.tokens) || {}, r = document.documentElement.style
+    if (k.bg) r.setProperty('--bg', k.bg)
+    if (k.ink || k.fg) r.setProperty('--ink', k.ink || k.fg)
+    if (k.dim || k.muted) r.setProperty('--dim', k.dim || k.muted)
+    if (k.line || k.border) r.setProperty('--line', k.line || k.border)
+  }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] }) }
+  function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem('learn:' + k) || 'null'); localStorage.setItem('learn:' + k, JSON.stringify(v)) } catch (_) { return null } }
+  function getJSON(path) { return fetch(path).then(function (r) { if (!r.ok) throw new Error(path + ' ' + r.status); return r.json() }) }
+
+  var app = document.getElementById('app')
+  var SUBJ = {}, ORDER = [], MINE = null, FROM = ''
+
+  function load() {
+    ask('meta.theme', {}, 3000).then(function (r) { if (r.ok) skin(r.result) })
+    getJSON('subjects/index.json').then(function (ix) {
+      return Promise.all(ix.subjects.map(function (id) { return getJSON('subjects/' + id + '.json').then(function (d) { SUBJ[id] = d }) }))
+        .then(function () { ORDER = ix.subjects })
+    }).then(function () {
+      return ask('files.read', { name: 'learn/subjects.json' }, 8000)
+    }).then(function (r) {
+      if (r.ok) {
+        try { MINE = (JSON.parse(r.result.text).subjects || []).filter(function (s) { return SUBJ[s] }); FROM = 'keeper' } catch (_) { MINE = null }
+      }
+      if (!MINE || !MINE.length) { MINE = store('chosen') || ORDER.slice(); FROM = store('chosen') ? 'chosen' : 'all' }
+      route()
+    }).catch(function (e) { app.innerHTML = '<p class="cap">Учёба</p><p>Не удалось открыть предметы: ' + esc(e.message) + '</p>' })
+  }
+
+  function route() {
+    var h = (location.hash || '').replace(/^#/, '').split('/')
+    if (h[0] && SUBJ[h[0]]) return subject(h[0], h[1] || 'practice')
+    home()
+  }
+  window.addEventListener('hashchange', route)
+  function go(h) { if (location.hash === '#' + h) route(); else location.hash = h }
+
+  function tally(id) {
+    var m = store('marks:' + id) || {}, n = 0, pts = 0
+    Object.keys(m).forEach(function (k) { n++; pts += m[k].p })
+    return { n: n, pts: pts }
+  }
+
+  function home() {
+    var html = '<p class="cap">Учёба</p><h1>Что вы изучаете</h1>' +
+      '<p class="dim">Для каждого предмета: полка бесплатных книг, игра «сначала ваш ответ, потом источник» и голос учителя.</p><div class="grid">'
+    MINE.forEach(function (id) {
+      var d = SUBJ[id], t = tally(id), all = d.practice.items.length
+      html += '<button class="tile" data-go="' + id + '"><b>' + esc(d.title.ru) + '</b><span>' + esc(d.blurb.ru) + '</span>' +
+        '<span class="score" style="margin-top:10px">' + d.shelf.length + ' книг · ' + t.n + ' из ' + all + ' вопросов</span></button>'
+    })
+    html += '</div>'
+    var rest = ORDER.filter(function (id) { return MINE.indexOf(id) < 0 })
+    if (FROM !== 'keeper' && rest.length) {
+      html += '<p class="cap" style="margin-top:28px">Ещё предметы</p><div class="tabs">' + rest.map(function (id) { return '<button data-add="' + id + '">+ ' + esc(SUBJ[id].title.ru) + '</button>' }).join('') + '</div>'
+    }
+    app.innerHTML = html
+    app.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { go(b.getAttribute('data-go') + '/practice') } })
+    app.querySelectorAll('[data-add]').forEach(function (b) { b.onclick = function () { MINE.push(b.getAttribute('data-add')); store('chosen', MINE); FROM = 'chosen'; home() } })
+  }
+
+  function subject(id, tab) {
+    var d = SUBJ[id]
+    var html = '<a class="back" data-home>← все предметы</a><h1>' + esc(d.title.ru) + '</h1><p class="dim">' + esc(d.blurb.ru) + '</p>' +
+      '<div class="tabs">' + [['practice', 'Практика'], ['shelf', 'Полка'], ['voice', 'Голос учителя']].map(function (t) {
+        return '<button data-tab="' + t[0] + '" aria-pressed="' + (t[0] === tab) + '">' + t[1] + '</button>' }).join('') + '</div><div id="pane"></div>'
+    app.innerHTML = html
+    app.querySelector('[data-home]').onclick = function () { go('') }
+    app.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { go(id + '/' + b.getAttribute('data-tab')) } })
+    var pane = document.getElementById('pane')
+    if (tab === 'shelf') shelf(d, pane)
+    else if (tab === 'voice') voice(d, pane)
+    else practice(d, pane)
+  }
+
+  function shelf(d, pane) {
+    if (!d.shelf.length) { pane.innerHTML = '<p class="dim">Полка пока пустая.</p>'; return }
+    pane.innerHTML = d.shelf.map(function (b, i) {
+      return '<div class="book"><b>' + esc(b.title_ru || b.title) + '</b>' + (b.title_ru && b.title !== b.title_ru ? ' <span class="dim">(' + esc(b.title) + ')</span>' : '') +
+        '<div class="dim">' + esc(b.author) + (b.year ? ', ' + esc(b.year) : '') + '</div>' +
+        (b.why ? '<p style="margin:6px 0 0">' + esc(b.why) + '</p>' : '') +
+        '<div style="margin-top:6px"><span class="tag">' + esc((b.lang || '').toUpperCase()) + '</span><span class="tag">' + esc(b.licence || '') + '</span></div>' +
+        '<div class="row"><button data-read="' + i + '">Читать здесь</button><button data-tell="' + i + '">Спросить мозг о книге</button></div></div>'
+    }).join('') + '<div id="reader" hidden></div>'
+    var reader = document.getElementById('reader')
+    pane.querySelectorAll('[data-read]').forEach(function (btn) {
+      btn.onclick = function () {
+        var b = d.shelf[+btn.getAttribute('data-read')]
+        reader.hidden = false; reader.textContent = 'Открываю ' + (b.title_ru || b.title) + '…'
+        ask('web.fetch', { url: b.url }, 45000).then(function (r) {
+          if (r.ok && r.result.text) reader.textContent = r.result.text.slice(0, 120000) + (r.result.text.length > 120000 ? '\n\n…' : '')
+          else reader.textContent = 'Не открылось здесь (' + esc((r.error && r.error.code) || 'ошибка') + '). Адрес книги: ' + b.url
+          reader.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        })
+      }
+    })
+    pane.querySelectorAll('[data-tell]').forEach(function (btn) {
+      btn.onclick = function () {
+        var b = d.shelf[+btn.getAttribute('data-tell')]
+        ask('chat.ask', { text: 'Расскажи мне о книге «' + (b.title_ru || b.title) + '» (' + b.author + (b.year ? ', ' + b.year : '') + '): о чём она, почему её читают и с какой главы начать. Сначала спроси, что я уже знаю. Текст: ' + b.url })
+          .then(function (r) { btn.textContent = r.ok ? 'Вопрос в чате: нажмите «отправить»' : 'Чат недоступен' })
+      }
+    })
+  }
+
+  function voice(d, pane) {
+    var p = d.persona_proposal || {}
+    pane.innerHTML = '<p class="cap">Предложение</p><p class="voice">' + esc(p.ru) + '</p>' +
+      '<p class="dim">Так мог бы говорить учитель по этому предмету. Это только предложение: текст персоны ваш, мозг его не меняет сам. Если нравится, скажите мозгу «добавь голос учителя: ' + esc(d.title.ru.toLowerCase()) + '» или поправьте своими словами.</p>'
+  }
+
+  function score(item, guess) {
+    var g = parseFloat(String(guess).replace(',', '.').replace(/[^\d.\-]/g, ''))
+    if (isNaN(g)) return null
+    var t = item.number
+    if (item.kind === 'year') { var dy = Math.abs(g - t); return dy === 0 ? 2 : dy <= 3 ? 1 : 0 }
+    var e = Math.abs(g - t) / Math.max(Math.abs(t), 1e-9)
+    return e <= 0.05 ? 2 : e <= 0.2 ? 1 : 0
+  }
+
+  function practice(d, pane) {
+    var marks = store('marks:' + d.id) || {}
+    var mode = store('mode:' + d.id) || d.practice.mode
+    var items = d.practice.items.slice()
+    items.sort(function (a, b) {                 // not yet asked first, then misses, then the known
+      var ma = marks[a.id], mb = marks[b.id]
+      return ((ma ? 1 + ma.p : 0) - (mb ? 1 + mb.p : 0)) || ((ma ? ma.at : '') < (mb ? mb.at : '') ? -1 : (ma ? ma.at : '') > (mb ? mb.at : '') ? 1 : 0)
+    })
+    var it = items[0], t = tally(d.id), all = d.practice.items.length
+    var numeric = mode === 'recall' && (it.kind === 'year' || it.kind === 'number')
+    pane.innerHTML = '<div class="score">' + t.pts + ' очков из ' + (2 * all) + ' · отвечено ' + t.n + ' из ' + all +
+      ' · <a class="back" data-mode>' + (mode === 'recall' ? 'играть историями' : 'играть числами') + '</a></div>' +
+      '<div class="bar"><i style="width:' + Math.round(100 * t.pts / (2 * all)) + '%"></i></div>' +
+      '<div class="card"><p class="cap">' + esc(it.topic) + '</p><p class="story">' + esc(it.story) + '</p><p class="ask">' + esc(it.ask) + '</p>' +
+      '<input type="text" id="guess" autocomplete="off" inputmode="' + (numeric ? 'decimal' : 'text') + '" placeholder="' + (numeric ? 'Ваше число' : 'Ваш ответ (или скажите вслух)') + '">' +
+      '<div class="actions"><button class="main" id="show">Показать ответ</button></div><div id="rev"></div></div>'
+    pane.querySelector('[data-mode]').onclick = function () { store('mode:' + d.id, mode === 'recall' ? 'story' : 'recall'); practice(d, pane) }
+    var guess = document.getElementById('guess'), show = document.getElementById('show'), rev = document.getElementById('rev')
+    guess.addEventListener('keydown', function (e) { if (e.key === 'Enter') show.click() })
+    show.onclick = function () {
+      show.disabled = true; guess.disabled = true
+      var p = numeric ? score(it, guess.value) : null
+      var html = '<div class="reveal"><p class="cap">Ответ</p><p class="ans">' + esc(it.answer) + '</p><p class="dim">Источник: ' + esc(it.source) + '</p>'
+      if (p !== null) {
+        html += '<p class="' + ['no', 'mid', 'ok'][p] + '">' + ['Далеко. Вернётся раньше других.', 'Близко.', 'Точно.'][p] + '</p>'
+        save(p)
+        html += '<div class="actions"><button class="main" id="next">Дальше</button><button id="why">Спросить мозг</button></div>'
+      } else {
+        html += '<div class="actions"><button data-p="2">Знал</button><button data-p="1">Отчасти</button><button data-p="0">Повторю ещё</button><button id="why">Спросить мозг</button></div>'
+      }
+      rev.innerHTML = html + '</div>'
+      rev.querySelectorAll('[data-p]').forEach(function (b) { b.onclick = function () { save(+b.getAttribute('data-p')); practice(d, pane) } })
+      var nx = document.getElementById('next'); if (nx) { nx.onclick = function () { practice(d, pane) }; nx.focus() }
+      document.getElementById('why').onclick = function () {
+        var me = this
+        ask('chat.ask', { text: d.title.ru + ': ' + it.ask + ' Ответ: ' + it.answer + ' (' + it.source + '). Расскажи об этом подробнее, начни с вопроса ко мне.' })
+          .then(function (r) { me.textContent = r.ok ? 'Вопрос в чате' : 'Чат недоступен' })
+      }
+    }
+    function save(p) { marks[it.id] = { p: p, at: new Date().toISOString() }; store('marks:' + d.id, marks) }
+    if (window.matchMedia('(min-width: 600px)').matches) guess.focus()
+  }
+
+  load()
+})()
+</script>
+</body>
+</html>

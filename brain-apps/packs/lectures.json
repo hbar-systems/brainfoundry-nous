@@ -1,0 +1,23 @@
+{
+  "dialect": "brain-apps-pack/v1",
+  "name": "lectures",
+  "version": "0.1.0",
+  "description": "Opt-in: lecture slides the way the defense deck was made. The person speaks or types the outline; the brain writes one idea a slide, speaker notes in their words, a picture a slide, an editable .pptx and a .pdf (scripts/deck/make-deck.py). Five features they tick (visuals, citations, notes, cards, summary), all ticked by default. Added 2026-12-02 (PARENTS-PACKS-1).",
+  "requires": [
+    "base"
+  ],
+  "apps": [],
+  "tools": [],
+  "md": [],
+  "compute": null,
+  "host": {
+    "needs": [],
+    "steps": [
+      {
+        "id": "features",
+        "run": "scripts/deck-features.sh {member} {mode}",
+        "purpose": "the deck features {member} ticks, defaults written once to ~/.config/deck/features.json of the hands user (never over their own)"
+      }
+    ]
+  }
+}

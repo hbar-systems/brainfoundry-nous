@@ -1,0 +1,37 @@
+# Learn: brain-app manifest
+# The learning packs (economics, statistics, sociology, history, religion, humanities, music history, music theory)
+# as one app: a reading shelf of free texts, practice in the shape of the recall page and the story game, and a
+# teacher-voice line offered as a proposal. Shipped in the template (brain-apps/shipped/learn), installed by copy
+# through any learn-<subject> pack; scripts/learn-subject.sh tells it which subjects are the person's.
+# Created: 2026-12-02 (PARENTS-PACKS-1)
+
+dialect: brain-app/v1
+id: learn
+name: Learn
+version: 0.1.0
+description: "Your subjects: free books to read here, a guess-then-source practice, and a teacher's voice you can adopt."
+license: AGPL-3.0
+
+author:
+  name: hbar
+  url: https://hbar.systems
+  contact: hello@hbar.systems
+
+repo: https://github.com/hbar-systems/brainfoundry-nous
+
+tab:
+  label: Learn
+  route: /learn
+  order: 30
+
+entries:
+  ui_bundle: ./
+
+# files.read: the one file learn/subjects.json on the owner's desk (which subjects are theirs).
+# network.outbound: web.fetch of a shelf text through the brain's guarded fetch_url, to read it in the app.
+permissions:
+  - files.read
+  - network.outbound
+
+engines:
+  brainfoundry-nous: ">=0.13.0"

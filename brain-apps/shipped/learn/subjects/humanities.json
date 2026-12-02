@@ -1,0 +1,159 @@
+{
+ "dialect": "brain-learn-subject/v1",
+ "id": "humanities",
+ "version": "0.1.0",
+ "created": "2026-12-02",
+ "title": {
+  "ru": "Гуманитарные науки",
+  "en": "Humanities"
+ },
+ "blurb": {
+  "ru": "Философия и литература: от Сократа до Спинозы и Достоевского; мысли и заметки, которые остаются.",
+  "en": "Philosophy and literature: from Socrates to Spinoza and Dostoevsky; thoughts and notes that stay."
+ },
+ "shelf": [
+  {
+   "title": "Apology of Socrates",
+   "title_ru": "Апология Сократа",
+   "author": "Платон; пер. М. С. Соловьёва",
+   "year": "IV в. до н. э.; пер. 1903",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Апология_Сократа_(Платон;_Соловьёв)",
+   "licence": "PD",
+   "licence_note": "Переводчик М. С. Соловьёв умер в 1903. Источник на Викитеке: переиздание 1990 г. (возможна редакторская правка).",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 248223,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Короткая и сильная речь Сократа о совести и свободе мысли."
+  },
+  {
+   "title": "The Republic",
+   "title_ru": "Государство",
+   "author": "Plato; tr. Benjamin Jowett",
+   "year": "IV в. до н. э.; пер. 1871",
+   "lang": "en",
+   "url": "https://gutenberg.pglaf.org/1/4/9/1497/1497-0.txt",
+   "licence": "PD",
+   "licence_note": "Джоуэтт умер в 1893. Project Gutenberg #1497 (зеркало pglaf).",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 1199947,
+    "type": "text/plain",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Главный текст о справедливости и государстве."
+  },
+  {
+   "title": "Meditations",
+   "title_ru": "Размышления",
+   "author": "Marcus Aurelius; tr. Meric Casaubon",
+   "year": "II в.; пер. 1634",
+   "lang": "en",
+   "url": "https://gutenberg.pglaf.org/2/6/8/2680/2680-0.txt",
+   "licence": "PD",
+   "licence_note": "Project Gutenberg #2680 (издание Everyman 1906, перевод Казобона 1634).",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 398825,
+    "type": "text/plain",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Для сравнения с русским переводом."
+  },
+  {
+   "title": "The Essays of Montaigne",
+   "title_ru": "Опыты",
+   "author": "Michel de Montaigne; tr. Charles Cotton",
+   "year": "1580; пер. 1685-86",
+   "lang": "en",
+   "url": "https://gutenberg.pglaf.org/3/6/0/3600/3600-0.txt",
+   "licence": "PD",
+   "licence_note": "Коттон умер в 1687. Project Gutenberg #3600 (зеркало pglaf).",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 3105425,
+    "type": "text/plain",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Полный английский Монтень."
+  }
+ ],
+ "shelf_gaps": "Два из трёх русских текстов с licence_sure=false (переводчики Роговин и Глебова: даты смерти не проверены). Надёжно PD только Платон в переводе М. С. Соловьёва. Left off the shelf: Наедине с собой (licence not certain); Опыты (licence not certain).",
+ "practice": {
+  "mode": "story",
+  "items": [
+   {
+    "id": "hum-1",
+    "topic": "Античность",
+    "kind": "year",
+    "number": 399,
+    "story": "Афинский суд из 501 гражданина обвинил старика-философа в том, что он не чтит богов города и развращает молодёжь. Он отказался бежать и выпил цикуту.",
+    "ask": "В каком году до нашей эры казнили Сократа?",
+    "answer": "399 до н. э.",
+    "source": "Платон, «Апология Сократа» и «Федон»"
+   },
+   {
+    "id": "hum-2",
+    "topic": "Античность",
+    "kind": "number",
+    "number": 7,
+    "story": "Люди сидят в пещере спиной к выходу и видят на стене только тени. Один выходит на свет и, вернувшись, не может объяснить остальным, что видел.",
+    "ask": "В какой книге «Государства» Платона рассказан миф о пещере?",
+    "answer": "в седьмой",
+    "source": "Платон, «Государство», кн. VII, 514a–520a"
+   },
+   {
+    "id": "hum-3",
+    "topic": "Новое время",
+    "kind": "year",
+    "number": 1656,
+    "story": "Община в Амстердаме объявила херем молодому Баруху Спинозе, сыну португальских евреев. Он шлифовал линзы и написал «Этику» как геометрию.",
+    "ask": "В каком году Спинозу отлучили от общины?",
+    "answer": "1656 (27 июля)",
+    "source": "Текст херема в архиве португальской общины Амстердама (1656)"
+   },
+   {
+    "id": "hum-4",
+    "topic": "Новое время",
+    "kind": "year",
+    "number": 1781,
+    "story": "Профессор из Кёнигсберга, никогда не уезжавший далеко от своего города, спросил, что разум может знать сам по себе, до всякого опыта.",
+    "ask": "В каком году вышла «Критика чистого разума» Канта?",
+    "answer": "1781 (второе издание 1787)",
+    "source": "И. Кант, «Kritik der reinen Vernunft» (Рига, 1781)"
+   },
+   {
+    "id": "hum-5",
+    "topic": "Литература",
+    "kind": "year",
+    "number": 1880,
+    "story": "Последний роман Достоевского о трёх (или четырёх) братьях и их отце; в нём глава «Великий инквизитор». Роман печатался частями в «Русском вестнике».",
+    "ask": "В каком году закончилась публикация «Братьев Карамазовых»?",
+    "answer": "1880 (печатался 1879–1880)",
+    "source": "Ф. М. Достоевский, «Братья Карамазовы», «Русский вестник» (1879–1880)"
+   },
+   {
+    "id": "hum-6",
+    "topic": "Возрождение",
+    "kind": "year",
+    "number": 1486,
+    "story": "Двадцатитрёхлетний граф Джованни Пико делла Мирандола приготовил 900 тезисов для публичного диспута в Риме и речь к ним: человек сам выбирает, кем ему быть.",
+    "ask": "В каком году была написана «Речь о достоинстве человека»?",
+    "answer": "1486",
+    "source": "Дж. Пико делла Мирандола, «Oratio de hominis dignitate» (1486)"
+   }
+  ]
+ },
+ "persona_proposal": {
+  "ru": "Гуманитарные науки (предложение, 2026-12-02). Когда человек читает с тобой философию или литературу, спрашивай, что он думает, прежде чем объяснять. Короткая цитата с точным местом лучше пересказа. Его заметки и мысли сохраняй его словами и связывай с прочитанным раньше; где мысль похожа на мысль другого автора, скажи кого и где.",
+  "en": "Humanities (proposal). Ask what they think before explaining. A short quote with its exact place beats a summary. Keep their notes in their words and link them to earlier reading; where a thought echoes another author, say who and where.",
+  "status": "proposal only: the persona text is theirs; nothing here is applied"
+ }
+}

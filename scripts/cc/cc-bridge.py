@@ -823,8 +823,14 @@ SYSTEM += (
     f"`{DECK_PY} {DECK_REPO}/scripts/deck/make-deck.py <input> --out {OUT_DIR}/<date> --draft-only` (input: a .txt "
     f"of their words, an audio file, a .pptx), then rewrite deck.md yourself: one idea per slide, at most six short "
     f"bullets, their own words kept in the <!-- --> speaker notes, nothing invented, a doubtful fact flagged in the notes; "
-    f"then run the same command on that deck.md without --draft-only. Answer with the slide count and "
-    f"<pane>/files?path=<the deck folder></pane>; deck.pptx opens and edits in PowerPoint, deck.pdf is for sharing."
+    f"then run the same command on that deck.md without --draft-only. The person's ticked features (visuals, "
+    f"citations, notes, cards, summary; ~/.config/deck/features.json, all ticked when absent) shape the render: with "
+    f"visuals, give each slide one picture (draw a simple figure into the deck folder's fig/, or use one of their files) "
+    f"as ![](fig/<name>.png); with citations, end each slide with a line 'Источник: ...' / 'Source: ...' naming where "
+    f"its fact comes from. The render prints the slides still without a source or a picture: fix them or say why. "
+    f"When they tick or untick a feature, rewrite that file ({{\"features\": {{\"cards\": false, ...}}}}). Answer with the "
+    f"slide count and <pane>/files?path=<the deck folder></pane>; deck.pptx opens and edits in PowerPoint, deck.pdf "
+    f"is for sharing, cards.html holds the study cards."
 )
 if WORLD_DIR and SAME_ROOT:
     # Filing (2026-09-24, asked for by the operator: "all material gets organised within hbar.world").

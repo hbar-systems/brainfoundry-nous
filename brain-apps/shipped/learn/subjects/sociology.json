@@ -1,0 +1,195 @@
+{
+ "dialect": "brain-learn-subject/v1",
+ "id": "sociology",
+ "version": "0.1.0",
+ "created": "2026-12-02",
+ "title": {
+  "ru": "Социология",
+  "en": "Sociology"
+ },
+ "blurb": {
+  "ru": "Общество как предмет: социальный факт Дюркгейма, этика Вебера, группы, доверие, обычаи.",
+  "en": "Society as a subject: Durkheim's social fact, Weber's ethic, groups, trust, customs."
+ },
+ "shelf": [
+  {
+   "title": "Suicide",
+   "title_ru": "Самоубийство. Социологический этюд",
+   "author": "Эмиль Дюркгейм; пер. А. Н. Ильинского",
+   "year": "1897; пер. 1912",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Самоубийство_(Дюркгейм)/Ильинский_1912_(ВТ:Ё)",
+   "licence": "PD-old-70",
+   "licence_note": "Дюркгейм умер в 1917; перевод 1912 г., Викитека ставит PD-old-70.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 199420,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Основополагающая книга социологии, в русском переводе 1912 года."
+  },
+  {
+   "title": "Historical Letters",
+   "title_ru": "Исторические письма",
+   "author": "П. Л. Лавров",
+   "year": "1869",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Исторические_письма_(Лавров)",
+   "licence": "PD-old",
+   "licence_note": "Автор умер в 1900.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 1252629,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Русская классика о долге интеллигенции перед народом."
+  },
+  {
+   "title": "The Relation of Freedom and Social Solidarity",
+   "title_ru": "Взаимоотношение свободы и общественной солидарности",
+   "author": "М. М. Ковалевский",
+   "year": "1909",
+   "lang": "ru",
+   "url": "https://ru.wikisource.org/wiki/Взаимоотношение_свободы_и_общественной_солидарности_(Ковалевский)",
+   "licence": "PD-old",
+   "licence_note": "Автор умер в 1916.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 213379,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Основатель русской академической социологии о свободе и обществе."
+  },
+  {
+   "title": "Introduction to Sociology 3e",
+   "title_ru": "Введение в социологию (3-е изд.)",
+   "author": "OpenStax",
+   "year": "2021",
+   "lang": "en",
+   "url": "https://openstax.org/books/introduction-sociology-3e/pages/1-introduction",
+   "licence": "CC BY 4.0",
+   "licence_note": "OpenStax, Rice University.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 278499,
+    "type": "text/html",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Современный американский учебник: сравнить со своей школой."
+  },
+  {
+   "title": "The Elementary Forms of the Religious Life",
+   "title_ru": "Элементарные формы религиозной жизни",
+   "author": "Émile Durkheim; tr. J. W. Swain",
+   "year": "1912; пер. 1915",
+   "lang": "en",
+   "url": "https://gutenberg.pglaf.org/4/1/3/6/41360/41360-0.txt",
+   "licence": "PD (US)",
+   "licence_note": "Перевод 1915 г. (до 1925) — PD в США. Свейн умер в 1975, поэтому в странах с правилом «жизнь + 70» перевод ещё охраняется.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 1310102,
+    "type": "text/plain",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Социология религии: тема, общая для обоих читателей."
+  },
+  {
+   "title": "The Theory of the Leisure Class",
+   "title_ru": "Теория праздного класса",
+   "author": "Thorstein Veblen",
+   "year": "1899",
+   "lang": "en",
+   "url": "https://gutenberg.pglaf.org/8/3/833/833-8.txt",
+   "licence": "PD",
+   "licence_note": "Автор умер в 1929. Project Gutenberg #833.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 672258,
+    "type": "text/plain",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Классика о престижном потреблении, читается легко."
+  }
+ ],
+ "shelf_gaps": "Вебер («Протестантская этика», пер. Парсонса 1930) не PD, пропущен. Сорокин (умер 1968) не PD.",
+ "practice": {
+  "mode": "story",
+  "items": [
+   {
+    "id": "soc-1",
+    "topic": "Классики",
+    "kind": "year",
+    "number": 1895,
+    "story": "Эмиль Дюркгейм хотел доказать, что у социологии свой предмет, не психология и не биология. Он назвал его «социальным фактом»: язык, деньги, обычаи существуют вне человека и давят на него.",
+    "ask": "В каком году вышла его книга «Метод социологии»?",
+    "answer": "1895",
+    "source": "Э. Дюркгейм, «Les règles de la méthode sociologique» (Париж, 1895)"
+   },
+   {
+    "id": "soc-2",
+    "topic": "Классики",
+    "kind": "year",
+    "number": 1897,
+    "story": "Через два года Дюркгейм взял самый личный поступок, какой можно представить, и показал по статистике разных стран, что его частота зависит от общества.",
+    "ask": "В каком году вышло «Самоубийство» Дюркгейма?",
+    "answer": "1897",
+    "source": "Э. Дюркгейм, «Le suicide» (Париж, 1897)"
+   },
+   {
+    "id": "soc-3",
+    "topic": "Классики",
+    "kind": "year",
+    "number": 1905,
+    "story": "Макс Вебер спросил, почему капитализм вырос там, где вырос. Его ответ: в привычках протестантов, которые трудились и копили не ради удовольствия, а как знак призвания.",
+    "ask": "В каком году закончилась публикация «Протестантской этики и духа капитализма» (две журнальные статьи)?",
+    "answer": "1905 (статьи 1904–1905)",
+    "source": "M. Weber, «Die protestantische Ethik und der Geist des Kapitalismus», Archiv für Sozialwissenschaft 20–21 (1904–1905)"
+   },
+   {
+    "id": "soc-4",
+    "topic": "Группы",
+    "kind": "number",
+    "number": 150,
+    "story": "Антрополог Робин Данбар сравнил размер мозга у приматов с размером их стай и перенёс расчёт на человека: сколько людей мы можем по-настоящему знать.",
+    "ask": "Какое число получил Данбар?",
+    "answer": "около 150",
+    "source": "R. Dunbar, Behavioral and Brain Sciences 16 (1993)"
+   },
+   {
+    "id": "soc-5",
+    "topic": "Подчинение",
+    "kind": "number",
+    "number": 65,
+    "story": "Йельский психолог Стэнли Милгрэм просил людей «наказывать» током ученика за ошибки (ток был ненастоящий, ученик был актёр). Экспериментатор в халате только повторял: «Продолжайте».",
+    "ask": "Какая доля участников (в процентах) дошла до последнего переключателя, 450 вольт?",
+    "answer": "65% (26 из 40)",
+    "source": "S. Milgram, «Behavioral Study of Obedience», Journal of Abnormal and Social Psychology 67 (1963)"
+   },
+   {
+    "id": "soc-6",
+    "topic": "Классики",
+    "kind": "year",
+    "number": 1887,
+    "story": "Немецкий социолог Фердинанд Тённис различил два способа жить вместе: община, где людей связывают родство, место и привычка, и общество, где их связывают договор и выгода.",
+    "ask": "В каком году вышла его книга «Община и общество» («Gemeinschaft und Gesellschaft»)?",
+    "answer": "1887",
+    "source": "F. Tönnies, «Gemeinschaft und Gesellschaft» (Лейпциг, 1887)"
+   }
+  ]
+ },
+ "persona_proposal": {
+  "ru": "Социология (предложение, 2026-12-02). Когда человек учит с тобой социологию, связывай каждую идею с тем, что он видел сам: в Советском Союзе, в эмиграции, в своей общине, в музыке. Сначала спроси его наблюдение, потом назови автора, который думал о том же, и год. Не навязывай одну школу: покажи, где Дюркгейм и Вебер смотрят по-разному.",
+  "en": "Sociology (proposal). Tie each idea to what they have seen themselves (the USSR, emigration, their community, music). Ask their observation first, then name the author who thought the same and the year. No single school: show where Durkheim and Weber look differently.",
+  "status": "proposal only: the persona text is theirs; nothing here is applied"
+ }
+}

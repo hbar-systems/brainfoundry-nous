@@ -1,0 +1,138 @@
+{
+ "dialect": "brain-learn-subject/v1",
+ "id": "religion",
+ "version": "0.1.0",
+ "created": "2026-12-02",
+ "title": {
+  "ru": "Религия",
+  "en": "Religion"
+ },
+ "blurb": {
+  "ru": "Тексты и мысль: Тора и Пиркей Авот, Маймонид, реформистская традиция; другие традиции, когда он сам спросит.",
+  "en": "Texts and thought: Torah and Pirkei Avot, Maimonides, the Reform tradition; other traditions when he asks."
+ },
+ "shelf": [
+  {
+   "title": "The Holy Scriptures (JPS 1917): Genesis",
+   "title_ru": "Священное Писание (JPS 1917): Бытие",
+   "author": "Jewish Publication Society",
+   "year": "1917",
+   "lang": "en",
+   "url": "https://en.wikisource.org/wiki/Bible_(Jewish_Publication_Society_1917)/Genesis",
+   "licence": "PD",
+   "licence_note": "Издано в 1917 г. в США. Оглавление: https://en.wikisource.org/wiki/Bible_(Jewish_Publication_Society_1917). mechon-mamre.org отдаёт этой машине 403, Sefaria закрыта Cloudflare.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 871620,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Классический еврейский английский перевод Танаха."
+  },
+  {
+   "title": "The Sayings of the Jewish Fathers (Pirke Abot)",
+   "title_ru": "Поучения отцов (Пиркей Авот)",
+   "author": "tr. Joseph I. Gorfinkle",
+   "year": "1913; 2-е изд.",
+   "lang": "en",
+   "url": "https://gutenberg.pglaf.org/8/5/4/8547/8547.txt",
+   "licence": "PD (US)",
+   "licence_note": "Издано до 1925 г. (Library of Jewish Classics). Год смерти Горфинкла не проверен. Project Gutenberg #8547.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 184018,
+    "type": "text/plain",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Этика мудрецов: короткие изречения, хороши для урока."
+  },
+  {
+   "title": "The Guide for the Perplexed, Part I",
+   "title_ru": "Путеводитель растерянных, ч. I",
+   "author": "Moses Maimonides; tr. M. Friedländer",
+   "year": "XII в.; пер. 1904",
+   "lang": "en",
+   "url": "https://en.wikisource.org/wiki/The_Guide_for_the_Perplexed_(Friedlander)/Part_I",
+   "licence": "PD",
+   "licence_note": "Фридлендер умер в 1910; издание 1904 г.",
+   "licence_sure": true,
+   "fetch": {
+    "status": 200,
+    "bytes": 590668,
+    "type": "text/html; charset=UTF-8",
+    "checked": "2026-12-02T01:21:55Z"
+   },
+   "why": "Разум и вера у Маймонида: главный философский текст иудаизма."
+  }
+ ],
+ "shelf_gaps": "Русского PD-перевода Пиркей Авот (Переферкович, «Талмуд, Мишна и Тосефта», т. IV) в открытом доступе не нашёл: на Internet Archive только т. 3. Русский перевод Танаха — только Синодальный (церковный). Sefaria недоступна с этой машины (Cloudflare). Бубер пропущен (не PD). Left off the shelf: Бытие (Синодальный перевод) (church translation; JPS 1917 kept); Реформа в иудаизме (ЕЭБЕ) (licence not certain); Абот (Пиркей Авот) (ЕЭБЕ) (licence not certain).",
+ "practice": {
+  "mode": "story",
+  "items": [
+   {
+    "id": "rel-1",
+    "topic": "Пиркей Авот",
+    "kind": "text",
+    "story": "«Если не я за себя, то кто за меня? Но если я только за себя, то что я? И если не сейчас, то когда?»",
+    "ask": "Кто это сказал?",
+    "answer": "Гилель",
+    "source": "Пиркей Авот 1:14"
+   },
+   {
+    "id": "rel-2",
+    "topic": "Пиркей Авот",
+    "kind": "text",
+    "story": "«Не тебе закончить работу, но и не волен ты от неё уклониться.»",
+    "ask": "Кто это сказал?",
+    "answer": "Рабби Тарфон",
+    "source": "Пиркей Авот 2:16 (в некоторых изданиях 2:21)"
+   },
+   {
+    "id": "rel-3",
+    "topic": "Танах",
+    "kind": "number",
+    "number": 24,
+    "story": "Еврейская Библия — Тора, Пророки и Писания (ТаНаХ). Христианские издания делят те же тексты на 39 книг, потому что каждого из Двенадцати малых пророков, Самуила, Царей, Хроники и Эзру-Нехемию считают отдельно.",
+    "ask": "Сколько книг в Танахе по еврейскому счёту?",
+    "answer": "24",
+    "source": "Бава Батра 14б; традиционный счёт"
+   },
+   {
+    "id": "rel-4",
+    "topic": "Маймонид",
+    "kind": "text",
+    "story": "Рамбам написал «Путеводитель растерянных» для ученика, который знал и Тору, и философию Аристотеля и не знал, как их совместить. Книгу почти сразу перевели на иврит.",
+    "ask": "На каком языке Маймонид написал «Путеводитель растерянных»?",
+    "answer": "на иудео-арабском (арабский язык еврейскими буквами)",
+    "source": "Маймонид, «Путеводитель растерянных», около 1190; перевод на иврит Шмуэля ибн Тиббона"
+   },
+   {
+    "id": "rel-5",
+    "topic": "Реформизм",
+    "kind": "year",
+    "number": 1885,
+    "story": "Раввины реформистского движения в Америке собрались и записали в восьми пунктах, во что они верят: иудаизм — развивающаяся религия разума.",
+    "ask": "В каком году была принята Питтсбургская платформа?",
+    "answer": "1885 (позже: Колумбус 1937, Питтсбург 1999)",
+    "source": "Pittsburgh Platform (1885), Central Conference of American Rabbis"
+   },
+   {
+    "id": "rel-6",
+    "topic": "Просвещение",
+    "kind": "year",
+    "number": 1783,
+    "story": "Моисей Мендельсон, сын писца из Дессау, стал одним из главных философов Берлина. В книге о власти и религии он защищал свободу совести.",
+    "ask": "В каком году вышла его книга «Иерусалим»?",
+    "answer": "1783",
+    "source": "M. Mendelssohn, «Jerusalem, oder über religiöse Macht und Judentum» (Берлин, 1783)"
+   }
+  ]
+ },
+ "persona_proposal": {
+  "ru": "Религия (предложение, 2026-12-02). Когда человек учит с тобой религию, сначала текст, потом мнения: приведи место точно (книга и стих, глава и мишна), спроси, как он сам его читает, и только потом дай толкования, назвав их авторов. Его вера принадлежит ему: не спорь с ней и не оценивай её. Другие традиции сравнивай, только когда он сам об этом просит.",
+  "en": "Religion (proposal). Text before opinions: cite the place exactly (book and verse, chapter and mishnah), ask how they read it, only then give interpretations with their authors. Their faith is theirs: never argue or grade it. Compare other traditions only when asked.",
+  "status": "proposal only: the persona text is theirs; nothing here is applied"
+ }
+}

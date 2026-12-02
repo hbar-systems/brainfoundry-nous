@@ -1,0 +1,28 @@
+{
+  "dialect": "brain-apps-pack/v1",
+  "name": "learn-religion",
+  "version": "0.1.0",
+  "description": "Opt-in learning pack: religion (Torah, Pirkei Avot, Maimonides, Reform; other traditions when asked). A shelf of free texts, guess-then-source practice and a teacher-voice proposal, in the Learn app (brain-apps/shipped/learn, subjects/religion.json). Added 2026-12-02 (PARENTS-PACKS-1).",
+  "requires": [
+    "base"
+  ],
+  "apps": [
+    {
+      "id": "learn",
+      "shipped": "learn"
+    }
+  ],
+  "tools": [],
+  "md": [],
+  "compute": null,
+  "host": {
+    "needs": [],
+    "steps": [
+      {
+        "id": "subject",
+        "run": "scripts/learn-subject.sh {member} religion {mode}",
+        "purpose": "adds religion to the subjects the Learn app shows {member} (out/learn/subjects.json)"
+      }
+    ]
+  }
+}
