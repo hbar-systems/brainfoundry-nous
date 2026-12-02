@@ -6659,9 +6659,9 @@ def _swap_before(state: dict) -> dict:
         running, rows = _swap_running(sid), cc_swap.rows_of(cc_systems._open_tsv(w, sid))
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         _swap_write_card(rel, cc_swap.card_block(now, turns, running, rows, why), sid)
-        p = _swap_transcript(old)
+        older = [str(p) for p in map(_swap_transcript, [old] + list(reversed(ent.get("chain") or []))) if p]
         seed = cc_swap.seed(sid, turns, card=(w / rel).read_text(errors="replace")[:cc_swap.CARD_MAX], card_rel=rel,
-                            running=running, rows=rows, older=str(p) if p else "")
+                            running=running, rows=rows, older=" ; ".join(older))
         # asked again: the card and the brain took a moment, and a job may have started meanwhile
         held = _swap_waits(tid, msgs)
         if held:
@@ -6688,7 +6688,8 @@ def _swap_after(sw: dict, new: str | None, failed: bool) -> str | None:
             SWAPS.log(sid, tid, old, new, sw["ctx"], "failed", sw["why"])
             return old
         # on disk before the new session is used: without it nothing could bring the old one back
-        SWAPS.update(tid, old=old, new=new, at=sw["at"], why=sw["why"], failed=None, catch_up=None, catch_for=None)
+        chain = [c for c in SWAPS.get(tid).get("chain") or [] if c != old] + [old]
+        SWAPS.update(tid, old=old, new=new, chain=chain[-6:], at=sw["at"], why=sw["why"], failed=None, catch_up=None, catch_for=None)
         SWAPS.log(sid, tid, old, new, sw["ctx"], "swap", sw["why"])
         print(f"swap: {sid} {old[:8]} -> {new[:8]} ({sw['why']})", flush=True)
         return new

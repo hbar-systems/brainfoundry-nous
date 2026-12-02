@@ -255,6 +255,16 @@ def test_swap_keeps_the_thread_and_changes_the_session(monkeypatch, tmp_path):
     _say(m, "and then")
     c = m._calls()[1]
     assert c["resume"] == NEW and "thread-seed" not in c["prompt"]
+    assert m.SWAPS.get(TID)["chain"] == [OLD]
+
+
+def test_the_seed_names_every_older_session(monkeypatch, tmp_path):
+    m = _bridge(monkeypatch, tmp_path)
+    m.SWAPS.update(TID, chain=[PLAIN])
+    _say(m)
+    p = m._calls()[0]["prompt"]
+    assert p.index(f"{OLD}.jsonl") < p.index(f"{PLAIN}.jsonl")
+    assert m.SWAPS.get(TID)["chain"] == [PLAIN, OLD]
 
 
 def test_only_a_standing_thread_and_only_when_due(monkeypatch, tmp_path):
