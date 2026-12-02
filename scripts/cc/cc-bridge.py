@@ -1610,6 +1610,7 @@ def _box_ask_inner(tool: str, inp: dict, session_id: str | None = None, run_id: 
         GATE.deny(pid)
         _settled(pid, "nobody")
         _dlog(pid, "deny", "nobody watching", "no console page was open for this turn (a background job?)", session_id)
+        _card_nobody(summary)
         return {"behavior": "deny", "message": "nobody is watching the page to allow this; ask the person to send the request again from the page"}
     ev = threading.Event()
     ASKS[pid] = {"event": ev, "decision": None, "message": None, "run": run.id}
@@ -1625,11 +1626,11 @@ def _box_ask_inner(tool: str, inp: dict, session_id: str | None = None, run_id: 
         _dlog(pid, "allow", "the person", "card", session_id)
         return {"behavior": "allow"}
     if a.get("decision") is None:
+        _settled(pid, "timeout")     # before the deny: the notice loop reads how a denied card ended (NOTIFY-1)
         try:
             GATE.deny(pid)
         except Exception:
             pass
-        _settled(pid, "timeout")
         _dlog(pid, "deny", "timeout", f"no answer within {PERMIT_TTL // 60} minutes", session_id)
         # expired, ask again (PERMIT-SAY-1): the job is told the card expired, not that it was refused, so a
         # step it still needs is asked once more and raises a fresh card (a new permit, a new 15 minutes)
@@ -5275,7 +5276,9 @@ NOTIFY_LOCK = threading.Lock()
 
 
 def _notify(text: str) -> tuple:
-    """A line from a program on this box to the owner's Telegram: 10 an hour, then one flood note."""
+    """A line from a program on this box to the owner's Telegram: 10 an hour, then one flood note. The line
+    that meets the cap is refused (429) while the note goes out, so its sender keeps it and tries again
+    (NOTIFY-1 2026-12-02: it used to answer 200, so that line was counted as sent and never seen)."""
     text = " ".join(text.split())[:400]
     if not text:
         return 400, {"ok": False, "error": "empty text"}
@@ -5295,7 +5298,115 @@ def _notify(text: str) -> tuple:
         out = _tg_send(TG.owner(), text) or {}
     except Exception as e:  # noqa: BLE001
         return 502, {"ok": False, "error": f"Telegram did not take it ({type(e).__name__})"}
+    if n == 10:
+        return 429, {"ok": False, "error": "flood: over 10 lines this hour; this line was not sent"}
     return (200, {"ok": True}) if out.get("ok") else (502, {"ok": False, "error": "Telegram did not take it"})
+
+
+# ---- a card never expires unseen (NOTIFY-1, 2026-12-02) ----
+# hbar 2026-12-02: "we need notification on this because I've been noticing. I'm missing stuff often times".
+# Cards went to Telegram only for turns that began on Telegram (_tg_turn's sink); a card raised in the console
+# or by a job showed on the page alone, and ended after PERMIT_TTL without a word. This loop reads the gate's
+# pending permits: a line at two thirds of a card's life, a line when it expired. Text only, no buttons: a
+# notice approves nothing, extends nothing, and the yes stays where it was. Off: CC_CARD_NOTICE=0.
+CARD_NOTICE_ON = os.environ.get("CC_CARD_NOTICE", "1").strip() != "0"
+CARD_NOTICE_HOUR = 20       # card lines an hour, apart from /notify's 10
+CARD_WARN_AT = 2 / 3        # of the card's time
+CARD_TRIES = 5              # sends of one line before it is given up
+CARD_CARDS: dict = {}       # permit id -> {"what", "start", "end", "box", "warned", "tries"}
+CARD_SENT: list = []        # send times of card lines in the last hour
+
+
+def _card_what(summary: str, run=None) -> str:
+    """The waiting step in one short phrase, with the thread it belongs to when known."""
+    s = " ".join(str(summary or "").split())
+    s = (s[:157] + "...") if len(s) > 160 else s
+    title = " ".join(str(getattr(run, "title", None) or "").split())[:60]
+    return f'"{s}"' + (f" (thread: {title})" if title else "")
+
+
+def _card_send(text: str) -> bool:
+    """One card line to the owner's phone. False when it did not go (the caller may try again)."""
+    tg = TG
+    if tg is None or tg.owner() is None:
+        return False
+    with NOTIFY_LOCK:
+        now = time.time()
+        CARD_SENT[:] = [t for t in CARD_SENT if now - t < 3600]
+        n = len(CARD_SENT)
+        if n > CARD_NOTICE_HOUR:
+            return True          # the closing line below already said so
+        CARD_SENT.append(now)
+    if n == CARD_NOTICE_HOUR:
+        text = f"More than {CARD_NOTICE_HOUR} card notices this hour; the rest are only in the console (permit history)."
+    try:
+        ok = bool((_tg_send(tg.owner(), text) or {}).get("ok"))
+    except Exception:  # noqa: BLE001
+        ok = False
+    if not ok:
+        with NOTIFY_LOCK:
+            if now in CARD_SENT:
+                CARD_SENT.remove(now)
+    return ok
+
+
+def _card_nobody(summary: str) -> None:
+    """A card closed at once because no page was open for its turn: said in one line, off the hook's thread."""
+    if CARD_NOTICE_ON:
+        text = f"A step was refused because no console page was open for it: {_card_what(summary)}. Nothing ran; ask for it again from the page."
+        threading.Thread(target=_card_send, args=(text,), daemon=True).start()
+
+
+def _card_tick(now: float | None = None) -> list:
+    """One look at the waiting cards. Returns the lines sent. Reads the gate, never decides."""
+    if GATE is None:
+        return []
+    now = time.time() if now is None else now
+    sent = []
+    live = {pm.id: pm for pm in GATE.pending()}
+    for pid, pm in live.items():
+        if pid not in CARD_CARDS:
+            d, a = pm.public(), pm.args or {}
+            end = _expires_at(d)
+            ask = ASKS.get(pid) or {}
+            CARD_CARDS[pid] = {"what": _card_what(a.get("summary"), RUNS.get(ask.get("run"))),
+                               "end": end, "start": end - int(d.get("ttl_seconds") or PERMIT_TTL),
+                               "box": a.get("platform") == "box", "warned": False, "tries": 0}
+    for pid, c in list(CARD_CARDS.items()):
+        if pid in live and now < c["end"]:
+            waits = pid in ASKS or not c["box"]        # a box card nobody waits on (restart, stopped turn) cannot be answered
+            if not c["warned"] and waits and now >= c["start"] + (c["end"] - c["start"]) * CARD_WARN_AT:
+                mins = max(1, round((c["end"] - now) / 60))
+                line = f"A card expires in about {mins} minute{'' if mins == 1 else 's'}: {c['what']}. Nothing runs without your yes; open the console to answer."
+                c["warned"] = _card_send(line)
+                if c["warned"]:
+                    sent.append(line)
+            continue
+        status = getattr(GATE.get(pid), "status", "")
+        if status == "proposed":
+            continue                                   # at its last second: the next look reads how it ended
+        if status != "expired" and not (status == "denied" and _settled_how(pid) == "timeout"):
+            CARD_CARDS.pop(pid, None)                  # answered, run, or closed by the person
+            continue
+        line = f"A card expired with no answer: {c['what']}. Nothing ran; it waits for you to ask for it again."
+        c["tries"] += 1
+        ok = _card_send(line)
+        if ok:
+            sent.append(line)
+        if ok or c["tries"] >= CARD_TRIES:
+            CARD_CARDS.pop(pid, None)
+            print(f"card {pid} expired unanswered; phone {'told' if ok else 'not told'}", flush=True)
+    return sent
+
+
+def _card_loop() -> None:
+    every = max(1.0, min(15.0, PERMIT_TTL / 30))
+    while True:
+        time.sleep(every)
+        try:
+            _card_tick()
+        except Exception as e:  # noqa: BLE001
+            print(f"card notice: {type(e).__name__}", flush=True)
 
 
 SEND_SENT: list = []            # send times of /send-file uploads in the last hour
@@ -6803,6 +6914,7 @@ class Handler(BaseHTTPRequestHandler):
                              "box": BOX_ENABLED and GATE is not None,
                              "posture": _posture_current() if (BOX_ENABLED and GATE is not None) else None,
                              "judge": bool(TYPESAFE_KEY), "restart": _restart_status(),
+                             "notify_v": 2,   # the line at the cap is refused, not swallowed (NOTIFY-1)
                              "voice": _voice_backend("tts") is not None, "voice_backend": _voice_backend("tts"),
                              "voice_name": _voice_current_name(), "transcribe_backend": _voice_backend("stt"),
                              "hands_user": HANDS_USER or None, "operator_token": bool(OPERATOR_TOKEN),
@@ -7993,6 +8105,8 @@ def main() -> None:
         threading.Thread(target=lambda: _brain_api("GET", "/graph?limit=1000&k=3"), daemon=True).start()
     if TG is not None:
         TG_LOOP["thread"] = threading.Thread(target=_tg_loop, daemon=True); TG_LOOP["thread"].start()
+    if CARD_NOTICE_ON and GATE is not None:
+        threading.Thread(target=_card_loop, daemon=True).start()
     threading.Thread(target=_restart_watch, daemon=True).start()
     # JOBS-SURVIVE 2026-11-16: jobs a previous bridge started and that still run are watched to their end here
     try:
