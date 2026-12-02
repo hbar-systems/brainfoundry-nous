@@ -55,3 +55,11 @@ def test_graphql_answers_in_the_rest_shape():
     assert rp_gql.rest_shape("POST", {"data": {"podFindAndDeployOnDemand": {"id": "p2", "costPerHr": 4.39}}})["id"] == "p2"
     assert "error" in rp_gql.rest_shape("POST", {"errors": [{"message": "no GPU free"}]})
     assert rp_gql.rest_shape("DELETE", {"data": {"podTerminate": None}})["ok"] is True
+
+
+def test_transcribe_profile_is_private_and_kills_itself(tmp_path):
+    body, err = _dry(tmp_path, "transcribe")   # 2026-12-02: recordings go to this pod only
+    assert body["dockerStartCmd"][2].startswith("(sleep 2400; runpodctl remove pod $RUNPOD_POD_ID)")
+    assert body["cloudType"] == "SECURE" and body["ports"] == ["22/tcp"]
+    env = (ROOT / "scripts/gpu/profiles/transcribe.env").read_text()
+    assert "SPOKE=0" in env and "MAX_MIN=30" in env

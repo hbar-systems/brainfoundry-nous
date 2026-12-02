@@ -27,13 +27,14 @@ scripts/gpu/gpu.sh status          # what is up, minutes used and left, whether 
 scripts/gpu/gpu.sh down            # give everything back
 ```
 
-Two profiles, split by trust rather than by topic (`profiles/*.env`):
+Four profiles, split by trust rather than by topic (`profiles/*.env`):
 
 | Profile | Port | Brain's spoke | For |
 |---|---|---|---|
 | `private` | 11500 | yes | the brain's own open model; it may read local-only memory |
 | `lab` | 11501 | never | security benches and trials of new models; the brain never sends it memory |
 | `seat` | 11502 | never | an open-weights seat (OPEN-SEAT-1, 2026-11-29): gpt-oss-120b on vLLM 0.34.0, H100 80GB secure cloud, for the Local seat's gated lane (`CC_LOCAL_WRITE=1`) |
+| `transcribe` | 11503 | never | speech to text for one sitting (2026-12-02): private recordings go in over SSH, transcripts come back, `down`; cap 30 min, kill timer at 40 |
 
 The `seat` profile (2026-11-29) adds two things any profile may use:
 - `ENGINE=vllm`: vLLM instead of Ollama, on the pod's loopback, with a random API key per sitting in `~/.local/state/gpu/seat.key`; `up` prints the `CC_LOCAL_*` lines.
