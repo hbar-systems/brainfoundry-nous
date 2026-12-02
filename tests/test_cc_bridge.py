@@ -1562,7 +1562,8 @@ def test_notify_rate_limit_and_flood_line(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "TG", FakeTG())
     assert m._notify("   ")[0] == 400
     codes = [m._notify(f"line {i}")[0] for i in range(12)]
-    assert codes[:11] == [200] * 11 and codes[11] == 429
+    # NOTIFY-1 2026-12-02: the line that meets the cap is refused, so its sender keeps it (was 200: lost unseen)
+    assert codes[:10] == [200] * 10 and codes[10:] == [429, 429]
     assert len(sent) == 11 and sent[0] == "line 0" and sent[10].startswith("More alerts this hour")
 
 
