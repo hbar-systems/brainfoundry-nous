@@ -168,7 +168,8 @@ console.log(JSON.stringify({
 
 def test_page_draws_the_log_and_keeps_drafts():
     src = (ROOT / "ui" / "pages" / "cc.js").read_text()
-    assert "/cc/cards?thread=" in src and "setTurns(logMerge(msgs, log))" in src
+    # COLUMN-1: the cards merge in when they come in time, or as soon as they arrive after the words
+    assert "/cc/cards?thread=" in src and "put(logMerge(msgs, soon || []))" in src and "logMerge(msgs, log) : ts" in src
     assert "setTurns(t => logAddLive(t, 'job', j))" in src and "setTurns(t => logAddLive(t, 'report', rp))" in src
     assert "/cc/cards/answered" in src and "<CardState" in src
     assert "'cc.draft.' + cur" in src and "localStorage.removeItem(key)" in src
