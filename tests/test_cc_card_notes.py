@@ -33,8 +33,9 @@ def test_message_doors_carry_no_hover_note():
         src = _fn(name)
         assert "onMouseEnter" not in src and "onMouseOver" not in src, name
     # the press target itself has no title= tooltip; CardDoor buttons inside an open card may keep theirs
-    assert "go deeper or send an agent" in _fn("Highlight")
-    for name, tag in (("Highlight", "<strong onClick"), ("ActPhrase", "<span data-nopick"), ("PathLink", "<a onClick"),
+    # PRESS-TALK-1 (2026-12-03): the press talks about it; the card is behind the chevron (no hover note there either)
+    assert "press to talk about it" in _fn("Highlight") and "title=" not in _fn("Chevron") and "title=" not in _fn("SendAsIs")
+    for name, tag in (("Highlight", "<strong data-press"), ("ActPhrase", "<span data-nopick"), ("PathLink", "<a onClick"),
                       ("CommitLink", "<a data-nopick"), ("LearnDoor", "<a data-nopick"), ("InlineCode", "<code")):
         src = _fn(name)
         opener = src[src.index(tag):]

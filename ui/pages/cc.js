@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { splitPaths, isImagePath, isMdPath, rawUrl, hrefToPath, rawHrefToMdPath, splitAttached, remarkPathLinks, remarkTidyLinks, folderMarks, baseAt, codeTarget } from '../lib/pathlinks'
-import { ladder, locate, positionOf } from '../lib/spanpick'
+import { locate, positionOf } from '../lib/spanpick'
 import { localPlan, capture, stamp, urgentLines, surfaceOn, homeButtons } from '../lib/layout'
 import { words, stepLabel, stepSub } from '../lib/consoleText'
 import { jobsUrl, splitFinished, stripItems, stripLabel, dismissAction } from '../lib/jobs'
@@ -37,6 +37,8 @@ import { sayMatch, keyIndex } from '../lib/surfaces'
 import { isWallWord } from '../lib/wall'
 import { pointOf, pointsIn, lineText, anchorSlot, findPoint, HOLD_MS } from '../lib/linetalk'
 import LineSlot, { LINE_SLOT_CSS } from '../components/LineSlot'
+import { pressSpans, quotedAt, isCommand, unquote, aboutLine, placeAbout, swapAbout, dropAbout } from '../lib/presstalk'
+import YoursDock from '../components/YoursDock'
 import { threadState, stateLook, StateDot, LaneMark, Legend, STATE, THREADCOLOR_CSS } from '../lib/threadcolor'
 import { SKINS, FONT_SHAPES, fontFamily as shapeFamily, consoleTheme, consoleFont, showOwn, setConsoleTheme, setFont as setSkinFont, cachedLook, cacheLook, childLook, knownThread, THREAD_KEY } from '../lib/skin'
 
@@ -452,10 +454,37 @@ function BriefBody({ st, post }) {
     </span>
   )
 }
+// Press to talk (PRESS-TALK-1, 2026-12-03, hbar: "I just press and then talk about it"): one press on a door puts
+// About this: "<it>" in the composer and listens (the page's cc-about handler); the door then shows a small chevron
+// that opens its old card, and a quoted command phrase also offers "send as is". Pressing another door disarms it.
+let aboutSeq = 0
+function useAbout() {
+  const [armed, setArmed] = useState(false)
+  const idRef = useRef(null)
+  if (idRef.current === null) idRef.current = ++aboutSeq
+  useEffect(() => {
+    const other = (e) => { if (!e.detail || e.detail.id !== idRef.current) setArmed(false) }
+    window.addEventListener('cc-about', other)
+    return () => window.removeEventListener('cc-about', other)
+  }, [])
+  const talk = (quote) => { setArmed(true); ccEmit('cc-about', { id: idRef.current, quote }) }
+  return { armed, talk, setArmed }
+}
+function Chevron({ open, onClick, label }) {
+  return <a data-nopick="1" data-pressui="1" role="button" onMouseDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onClick() }} aria-label={label} aria-expanded={!!open}
+    style={{ display: 'inline-block', minWidth: '20px', textAlign: 'center', margin: '0 1px 0 3px', padding: '0 3px', borderRadius: '6px', cursor: 'pointer', ...mono, fontSize: '11px', lineHeight: '18px',
+             color: open ? C.gold : C.dim, border: `1px solid ${open ? C.gold : C.line}`, verticalAlign: 'baseline' }}>{open ? '\u2303' : '\u2304'}</a>
+}
+function SendAsIs({ text }) {
+  return <a data-nopick="1" data-pressui="1" role="button" onClick={(e) => { e.stopPropagation(); ccEmit('cc-send-as-is', text) }} aria-label={`send "${text}" as is`}
+    style={{ display: 'inline-block', margin: '0 2px 0 4px', padding: '0 8px', borderRadius: '10px', cursor: 'pointer', ...mono, fontSize: '11px', lineHeight: '18px', color: '#141210', backgroundColor: C.gold, border: `1px solid ${C.gold}`, whiteSpace: 'nowrap', verticalAlign: 'baseline' }}>send as is</a>
+}
 // A highlighted phrase (bold in an answer) is a door too (2026-10-13): go deeper here, or send an agent.
+// Since PRESS-TALK-1 its press talks about it (About this, listening); the chevron after it opens this card.
 function Highlight({ children, node }) {
   const card = useCard()
   const brief = useBrief()
+  const about = useAbout()
   const ctxRef = useRef('')
   const synRef = useRef('')
   const txt = hastText(node).trim()
@@ -463,8 +492,10 @@ function Highlight({ children, node }) {
   const post = (k) => { card.setOpen(false); ccEmit('cc-send-text', k === 'deeper' ? `Go deeper on "${txt}": the evidence, the state, and the next step.` : `What exactly do you need from me on "${txt}"? Give me the choices.`) }
   return (
     <span style={{ position: 'relative', display: 'inline' }}>
-      <strong onClick={(e) => { e.stopPropagation(); ctxRef.current = msgContext(e.currentTarget); const blk = e.currentTarget.closest && e.currentTarget.closest('p, li, td, blockquote'); synRef.current = synopsis(blk ? blk.textContent : '', txt); card.toggle() }} aria-label={txt + ': press to go deeper or send an agent'}
-        style={{ cursor: 'pointer', borderBottom: `1px dotted ${card.open ? C.gold : C.faint}`, color: card.open ? C.gold : undefined }}>{children}</strong>
+      <strong data-press="1" onClick={(e) => { e.stopPropagation(); ctxRef.current = msgContext(e.currentTarget); const blk = e.currentTarget.closest && e.currentTarget.closest('p, li, td, blockquote'); synRef.current = synopsis(blk ? blk.textContent : '', txt); card.setOpen(false); about.talk(txt) }} aria-label={txt + ': press to talk about it'}
+        style={{ cursor: 'pointer', borderBottom: `1px dotted ${card.open || about.armed ? C.gold : C.faint}`, color: card.open || about.armed ? C.gold : undefined }}>{children}</strong>
+      {about.armed && isCommand(txt) && <SendAsIs text={unquote(txt)} />}
+      {(about.armed || card.open) && <Chevron open={card.open} onClick={card.toggle} label={card.open ? 'close the card' : 'the card: go deeper, copy, what do you need from me, send an agent'} />}
       {txt.length <= 80 && <LearnDoor term={txt} />}
       {card.open && (
         <InfoCard boxRef={card.boxRef}>
@@ -487,6 +518,7 @@ function Highlight({ children, node }) {
 function ActPhrase({ children }) {
   const card = useCard()
   const brief = useBrief()
+  const about = useAbout()
   const ref = useRef({ ctx: '', sentence: '' })
   const phrase = React.Children.toArray(children).join('')
   const post = (k) => { card.setOpen(false); ccEmit('cc-send-text', `"${ref.current.sentence}": ${k === 'deeper' ? 'go deeper, the evidence, the state, and the next step.' : 'what exactly do you need from me? Give me the choices.'}`) }
@@ -496,10 +528,11 @@ function ActPhrase({ children }) {
           e.stopPropagation()
           const blk = e.currentTarget.closest('p, li, td, blockquote, h1, h2, h3, h4')
           ref.current = { ctx: msgContext(e.currentTarget), sentence: sentenceAround(blk ? blk.textContent : phrase, phrase) }
-          card.toggle()
+          card.setOpen(false); about.talk(ref.current.sentence || phrase)
         }}
-        aria-label={phrase + ': press to do it, or ask what it needs'}
-        style={{ cursor: 'pointer', backgroundColor: card.open ? 'rgba(212,175,55,0.22)' : 'rgba(212,175,55,0.10)', borderBottom: `1px solid ${card.open ? C.gold : C.line}`, borderRadius: '3px', padding: '0 2px' }}>{children}</span>
+        aria-label={phrase + ': press to talk about it'}
+        style={{ cursor: 'pointer', backgroundColor: card.open || about.armed ? 'rgba(212,175,55,0.22)' : 'rgba(212,175,55,0.10)', borderBottom: `1px solid ${card.open || about.armed ? C.gold : C.line}`, borderRadius: '3px', padding: '0 2px' }}>{children}</span>
+      {(about.armed || card.open) && <Chevron open={card.open} onClick={card.toggle} label={card.open ? 'close the card' : 'the card: do it (send agent), go deeper, what do you need from me, copy'} />}
       {card.open && (
         <InfoCard boxRef={card.boxRef}>
           <span style={{ display: 'block', color: C.ink, fontSize: '13px', marginBottom: '8px' }}>{ref.current.sentence}</span>
@@ -2136,16 +2169,19 @@ function CC() {
     const raw = fl.text.slice(a, b).replace(/\n{2,}/g, '\n')
     const quote = raw.replace(/\s+/g, ' ').trim()
     const r = range.getBoundingClientRect(); const c = convRef.current.getBoundingClientRect()
-    spanRef.current = { turn, bubble, anchor, level, s: a, e: b }
-    setPick({ turn, quote: quote.slice(0, 400), raw, press: true, level, max: lad.length - 1, x: Math.max(8, r.left - c.left), y: Math.max(0, r.top - c.top + convRef.current.scrollTop - 30) })
+    const qd = quotedAt(fl.text, anchor)
+    const quoted = !!(qd && qd[0] === a && qd[1] === b)
+    spanRef.current = { turn, bubble, anchor, level, s: a, e: b, quote: quote.slice(0, 400), quoted }
+    setPick({ turn, quote: quote.slice(0, 400), raw, press: true, quoted, level, max: lad.length - 1, x: Math.max(8, r.left - c.left), y: Math.max(0, r.top - c.top + convRef.current.scrollTop - 30) })
     return true
   }
   function stepSpan(d) {
     const cur = spanRef.current
     if (!cur || !cur.bubble.isConnected) { clearSpan(); return }
-    const fl = flattenText(cur.bubble); const lad = ladder(fl.text, cur.anchor)
+    const fl = flattenText(cur.bubble); const lad = pressSpans(fl.text, cur.anchor).lad
     const level = Math.max(0, Math.min(lad.length - 1, cur.level + d))
-    if (!lad.length || !showSpan(cur.bubble, cur.turn, fl, cur.anchor, lad, level)) clearSpan()
+    if (!lad.length || !showSpan(cur.bubble, cur.turn, fl, cur.anchor, lad, level)) { clearSpan(); return }
+    if (spanRef.current) talkAbout(spanRef.current.quote, true)   // the About line in the composer follows the span
   }
   function pressAt(e) {
     const bubble = e.target.closest ? e.target.closest('[data-bubble]') : null
@@ -2168,9 +2204,13 @@ function CC() {
     const cur = spanRef.current
     const again = cur && cur.bubble === bubble && pos >= cur.s && pos < cur.e
     const anchor = again ? cur.anchor : pos
-    const lad = ladder(fl.text, anchor)
-    if (!lad.length) return false
-    return showSpan(bubble, i, fl, anchor, lad, Math.min(lad.length - 1, again ? cur.level + 1 : 0))
+    // PRESS-TALK-1: a press takes the quoted phrase it sits in, else the sentence, and talks about it at once;
+    // a press again inside it widens it (phrase, sentence, paragraph) and the About line follows
+    const ps = pressSpans(fl.text, anchor)
+    if (!ps.lad.length) return false
+    const ok = showSpan(bubble, i, fl, anchor, ps.lad, Math.min(ps.lad.length - 1, again ? cur.level + 1 : ps.level))
+    if (ok && spanRef.current) { ccEmit('cc-about', { id: 0 }); talkAbout(spanRef.current.quote, again) }   // id 0: every door disarms
+    return ok
   }
   // Line talk (LINE-TALK-1, 2026-11-25, hbar: "if i can click the line ... and this automatically either does what the
   // ask button does or what note does.. but point is by clicking i can continue to talk without needing to press too
@@ -2245,10 +2285,9 @@ function CC() {
     let q = ''; try { const sel = window.getSelection(); q = sel ? sel.toString().trim() : '' } catch {}
     if (q) { clearSpan(); onPick(); return }          // a dragged selection: as before
     const moved = !d || Math.abs(e.clientX - d.x) > 3 || Math.abs(e.clientY - d.y) > 3
-    const blocked = e.target.closest && e.target.closest('a,button,input,textarea,select,label,summary,[role="button"],[data-nopick]')
+    const blocked = e.target.closest && e.target.closest('a,button,input,textarea,select,label,summary,[role="button"],[data-nopick],[data-press],[data-pressui]')
+    // PRESS-TALK-1: a tap on any word (a point line too) talks about it; holding a point line still opens its slot
     if (!moved && !d.had && e.button === 0 && e.detail <= 1 && !blocked) {
-      const pt = linePoint(e.target)
-      if (pt) { openLine(pt); return }
       if (pressAt(e)) return
     }
     clearSpan(); setPick(null)
@@ -3326,6 +3365,59 @@ function CC() {
     if (!canTalk) { setTalkNote(whyNoTalk || 'this browser cannot listen'); return }
     startListening(base)
   }
+  // Press to talk (PRESS-TALK-1, 2026-12-03, hbar: "I just press and then talk about it"). A press on an answer (a
+  // word's sentence, a quoted phrase, a bold or action phrase via cc-about) puts About this: "<it>" in the composer,
+  // the cursor at its end, and listens when this browser can (dictation adds the words after the line, never sends).
+  // A second press while nothing else was typed replaces the line; otherwise the new line goes under what is there.
+  // While listening, a press before any words were heard swaps the line in place; after words, the run ends (they
+  // stay) and a new one starts under them. `swap`: wider / narrower move the same line, no new listening.
+  const aboutRef = useRef('')
+  const draftNowRef = useRef(''); draftNowRef.current = draft
+  const caretEnd = () => setTimeout(() => { const b = boxRef.current; if (!b) return; try { b.focus(); const n = b.value.length; b.setSelectionRange(n, n) } catch {} }, 0)
+  const talkAbout = (quote, swap) => {
+    if (!quote || !String(quote).trim()) return
+    const line = aboutLine(quote)
+    const last = aboutRef.current
+    aboutRef.current = line
+    const place = swap ? swapAbout : placeAbout
+    const fill = (base) => {
+      const nd = place(base == null ? draftNowRef.current : base, last, line)
+      setDraft(nd); draftNowRef.current = nd
+      caretEnd()
+      if (!swap && canTalk && !transcribing && !listeningRef.current) startListening(nd)
+    }
+    if (listeningRef.current) {
+      const st = talkRef.current
+      if (!talkToRef.current && (swap || !st.finals)) { st.base = place(st.base, last, line).trim(); setDraft([st.base, st.finals].filter(Boolean).join(' ') + ' '); caretEnd(); return }
+      const said = talkToRef.current ? null : [st.base, st.finals].filter(Boolean).join(' ')
+      stopListening(false)
+      let n = 0
+      const after = () => { if (listeningRef.current && n++ < 25) { setTimeout(after, 60); return } fill(said) }
+      setTimeout(after, 60)
+      return
+    }
+    fill(null)
+  }
+  // "send as is" on a quoted command phrase: the About line goes back out, listening stops, the words go as they are
+  const sendAsIs = (text) => {
+    const t = String(text || '').trim()
+    if (!t) return
+    const last = aboutRef.current; aboutRef.current = ''
+    if (listeningRef.current && !talkToRef.current) stopListening(true)
+    const nd = dropAbout(draftNowRef.current, last)
+    setDraft(nd); draftNowRef.current = nd
+    if (sendRef.current) sendRef.current(t)
+  }
+  const aboutFnRef = useRef(null); aboutFnRef.current = talkAbout
+  const asIsRef = useRef(null); asIsRef.current = sendAsIs
+  useEffect(() => {
+    const onAbout = (e) => { if (e.detail && e.detail.quote && aboutFnRef.current) aboutFnRef.current(e.detail.quote) }
+    const onAsIs = (e) => { if (typeof e.detail === 'string' && asIsRef.current) asIsRef.current(e.detail) }
+    const onPermits = () => loadPending()   // a card allowed or denied from the dock leaves the thread too
+    window.addEventListener('cc-about', onAbout); window.addEventListener('cc-send-as-is', onAsIs); window.addEventListener('cc-permits-changed', onPermits)
+    return () => { window.removeEventListener('cc-about', onAbout); window.removeEventListener('cc-send-as-is', onAsIs); window.removeEventListener('cc-permits-changed', onPermits) }
+  }, [])
+
   // Hands-free: once armed, listen again as soon as nothing is being said or thought.
   useEffect(() => {
     if (!handsfree || !armedRef.current || !loggedIn) return
@@ -3803,6 +3895,8 @@ function CC() {
       <AgentPopup />
       {/* AGENTS-VIS-1: while a turn answers, a spider walks the page; a small one per job still running (off on /cortex) */}
       {!paneMode && <Spiders count={busy ? 1 : 0} small={busy ? (jobs || []).length : 0} />}
+      {/* PRESS-TALK-1: what waits on him, in the corner; a word goes into this thread */}
+      {!paneMode && loggedIn && <YoursDock top={68} phoneTop={84} onWord={(w) => { if (sendRef.current) sendRef.current(w) }} />}
       <div className={paneMode ? undefined : 'cc-shell'} style={{ display: 'flex', flexDirection: paneSide === 'left' ? 'row-reverse' : 'row', alignItems: 'stretch', minHeight: paneMode ? '100vh' : 'calc(100vh - 60px)' }}>
       <div className={paneMode ? undefined : 'cc-col'} style={{ padding: paneMode ? '6px 10px 8px' : (slimHero ? '14px 32px 20px' : '28px 32px 20px'), maxWidth: pane || paneMode ? 'none' : width, margin: pane ? 0 : '0 auto', flex: 1, minWidth: 0,
                     fontFamily, display: 'flex', flexDirection: 'column', height: paneMode ? '100vh' : 'calc(100vh - 60px)', boxSizing: 'border-box' }}>
@@ -3913,13 +4007,14 @@ function CC() {
           <style dangerouslySetInnerHTML={{ __html: `.cc-md li > p { margin: 0 !important; } .cc-md li > ul, .cc-md li > ol { margin: 2px 0 0 0 !important; } .cc-md > :first-child { margin-top: 0 !important; } .cc-md > :last-child { margin-bottom: 0 !important; } ::highlight(cc-span) { text-decoration: underline; text-decoration-color: ${C.gold}; text-decoration-thickness: 1px; text-underline-offset: 3px; background-color: ${C.gold}1f; } .cc-md li, .cc-md h1, .cc-md h2, .cc-md h3, .cc-md h4, .cc-md tr { cursor: text; } ${LINE_SLOT_CSS}` }} />
           {pick && (
             <span data-pickui="1" onMouseDown={e => e.stopPropagation()} style={{ position: 'absolute', left: pick.x, top: pick.y, zIndex: 50, display: 'inline-flex', gap: '4px' }}>
-              {[['note', 'a note in the margin on this span: keep it for your next message, or send it now', () => addNote(), true],
-                ['ask', 'put the selected words into the composer to ask about them', () => { setDraft(d => (d ? d + '\n' : '') + `About this: "${pick.quote}" `); clearSpan(); setPick(null); if (boxRef.current) boxRef.current.focus() }, true],
+              {[...(pick.press && pick.quoted && isCommand(pick.quote) ? [['send as is', `send "${pick.quote}" as it is`, () => { sendAsIs(pick.quote); clearSpan(); setPick(null) }, true]] : []),
+                ['note', 'a note in the margin on this span: keep it for your next message, or send it now', () => addNote(), true],
+                ...(pick.press ? [] : [['ask', 'put the selected words into the composer to ask about them', () => { setDraft(d => (d ? d + '\n' : '') + `About this: "${pick.quote}" `); clearSpan(); setPick(null); if (boxRef.current) boxRef.current.focus() }, true]]),
                 ['copy', 'copy the exact words', () => { try { navigator.clipboard.writeText(pick.raw || pick.quote) } catch {} clearSpan(); setPick(null) }, true],
                 ...(pick.press ? [['narrower', 'shrink the underlined span', () => stepSpan(-1), pick.level > 0],
                                   ['wider', 'widen the underlined span: phrase, sentence, paragraph (or click it again)', () => stepSpan(1), pick.level < pick.max]] : [])].map(([label, title, fn, on]) => (
                 <a key={label} onMouseDown={e => { e.preventDefault(); e.stopPropagation(); if (on) fn() }} title={title}
-                   style={{ ...mono, fontSize: '11px', letterSpacing: '0.1em', textTransform: 'uppercase', color: label === 'note' ? '#141210' : (on ? C.ink : C.faint), backgroundColor: label === 'note' ? C.gold : C.card, border: `1px solid ${on ? C.gold : C.line}`, padding: '4px 9px', borderRadius: '6px', cursor: on ? 'pointer' : 'default', boxShadow: '0 2px 10px rgba(0,0,0,0.4)' }}>{label}</a>
+                   style={{ ...mono, fontSize: '11px', letterSpacing: '0.1em', textTransform: 'uppercase', color: label === (pick.press && pick.quoted && isCommand(pick.quote) ? 'send as is' : 'note') ? '#141210' : (on ? C.ink : C.faint), backgroundColor: label === (pick.press && pick.quoted && isCommand(pick.quote) ? 'send as is' : 'note') ? C.gold : C.card, border: `1px solid ${on ? C.gold : C.line}`, padding: '4px 9px', borderRadius: '6px', cursor: on ? 'pointer' : 'default', boxShadow: '0 2px 10px rgba(0,0,0,0.4)' }}>{label}</a>
               ))}
             </span>
           )}

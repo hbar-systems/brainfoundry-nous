@@ -161,6 +161,18 @@ def _press(page, loc):
     loc.click(position={"x": 12, "y": box["height"] / 2})
 
 
+def _hold(page, loc):
+    """A half-second hold near the start of the line: since PRESS-TALK-1 (2026-12-03) a tap talks about the sentence in
+    the composer, and a hold is what opens the line's slot (it listens while held; the fake recogniser says one phrase)."""
+    loc.scroll_into_view_if_needed()
+    box = loc.bounding_box()
+    page.mouse.move(box["x"] + 12, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.wait_for_timeout(900)
+    page.mouse.up()
+    page.wait_for_timeout(400)
+
+
 def test_chat_line_press_opens_bound_slots_and_sends_one_message(harness):
     from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
@@ -169,37 +181,36 @@ def test_chat_line_press_opens_bound_slots_and_sends_one_message(harness):
         li.wait_for(timeout=20000)
         page.wait_for_timeout(600)
         n0 = len(harness.calls("POST", "/cc/chat"))
-        # a plain sentence: the clause press as before, no slot
+        # a plain sentence: the clause press, no slot (PRESS-TALK-1: it talks in the composer; tests/browser/test_press_talk.py)
         _press(page, page.locator("[data-bubble] p", has_text="A plain sentence"))
         page.wait_for_timeout(200)
         assert page.locator("[data-lineslot]").count() == 0
         assert page.locator("[data-pickui] >> text=note").count() == 1
         page.keyboard.press("Escape")
-        # a press on a bold phrase still opens its own card (a door), never a slot
+        # a press on a bold phrase never opens a slot (PRESS-TALK-1: it talks; its card is behind the chevron)
         page.locator("[data-bubble] strong", has_text="The court").click()
         page.wait_for_timeout(200)
-        assert page.locator("[data-infocard]").count() == 1 and page.locator("[data-lineslot]").count() == 0
-        page.keyboard.press("Escape")
-        page.wait_for_timeout(150)
-        assert page.locator("[data-infocard]").count() == 0
-        # one press on a list item: the slot right under it, bound, the cursor in it
-        _press(page, li)
+        assert page.locator("[data-lineslot]").count() == 0
+        page.wait_for_timeout(2000)                                             # the fake recogniser's run ends
+        page.locator("textarea").first.fill("")
+        # holding a list item: the slot right under it, bound
+        _hold(page, li)
         slot = page.locator("[data-lineslot]")
         slot.wait_for(timeout=3000)
         assert slot.count() == 1
         assert "About this:the trailer is cut to 40 s" in slot.inner_text().replace("\n", "")
         assert li.locator("[data-lineslot]").count() == 1                       # inside that list item, under its line
-        assert page.evaluate("document.activeElement && document.activeElement.classList.contains('lt-in')")
-        page.keyboard.type("cut it to 30")
+        slot.locator("textarea").fill("cut it to 30")
         # a heading: a second slot; the first keeps its words
-        _press(page, page.locator("[data-bubble] h2", has_text="Where it stands"))
+        _hold(page, page.locator("[data-bubble] h2", has_text="Where it stands"))
         page.locator("[data-lineslot]").nth(1).wait_for(timeout=3000)
         assert page.locator("[data-lineslot]").count() == 2
-        page.keyboard.type("and say where")
+        page.locator("[data-lineslot]", has_text="Where it stands").locator("textarea").fill("and say where")
         assert "goes with 1 more" in page.locator("[data-lineslot]", has_text="Where it stands").inner_text()
         # a table row is a point too
-        _press(page, page.locator("[data-bubble] tr", has_text="K2"))
-        page.wait_for_timeout(200)
+        _hold(page, page.locator("[data-bubble] tr", has_text="K2"))
+        page.locator("[data-lineslot]").nth(2).locator("textarea").fill("")
+        page.locator("[data-lineslot]").nth(2).locator("textarea").focus()
         assert page.locator("[data-lineslot]").count() == 3
         page.keyboard.press("Escape")                                           # an empty slot closes on Esc
         page.wait_for_timeout(200)
