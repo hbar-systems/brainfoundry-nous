@@ -70,6 +70,9 @@ Endpoints (JSON):
   POST /cc/take/ask {take, word: draft|send|answer, ...}: the press only; the world's renderer drafts and sends
   POST /cc/take/fetch {video_id, via_mac?}: "use this track" into the private library (DEMO-3); GET /cc/take adds library
   GET  /cc/take/find?q=<words>&live=0|1 | ?check=<video id>: the orfeo library under the voice (DEMO-2, cc_find.py)
+  POST /cc/music/generate {name,prompt,tags,bpm,instrumental?,num_songs?,seed?,register?,run?}  PAID: a card with the price in
+                          Treblo credits first; after Allow the bridge runs Treblo with its own key, WAVs into out/<date>/music-gen/<name>/
+  POST /cc/music/balance  free, no card    POST /cc/music/fetch {task_id,name}  free: a task's WAVs again (MUSIC-DOOR-1, cc_music.py)
   GET  /cc/listening      {one, accounts:[{tail,channel,handle}], running, error, last, disclosure}: "Bring your listening" (YT-2, cc_listening.py)
   POST /cc/listening/read -> 202: read the owner's YouTube likes and playlists through one-read (GET only), keep them here, a taste note into memory
   GET  /cc/listen         {ok, stations:[{id,name,kind,count,note?,first?}], from|why}: /listen, the owner's listening played back (LISTEN-1, cc_listen.py)
@@ -601,6 +604,7 @@ import cc_library  # noqa: E402   the private library guard on the release doors
 import cc_take  # noqa: E402    /take: record, demo, ask (DEMO-1, 2026-11-25)
 import cc_steward  # noqa: E402   the setup period's console side (STEWARD-1, 2026-11-27)
 import cc_find  # noqa: E402    /take: the orfeo library search under the voice (DEMO-2, 2026-11-25)
+import cc_music  # noqa: E402   the music door: Treblo with the bridge's key, a card per paid run (MUSIC-DOOR-1)
 import cc_listening  # noqa: E402   "Bring your listening": YouTube likes and playlists into this brain (YT-2, 2026-11-23)
 import cc_guard  # noqa: E402
 import cc_member  # noqa: E402
@@ -1302,7 +1306,8 @@ BOX_NO_FIRST_WORD = ("python", "python3", "node", "nodejs", "perl", "ruby", "php
 BOX_SUMMARY_MAX = 300
 # Tools whose card is never remembered, never judged, never reused within a turn, never auto (orfeo
 # publishes; the spoke's organise-on and apply act on a person's laptop, SPOKE-2A 2026-11-14).
-BOX_ALWAYS_ASK = ("orfeo_post", "spoke")
+# music_generate spends Treblo credits (MUSIC-DOOR-1, 2026-12-03): a card for every paid run.
+BOX_ALWAYS_ASK = ("orfeo_post", "spoke", "music_generate")
 
 
 def _box_cmd_summary(cmd: str) -> str:
@@ -1332,6 +1337,9 @@ def _box_key(tool: str, inp: dict) -> tuple[str, str, bool]:
     if tool == "spoke":
         # The laptop's organise switch and every plan: a card every time, never remembered, never judged (SPOKE-2A).
         return "spoke " + str(inp.get("verb", "")), _spoke_summary(inp), False
+    if tool == "music_generate":
+        # A paid Treblo run (MUSIC-DOOR-1): the request and its price on the card, every time, never remembered.
+        return "music_generate", str(inp.get("summary") or "generate music (PAID, Treblo credits)"), False
     if tool == "orfeo_post":
         # Posting to orfeo publishes: a card every time, never remembered, never judged (2026-11-03).
         return "orfeo_post", (f"post to {inp.get('station')}: the {inp.get('kind')} \"{str(inp.get('title'))[:120]}\" "
@@ -1571,6 +1579,8 @@ def _box_ask_inner(tool: str, inp: dict, session_id: str | None = None, run_id: 
     _dlog = (lambda *a: _decision_log(*a, reasoner="local")) if pinned else _decision_log
     if tool == "spoke" and isinstance(inp, dict) and inp.get("plan"):
         card.update({"full": str(inp["plan"]), "full_length": len(str(inp["plan"]))})
+    if tool == "music_generate" and isinstance(inp, dict) and len(str(inp.get("prompt") or "")) > cc_music.CARD_PROMPT:
+        card.update({"full": str(inp["prompt"]), "full_length": len(str(inp["prompt"]))})
     if tool == "Bash":
         _full = str((inp if isinstance(inp, dict) else {}).get("command", "")).strip()
         if len(_full) > BOX_SUMMARY_MAX:
@@ -3142,6 +3152,31 @@ def _orfeo_post(body: dict, ask=None, api=None) -> tuple[int, dict]:
     sent = r["sent"]
     print(f"orfeo post {post['title'][:60]!r} -> {post['station']}: {sent}", flush=True)
     return (200 if sent.get("ok") else 502), {"ok": bool(sent.get("ok")), **sent}
+
+
+# ---- The music door (MUSIC-DOOR-1, 2026-12-03, cc_music.py) ----
+# The Treblo key stays in the bridge's env; the hands ask here (cc-job music, the plugin's generate_beds when it has
+# no key of its own). Balance and fetch are free and need no card; a generation raises a card with its price first.
+MUSIC_STYLE = Path(os.environ.get("CC_MUSIC_STYLE", "").strip() or (HANDS_HOME / ".ableton-systems" / "style.json"))
+
+
+def _music_door(ask=None):
+    return cc_music.Door(OUT_DIR, STATE_DIR, MUSIC_STYLE, ask or _box_ask_inner,
+                         spend=lambda what, prov, mins: SPEND.append(what, prov, eur=None, usd=None, tokens=None,
+                                                                     minutes=mins, estimate=False))
+
+
+def _music(route: str, body: dict) -> tuple[int, dict]:
+    door = _music_door()
+    if route == "/music/balance":
+        return door.balance()
+    if route == "/music/fetch":
+        return door.fetch_task(body)
+    if not BOX_ENABLED or GATE is None:
+        return 409, {"ok": False, "error": "cards are not enabled on this brain (CC_BOX and the permit gate), so no paid run can be asked"}
+    code, d = door.generate(body)
+    print(f"music door {str((body or {}).get('name'))[:40]!r}: {code} {d.get('status') or d.get('error', '')[:80]}", flush=True)
+    return code, d
 
 
 # ---- The spoke (SPOKE-2A, 2026-11-14, docs/spoke.md): the owner's laptop, reached through one door ----
@@ -7514,7 +7549,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(*cc_steward.ask(body if isinstance(body, dict) else {}, _turn, lambda: LAST_SOURCES,
                                        lambda a: SETUP_API("POST", "/setup/log/append", {"action": a})))
             return
-        if route not in ("/ask", "/jobs/start", "/spend/append", "/tasks/add", "/tasks/done", "/ask-peer", "/radio/link", "/orfeo/post", "/notify", "/send-file", "/spoke", "/knowledge/recall", "/knowledge/docs") and not self._operator_ok():
+        if route not in ("/ask", "/jobs/start", "/spend/append", "/tasks/add", "/tasks/done", "/ask-peer", "/radio/link", "/orfeo/post", "/notify", "/send-file", "/spoke", "/knowledge/recall", "/knowledge/docs", "/music/generate", "/music/balance", "/music/fetch") and not self._operator_ok():
             self._send(403, {"error": "operator token missing: this door opens only through the console"})
             return
         if route in ("/restart", "/restart/now", "/restart/cancel"):
@@ -8132,6 +8167,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             rc, out, err = _spoke_door("leave", [], None)
             self._send(200 if rc == 0 else 502, {"ok": rc == 0, "out": out, "error": err})
+            return
+        if route in ("/music/generate", "/music/balance", "/music/fetch"):
+            # MUSIC-DOOR-1: the reasoner's token or the console; the key never leaves the bridge
+            if not (self._operator_ok() or _hmac.compare_digest(self.headers.get("X-CC-Ask", ""), ASK_TOKEN)):
+                self._send(403, {"ok": False, "error": "not the reasoner or the console"})
+                return
+            self._send(*_music(route, req if isinstance(req, dict) else {}))
             return
         if route == "/orfeo/post":
             if not _hmac.compare_digest(self.headers.get("X-CC-Ask", ""), ASK_TOKEN):

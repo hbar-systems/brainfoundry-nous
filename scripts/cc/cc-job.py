@@ -23,6 +23,11 @@ CC_THREAD_ID and CC_RUN_ID, so a job knows which conversation started it.
     cc-job send <path> [--caption "..."]   a file from out/, in/ or the world to the owner's Telegram (on their ask)
     cc-job orfeo-post <file> <https audio url> --kind loop|track --title T [--note N] [--bpm B] [--key K] [--station URL]
                                     post a loop or track to orfeo, signed by this brain; a card asks first, it lands pending
+    cc-job music balance      Treblo credits left (free; the key stays with the bridge)
+    cc-job music generate --name N --prompt P --bpm B [--tags a,b] [--songs 1|2] [--seed S] [--vocals] [--register R]
+                                    PAID: a card shows the request and its price first; after Allow the WAVs land in
+                                    out/<date>/music-gen/<name>/ and the paths print (waits up to 15 min for the press)
+    cc-job music fetch <task id> --name N   a task's WAVs again, free (a poll that died)
     cc-job spoke <verb>       the owner's laptop through its door (docs/spoke.md, 2026-11-14):
                               status | inventory | plan [--plan F] | apply [--plan F] | undo <id> | leave
                               | organise on|off; a plan is "mkdir<TAB>folder" / "mv<TAB>from<TAB>to" lines
@@ -131,6 +136,45 @@ def _call(method: str, route: str, body: dict | None = None, timeout: float = 30
             return json.loads(e.read().decode() or "{}") or {"error": f"HTTP {e.code}"}
         except Exception:  # noqa: BLE001
             return {"error": f"HTTP {e.code}"}
+
+
+def _music_cmd(rest: list[str]) -> int:
+    import argparse
+    verb, rest = (rest[0], rest[1:]) if rest else ("", [])
+    if verb == "balance":
+        d = _call("POST", "/music/balance", {})
+        if not d.get("ok"):
+            print("refused:", d.get("error") or "no answer"); return 1
+        print(f"Treblo balance: {d.get('balance') if d.get('balance') is not None else d.get('raw')} credits"); return 0
+    if verb == "fetch":
+        ap = argparse.ArgumentParser(prog="cc-job music fetch")
+        ap.add_argument("task_id"); ap.add_argument("--name", required=True)
+        a = ap.parse_args(rest)
+        d = _call("POST", "/music/fetch", {"task_id": a.task_id, "name": a.name}, timeout=2400)
+    elif verb == "generate":
+        ap = argparse.ArgumentParser(prog="cc-job music generate")
+        ap.add_argument("--name", required=True); ap.add_argument("--prompt", required=True)
+        ap.add_argument("--bpm", type=int, required=True); ap.add_argument("--tags", default="")
+        ap.add_argument("--songs", type=int, default=2, choices=(1, 2)); ap.add_argument("--seed", type=int, default=42)
+        ap.add_argument("--vocals", action="store_true"); ap.add_argument("--register")
+        ap.add_argument("--strength", type=float, default=2.2)
+        a = ap.parse_args(rest)
+        tags = [t.strip() for t in a.tags.split(",") if t.strip()]
+        d = _call("POST", "/music/generate", {"name": a.name, "prompt": a.prompt, "tags": tags, "bpm": a.bpm,
+                                              "num_songs": a.songs, "seed": a.seed, "instrumental": not a.vocals,
+                                              "register": a.register, "prompt_strength": a.strength,
+                                              "run": os.environ.get("CC_RUN_ID", "").strip() or None}, timeout=3000)
+    else:
+        print("cc-job music balance | generate --name N --prompt P --bpm B [...] | fetch <task id> --name N"); return 2
+    for f in d.get("files") or []:
+        print(f)
+    if not d.get("ok"):
+        print("refused:" if not d.get("task_id") else "not finished:", d.get("error") or d.get("status") or "no answer",
+              f"(task {d['task_id']}, fetch it later)" if d.get("task_id") else ""); return 1
+    spent = d.get("spent")
+    print(f"{len(d.get('files') or [])} file(s) in {d.get('dir')}; task {d.get('task_id')}"
+          + (f"; spent {spent} credits, balance {d.get('balance')}" if spent is not None else ""))
+    return 0
 
 
 def main(argv: list[str]) -> int:
@@ -252,6 +296,9 @@ def main(argv: list[str]) -> int:
             if not d.get("ok"):
                 print("refused:", d.get("error") or d.get("reason") or "no answer"); return 1
             print(f"posted to {a.station}: id {d.get('id')}, {d.get('status')} until the station's owner approves"); return 0
+        if cmd == "music":
+            # The music door (MUSIC-DOOR-1, 2026-12-03): the bridge holds the Treblo key and raises the card.
+            return _music_cmd(rest)
         if cmd == "send" and rest:
             # A file to the owner's phone (2026-11-08): the bridge checks the path and uploads it.
             cap = ""
