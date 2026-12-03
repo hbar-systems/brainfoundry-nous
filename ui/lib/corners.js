@@ -7,8 +7,8 @@
 //   - no two members ever meet (each goes past the ones placed before it: a stack, with a gap);
 //   - none covers a control of the page (buttons, text boxes, links, also inside same-origin panes): it climbs over
 //     them, at most 60 percent of the window (CHIP-1's rule for Ask hbar, 2026-11-27, now for every member), else it
-//     goes to the mirror corner of the same edge (above or under what is there); with no place left anywhere it
-//     keeps its own corner; a member that can grow is shrunk to the free room first;
+//     goes to the mirror corner of the same edge (above or under what is there); a member that can grow is first
+//     shrunk to the free room in its own corner; with no place left anywhere it keeps its own corner;
 //   - all sit inside the window, under the nav, off the phone's safe-area insets (env(safe-area-inset-*));
 //   - each gets --corner-room (px from its start to the far limit), the max-height a growing member uses.
 //
@@ -175,11 +175,14 @@ export function layout() {
     const w = m.el.offsetWidth, h = m.el.offsetHeight
     const own = m.after && where[m.after] ? where[m.after] : m.corner
     const sides = m.after && where[m.after] ? [own] : [own, MIRROR[own]]
-    // full size with the page respected; a member that can grow, shrunk to its free room; then without the page
+    // its own corner at full size, then (a member that can grow) shrunk to its free room there, then the mirror
+    // corner the same way; all of that with the page's controls respected first, then without them
     const tries = []
     for (const page of [true, false]) {
-      for (const c of sides) tries.push([c, page, h])
-      if (m.grow) for (const c of sides) tries.push([c, page, Math.min(h, GROW_MIN)])
+      for (const c of sides) {
+        tries.push([c, page, h])
+        if (m.grow && h > GROW_MIN) tries.push([c, page, GROW_MIN])
+      }
     }
     let c = own, d = null, page = false
     for (const [cc, pg, hh] of tries) { d = tryAt(m, cc, pg, w, hh); if (d !== null) { c = cc; page = pg; break } }
