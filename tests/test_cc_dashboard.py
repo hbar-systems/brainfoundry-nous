@@ -114,7 +114,7 @@ def test_view_shows_running_jobs_and_answering_threads_only(tmp_path):
     assert v["live"]["jobs"] == [{"id": "J1", "title": "render", "thread": "t-1"}, {"id": "J3", "title": "J3", "thread": ""}]
     assert v["live"]["pushes"] == []
     empty = D.view(None, [], [])
-    assert empty == {"map": None, "world": False, "live": {"threads": [], "jobs": [], "pushes": []}}
+    assert empty == {"map": None, "world": False, "live": {"threads": [], "jobs": [], "pushes": [], "words": []}}  # words: PRESS-TALK-1
 
 
 def test_bridge_answers_the_dashboard_route(monkeypatch, tmp_path):
@@ -141,6 +141,6 @@ def test_bridge_answers_the_dashboard_route(monkeypatch, tmp_path):
         with urllib.request.urlopen(req, timeout=30) as r:
             d = json.loads(r.read())
         assert d["map"]["groups"][0]["topics"][0]["name"] == "Batching"
-        assert d["live"] == {"threads": [], "jobs": [], "pushes": []} and d["world"] is True
+        assert d["live"] == {"threads": [], "jobs": [], "pushes": [], "words": []} and d["world"] is True
     finally:
         srv.shutdown()

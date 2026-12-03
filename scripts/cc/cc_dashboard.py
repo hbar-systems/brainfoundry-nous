@@ -19,6 +19,10 @@ hostile file cannot grow the answer.
 
 pushes(world) reads the steward's queue (<world>/ops/steward/queue.md, "### <repo> (<branch>): N commit(s)
 ahead; leak check: <result>") as the pushes waiting for the owner's word.
+
+words(world) (PRESS-TALK-1, 2026-12-03) reads the same queue's "## Waiting for his word" section, the steward's
+current shape: "- <repo>: <what>. Word: \"<the exact words>\"", one per line, as [{repo, what, word}], so the
+console's "yours to do" dock can send the word with one press. Only the words the steward wrote, never made up.
 """
 from __future__ import annotations
 
@@ -34,6 +38,9 @@ MAX_BYTES = 400_000
 MAX_GROUPS, MAX_TOPICS, MAX_POINTS, MAX_LINKS = 16, 16, 8, 8
 ID_RE = re.compile(r"[^a-z0-9._-]+")
 QUEUE_RE = re.compile(r"^### (.+?) \(([^)]*)\): (\d+) commit\(s\) ahead; leak check: (.*)$")
+WAIT_HEAD = re.compile(r"^##\s+waiting for (his|the owner'?s?|their) word", re.I)
+WORD_RE = re.compile(r'^- (\S[^:]{0,200}?): (.*?)\.?\s+Word: "([^"\n]{1,200})"\s*$')
+MAX_WORDS = 40
 
 _cache: dict = {}
 
@@ -131,6 +138,30 @@ def pushes(world) -> list:
     return out[:40]
 
 
+def words(world) -> list:
+    """The steward's waiting words: [{repo, what, word}] from "## Waiting for his word" in the queue."""
+    if not world:
+        return []
+    try:
+        text = Path(world).joinpath(*QUEUE_REL).read_text(encoding="utf-8", errors="replace")[:MAX_BYTES]
+    except OSError:
+        return []
+    out, inside = [], False
+    for line in text.splitlines():
+        t = line.strip()
+        if t.startswith("## "):
+            inside = bool(WAIT_HEAD.match(t))
+            continue
+        if not inside:
+            continue
+        m = WORD_RE.match(t)
+        if m:
+            out.append({"repo": _s(m.group(1), 160), "what": _s(m.group(2), 240), "word": _s(m.group(3), 200)})
+        if len(out) >= MAX_WORDS:
+            break
+    return out
+
+
 def view(world, threads: list, jobs: list) -> dict:
     """What GET /cc/dashboard answers. `threads`: [{id, title}] answering now; `jobs`: the bridge's job
     records (only those not ended are shown)."""
@@ -140,4 +171,4 @@ def view(world, threads: list, jobs: list) -> dict:
     ths = [{"id": _s(t.get("id"), 64), "title": _s(t.get("title"), 120) or "a thread"}
            for t in threads if isinstance(t, dict) and t.get("id")]
     return {"map": load_map(world), "world": bool(world),
-            "live": {"threads": ths[:40], "jobs": running[:40], "pushes": pushes(world)}}
+            "live": {"threads": ths[:40], "jobs": running[:40], "pushes": pushes(world), "words": words(world)}}
