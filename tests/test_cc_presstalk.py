@@ -175,4 +175,4 @@ def test_pages_are_wired():
     assert "if (!swap && canTalk && !transcribing && !listeningRef.current) startListening(nd)" in cc
     assert "window.addEventListener('cc-about', onAbout)" in cc and "window.addEventListener('cc-send-as-is', onAsIs)" in cc
     # the dock on both pages
-    assert "<YoursDock top={68} phoneTop={84}" in cc and "<YoursDock bottom={52} onWord={(w) => onSend(CENTRE, w)} />" in wall
+    assert "<YoursDock top={68} phoneTop={84}" in cc and "<YoursDock bottom={0} onWord={(w) => onSend(CENTRE, w)} />" in wall   # CORNERS-1: the br stack lifts it over Ask hbar

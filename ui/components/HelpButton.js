@@ -5,15 +5,14 @@
 // names (ui/lib/presses.js recent()), the console language. The panel shows that list before Send.
 // No memory, no chat text, no file names: the brain refuses anything beyond the shape
 // (api/federation_help.py). The answer comes back the same way and shows here, with a dot.
-import { useCallback, useEffect, useRef, useState } from 'react'
-import Router from 'next/router'
+import { useCallback, useEffect, useState } from 'react'
 import useConsoleLang from '../lib/useConsoleLang'
 import { helpWords, fill } from '../lib/helpText'
 import { recent, routeName } from '../lib/presses'
+import { useCorner } from '../lib/corners'
 
 const SEEN_KEY = 'bf-help-seen'
 const EDGE = 12
-const INTERACTIVE = 'button, textarea, input, select, a[href], a[onclick], [role="button"], [contenteditable="true"]'
 
 function seenSet() {
   try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]')) } catch (e) { return new Set() }
@@ -26,69 +25,10 @@ function markSeen(rids) {
   } catch (e) {}
 }
 
-// Where the button sits so it covers no control of the page under it (CHIP-1, 2026-11-27: it sat on
-// the Send button of a /systems column and of the /wall centre thread). Those composers live inside
-// same-origin iframes, which elementsFromPoint only reports as the <iframe>, and five sample points
-// missed a round Send between them. So: collect the rect of every visible control in the page and in
-// each same-origin iframe (shifted by the frame's place), and raise the button over whatever its own
-// rect touches, a few times (a Send, then the composer's text box above it). When that climbs past
-// 60 percent of the screen, it goes to the left edge of the footer instead. Returns {bottom, side}.
-function controlRects(skip) {
-  const out = []
-  const walk = (doc, dx, dy, depth) => {
-    let list = []
-    try { list = doc.querySelectorAll(INTERACTIVE + ', iframe') } catch (e) { return }
-    for (const e of list) {
-      if (skip && (skip.contains(e) || (e.closest && e.closest('[data-help-panel]')))) continue
-      const r = e.getBoundingClientRect()
-      if (r.width < 1 || r.height < 1) continue
-      const view = doc.defaultView
-      const cs = view && view.getComputedStyle ? view.getComputedStyle(e) : null
-      if (cs && (cs.visibility === 'hidden' || cs.display === 'none' || cs.pointerEvents === 'none')) continue
-      if (e.tagName === 'IFRAME') {
-        if (depth > 1) continue
-        let inner = null
-        try { inner = e.contentDocument } catch (err) { inner = null }
-        if (inner) walk(inner, dx + r.left + e.clientLeft, dy + r.top + e.clientTop, depth + 1)
-        continue
-      }
-      out.push({ left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy })
-    }
-  }
-  walk(document, 0, 0, 0)
-  return out
-}
-
-function overlaps(a, b) {
-  return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
-}
-
-function clearSpot(el) {
-  if (!el || typeof document === 'undefined') return { bottom: EDGE, side: 'right' }
-  const w = el.offsetWidth || 120
-  const h = el.offsetHeight || 28
-  const vw = window.innerWidth
-  const vh = window.innerHeight
-  const rects = controlRects(el)
-  const fit = (side) => {
-    let bottom = EDGE
-    for (let i = 0; i < 8; i++) {
-      const left = side === 'right' ? vw - EDGE - w : EDGE
-      const me = { left: left - 4, right: left + w + 4, top: vh - bottom - h - 4, bottom: vh - bottom + 4 }
-      const hits = rects.filter(r => overlaps(me, r))
-      if (!hits.length) return bottom
-      const next = vh - Math.min(...hits.map(r => r.top)) + 8
-      if (next <= bottom || next > vh * 0.6) return null
-      bottom = next
-    }
-    return null
-  }
-  const r = fit('right')
-  if (r !== null) return { bottom: Math.round(r), side: 'right' }
-  const l = fit('left')
-  if (l !== null) return { bottom: Math.round(l), side: 'left' }
-  return { bottom: EDGE, side: 'left' }
-}
+// Where the button sits (CORNERS-1, 2026-12-03): a member of the bottom-right corner stack (ui/lib/corners.js), which
+// keeps CHIP-1's rule for the whole stack (2026-11-27: it sat on the Send button of a /systems column and of the
+// /wall centre thread): over every control of the page and of its same-origin panes, to the left corner when that
+// climbs past 60 percent of the screen. The panel is the next member up, so it pushes the others, never covers them.
 
 // Faint at rest (about a quarter strength, no fill: the skin's own ink), full on hover, keyboard focus
 // and while its panel is open. Touch screens have no hover: there it stays readable, and smaller.
@@ -108,11 +48,10 @@ export default function HelpButton() {
   const [note, setNote] = useState(null) // {ok, text}
   const [screen, setScreen] = useState('/')
   const [pressed, setPressed] = useState([])
-  const [bottom, setBottom] = useState(EDGE)
-  const [side, setSide] = useState('right')
   const [narrow, setNarrow] = useState(false)
   const [seen, setSeen] = useState(() => new Set())
-  const btnRef = useRef(null)
+  const btnCorner = useCorner('br', { order: 0, name: 'ask-hbar' })
+  const panelCorner = useCorner('br', { order: 1, name: 'ask-hbar-panel', after: 'ask-hbar', grow: true })
 
   const load = useCallback(() => {
     fetch('/api/bf/v1/help/status', { cache: 'no-store' })
@@ -130,17 +69,10 @@ export default function HelpButton() {
   }, [load])
 
   useEffect(() => {
-    const place = () => {
-      setNarrow(window.innerWidth < 520)
-      const spot = clearSpot(btnRef.current)
-      setBottom(prev => (prev === spot.bottom ? prev : spot.bottom))
-      setSide(prev => (prev === spot.side ? prev : spot.side))
-    }
+    const place = () => setNarrow(window.innerWidth < 520)
     place()
-    const t = setInterval(place, 1500)
     window.addEventListener('resize', place)
-    Router.events.on('routeChangeComplete', place)
-    return () => { clearInterval(t); window.removeEventListener('resize', place); Router.events.off('routeChangeComplete', place) }
+    return () => window.removeEventListener('resize', place)
   }, [])
 
   const asked = (st && Array.isArray(st.asked)) ? st.asked : []
@@ -187,7 +119,7 @@ export default function HelpButton() {
   if (st === undefined || (st && st.button === false)) return null
 
   const pill = {
-    position: 'fixed', [side]: EDGE, bottom: `calc(${bottom}px + env(safe-area-inset-bottom, 0px))`, zIndex: 9990,
+    position: 'fixed', zIndex: 9990, whiteSpace: 'nowrap',
     display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 11px', borderRadius: 999,
     color: unseen.length ? 'var(--text)' : 'var(--muted)',
     border: `1px solid ${unseen.length ? 'var(--accent)' : 'var(--border)'}`, fontSize: 12, lineHeight: 1.4,
@@ -198,15 +130,15 @@ export default function HelpButton() {
   return (
     <>
       <style>{CHIP_CSS}</style>
-      <button ref={btnRef} type="button" className="bf-help-chip" data-help-button="1" data-news={unseen.length ? '1' : '0'} onClick={open ? closePanel : openPanel}
+      <button ref={btnCorner} type="button" className="bf-help-chip" data-help-button="1" data-news={unseen.length ? '1' : '0'} onClick={open ? closePanel : openPanel}
         aria-expanded={open} title={W.title} style={pill}>
         {unseen.length > 0 && <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 999, background: 'var(--accent)' }} />}
         {unseen.length > 0 ? W.answered : narrow ? W.short : W.button}
       </button>
       {open && (
-        <div data-help-panel="1" role="dialog" aria-label={W.title} style={{
-          position: 'fixed', [side]: EDGE, bottom: `calc(${bottom + 42}px + env(safe-area-inset-bottom, 0px))`, zIndex: 9991,
-          width: `min(360px, calc(100vw - ${EDGE * 2}px))`, maxHeight: `calc(100vh - ${bottom + 120}px)`, overflowY: 'auto',
+        <div ref={panelCorner} data-help-panel="1" role="dialog" aria-label={W.title} style={{
+          position: 'fixed', zIndex: 9991,
+          width: `min(360px, calc(100vw - ${EDGE * 2}px))`, maxHeight: 'min(60vh, var(--corner-room, 60vh))', overflowY: 'auto',
           background: 'var(--surface)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 12,
           padding: '14px 16px', boxShadow: '0 8px 30px rgba(0,0,0,0.4)', fontFamily: 'var(--font-body)', boxSizing: 'border-box',
         }}>

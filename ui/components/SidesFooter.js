@@ -3,9 +3,11 @@
 // in front), so a Telegram line goes out only after five minutes away. Mounted once in pages/_app.js.
 import { useEffect, useState } from 'react'
 import { footerLine, jumpHref } from '../lib/sides'
+import { useCorner } from '../lib/corners'
 
 export default function SidesFooter() {
   const [d, setD] = useState({ ready: 0, items: [] })
+  const corner = useCorner('bl', { order: 0, name: 'answers' })   // CORNERS-1: stacks with the other corner members
   useEffect(() => {
     let stop = false
     const load = () => fetch('/cc/sides/count', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null))
@@ -21,8 +23,8 @@ export default function SidesFooter() {
   const first = d.items[0]
   const href = jumpHref(first)
   return (
-    <a data-sides-footer="1" href={href || undefined} title={first ? 'opens: ' + (first.title || first.key) : ''}
-      style={{ position: 'fixed', left: '12px', bottom: '10px', zIndex: 60, fontFamily: 'var(--font-mono, monospace)', fontSize: '12px',
+    <a ref={corner} data-sides-footer="1" href={href || undefined} title={first ? 'opens: ' + (first.title || first.key) : ''}
+      style={{ position: 'fixed', zIndex: 60, whiteSpace: 'nowrap', fontFamily: 'var(--font-mono, monospace)', fontSize: '12px',
         color: 'var(--accent)', background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '14px', padding: '4px 12px',
         textDecoration: 'none', cursor: href ? 'pointer' : 'default' }}>
       ● {line}

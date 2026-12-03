@@ -508,7 +508,7 @@ export default function Wall() {
         {!side && route ? <Beside route={route} onClose={() => setRoute(null)} /> : null}
       </div>
       {/* PRESS-TALK-1: what waits on him, in the corner; a word goes into the central thread */}
-      <YoursDock bottom={52} onWord={(w) => onSend(CENTRE, w)} />
+      <YoursDock bottom={0} onWord={(w) => onSend(CENTRE, w)} />
       {reading ? (
         <WallRead key={reading} sid={reading} thread={threadOf(reading)} title={reading === CENTRE ? 'the brain (central thread)' : reading}
           now={(() => { const tl = tileOf(reading); return tl && tl.said && tl.said.live ? cellLine(tl, null).text : '' })()}
