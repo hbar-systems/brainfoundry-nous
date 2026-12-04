@@ -4,9 +4,10 @@
 // player sits in the strip's square at 200x200 (the controller owns that iframe and never re-parents it; the strip
 // only says where the square is). An own track shows a turning disc instead. Drag the strip by its words to any
 // corner; it stays there. Paused, a small x puts the radio away.
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Router from 'next/router'
 import { listener, installLinks } from '../lib/listen'
+import { useCorner } from '../lib/corners'
 
 const CORNER = 'cc.listen.corner'
 const CSS = `
@@ -53,21 +54,16 @@ const PLAY = <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><pa
 const PAUSE = <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z" /></svg>
 const NEXT = <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 5v14l10-7zM15 5h3v14h-3z" /></svg>
 
-function cornerStyle (c) {
-  const v = { left: 'auto', right: 'auto', top: 'auto', bottom: 'auto' }
-  const top = 'calc(var(--nav-h, 52px) + env(safe-area-inset-top, 0px) + 10px)'
-  if (c === 'tl') { v.left = '10px'; v.top = top }
-  else if (c === 'tr') { v.right = '10px'; v.top = top }
-  else if (c === 'br') { v.right = '10px'; v.bottom = 'calc(64px + env(safe-area-inset-bottom, 0px))' }  // above the help button
-  else { v.left = '10px'; v.bottom = 'calc(38px + env(safe-area-inset-bottom, 0px))' }                 // above the sides footer
-  return v
-}
-
 export default function ListenStrip () {
   const [s, setS] = useState(null)
   const [corner, setCorner] = useState('bl')
   const [drag, setDrag] = useState(null)
   const box = useRef(null); const sq = useRef(null)
+  // CORNERS-1: in its corner the strip is a member of that corner's stack (ui/lib/corners.js), outermost; dragged, it
+  // leaves the stack and follows the pointer until it lands in a corner again
+  const moving = !!(drag && drag.moved)
+  const inCorner = useCorner(corner, { order: 30, name: 'radio', active: !moving })
+  const boxRef = useCallback((el) => { box.current = el; inCorner(el) }, [inCorner])
   const ctl = useRef(null)
 
   useEffect(() => {
@@ -94,9 +90,12 @@ export default function ListenStrip () {
     }
     put()
     const t = setTimeout(put, 240)       // after the corner move settles
+    let t2 = 0
+    const moved = () => { put(); clearTimeout(t2); t2 = setTimeout(put, 240) }   // the stack moved it: follow, again after the slide
     window.addEventListener('resize', put)
     window.addEventListener('scroll', put, true)
-    return () => { clearTimeout(t); window.removeEventListener('resize', put); window.removeEventListener('scroll', put, true) }
+    window.addEventListener('cc-corners', moved)
+    return () => { clearTimeout(t); clearTimeout(t2); window.removeEventListener('resize', put); window.removeEventListener('scroll', put, true); window.removeEventListener('cc-corners', moved) }
   }, [visible, yt, corner, drag, s && s.i, s && s.now])
 
   if (!visible) return null
@@ -123,13 +122,13 @@ export default function ListenStrip () {
     setDrag(null)
   }
 
-  const pos = drag && drag.moved ? { left: drag.x + 'px', top: drag.y + 'px', right: 'auto', bottom: 'auto' } : cornerStyle(corner)
+  const pos = moving ? { left: drag.x + 'px', top: drag.y + 'px', right: 'auto', bottom: 'auto' } : undefined
   const playing = !!s.playing
   const now = s.now || {}
   const cls = 'ls' + (playing ? ' on' : '') + (drag && drag.moved ? ' drag' : '')
 
   return (
-    <div ref={box} className={cls} style={pos} data-listen-strip="" role="region" aria-label="music">
+    <div ref={boxRef} className={cls} style={pos} data-listen-strip="" role="region" aria-label="music">
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <div ref={sq} className={'ls-sq' + (yt ? '' : ' tiny')} data-sq={yt ? 'yt' : 'disc'}>
         {!yt && <div className="ls-disc" />}

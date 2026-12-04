@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { STORE, items as yourItems, shown, hide, prune, badge, readHidden, readOff } from '../lib/yours'
+import { useCorner } from '../lib/corners'
 
 // The "yours to do" dock (PRESS-TALK-1, 2026-12-03). hbar, verbatim: "things pop up that I gotta do and I can hide
 // them ... telegram I can't interact". What waits on him (cards, the steward's words, job reports that ask, next rows
@@ -11,17 +12,20 @@ import { STORE, items as yourItems, shown, hide, prune, badge, readHidden, readO
 //   top           the dock's distance from the top of the window (the page's header sits above it)
 //   phoneTop      the distance from the top on a phone (under 600 px), where the page's own header leaves room
 //   bottom        instead of top: anchored to the bottom corner, the cards open upward (the wall's switches hold its top corner)
+// CORNERS-1 (2026-12-03): the dock is a member of the top-right or bottom-right corner stack (ui/lib/corners.js); top
+// and phoneTop are its least distance from the window's top, bottom its least distance from the bottom; the stack
+// keeps it off Ask hbar and the other corner members.
 
 const POLL_MS = 30000
 const CSS = `
-.yd{position:fixed;right:14px;z-index:40;font-family:var(--font-body, inherit);color:var(--text);max-width:calc(100vw - 28px)}
+.yd{position:fixed;z-index:40;font-family:var(--font-body, inherit);color:var(--text);max-width:calc(100vw - 24px)}
 .yd *{box-sizing:border-box}
 .yd .yd-pill{display:inline-flex;align-items:center;gap:7px;float:right;border:1px solid var(--border);background:var(--surface);color:var(--text-dim);border-radius:14px;padding:4px 11px;font-size:12px;cursor:pointer;font-family:inherit}
 .yd .yd-pill b{color:var(--bg);background:var(--accent);border-radius:9px;padding:0 6px;font-weight:600;font-size:11px;min-width:18px;text-align:center}
 .yd .yd-pill.zero b{background:var(--border);color:var(--text-dim)}
 .yd.up{display:flex;flex-direction:column-reverse;align-items:flex-end}
 .yd.up .yd-list{padding:0 0 8px}
-.yd .yd-list{clear:both;width:300px;max-width:100%;max-height:min(62vh,560px);overflow-y:auto;padding:8px 0 0;display:flex;flex-direction:column;gap:8px}
+.yd .yd-list{clear:both;width:300px;max-width:100%;max-height:min(62vh,560px,calc(var(--corner-room, 100vh) - 40px));overflow-y:auto;padding:8px 0 0;display:flex;flex-direction:column;gap:8px}
 .yd .yd-card{position:relative;background:var(--surface);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:10px;padding:8px 26px 8px 10px;font-size:12.5px;line-height:1.4;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .yd .yd-kind{font-size:9.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
 .yd .yd-text{color:var(--text);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
@@ -37,7 +41,7 @@ const CSS = `
 .yd .yd-said{color:var(--accent);font-size:11.5px;margin-top:4px}
 .yd .yd-foot{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);padding:0 2px}
 .yd .yd-foot a{color:var(--muted);cursor:pointer;text-decoration:underline}
-@media (max-width:600px){.yd{right:8px;max-width:calc(100vw - 16px)}.yd .yd-list{width:calc(100vw - 16px)}}
+@media (max-width:600px){.yd .yd-list{width:calc(100vw - 24px)}}
 `
 const KIND = { card: 'card waiting', word: 'your word', job: 'a report asks', next: 'on your word', task: 'task' }
 
@@ -58,6 +62,7 @@ async function post(url, body) {
 
 export default function YoursDock({ onWord, top = 58, phoneTop = null, bottom = null }) {
   const [list, setList] = useState(null)
+  const corner = useCorner(bottom != null ? 'br' : 'tr', { order: 10, name: 'yours', grow: true, min: bottom != null ? Number(bottom) || 0 : top, phoneMin: bottom != null ? undefined : (phoneTop != null ? Number(phoneTop) || 0 : undefined) })
   const [hidden, setHidden] = useState([])
   const [off, setOff] = useState(true)
   const [all, setAll] = useState(false)
@@ -112,8 +117,8 @@ export default function YoursDock({ onWord, top = 58, phoneTop = null, bottom = 
   const SHOW = 6
   const cards = all ? vis : vis.slice(0, SHOW)
   return (
-    <div className={'yd' + (bottom != null ? ' up' : '')} data-nopick="1" data-yours="1" style={bottom != null ? { bottom: bottom + 'px' } : { top: top + 'px' }}>
-      <style dangerouslySetInnerHTML={{ __html: CSS + (phoneTop != null && bottom == null ? `@media (max-width:600px){.yd{top:${Number(phoneTop) || 0}px !important}}` : '') }} />
+    <div ref={corner} className={'yd' + (bottom != null ? ' up' : '')} data-nopick="1" data-yours="1">
+      <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <button className={'yd-pill' + (n ? '' : ' zero')} onClick={() => setFold(!off)} aria-expanded={!off}
         aria-label={off ? `yours to do: ${n}, press to show` : 'yours to do: press to hide the dock'}>
         yours to do <b>{n}</b>{off ? '' : ' ⌃'}

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useCorner } from '../lib/corners'
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels'
 import MessageRenderer from '../lib/MessageRenderer'
 import CustomSelect from '../lib/CustomSelect'
@@ -182,6 +183,9 @@ export default function Chat() {
   // mindPanelShown=true on activation (below) — but must NOT force it open, or
   // a fresh brain (corpus < ONBOARDING_CORPUS_THRESHOLD) could never close it.
   const mindPanelOpen = mindPanelShown
+  // CORNERS-1: the mind panel is a member of the top-right corner stack (ui/lib/corners.js), under the nav
+  const mindCorner = useCorner('tr', { order: 20, name: 'mind-panel', grow: true })
+  const focusCorner = useCorner('tr', { order: -10, name: 'focus-exit' })   // nav hidden: the stack starts at the top
 
   // Merge incoming onboarding facts into the panel by id (idempotent across
   // re-renders / reloads).
@@ -1874,12 +1878,11 @@ export default function Chat() {
               normal layout flow. Also surfaces the ESC shortcut. */}
           {focusMode && (
             <button
+              ref={focusCorner}
               onClick={exitFocus}
               title="Exit focus mode"
               style={{
                 position: 'fixed',
-                top: '12px',
-                right: '12px',
                 zIndex: 999,
                 background: 'var(--surface)',
                 border: '1px solid var(--accent)',
@@ -2622,7 +2625,7 @@ export default function Chat() {
         <Panel defaultSize={22} minSize={10} maxSize={70} style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
         {/* Input */}
-        <div className="bf-chat-input-bar" style={{ backgroundColor: 'var(--surface)', borderTop: '1px solid var(--border)', padding: '16px 20px', boxShadow: '0 -4px 24px rgba(0,0,0,0.4)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', height: '100%', display: 'flex', flexDirection: 'column' }}>
+        <div className="bf-chat-input-bar" data-corner-obstacle="composer" style={{ backgroundColor: 'var(--surface)', borderTop: '1px solid var(--border)', padding: '16px 20px', boxShadow: '0 -4px 24px rgba(0,0,0,0.4)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', height: '100%', display: 'flex', flexDirection: 'column' }}>
           {attachedImages.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px', padding: '10px 12px', backgroundColor: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px' }}>
               <div style={{ width: '100%', fontSize: '11px', color: 'var(--muted)', fontFamily: 'var(--font-mono)', marginBottom: '4px' }}>
@@ -2863,13 +2866,11 @@ export default function Chat() {
           not me"); X dismisses (persisted). The conversion CTA is onboarding-
           only. DRAFT copy. */}
       {mindPanelOpen && (
-        <div style={{
+        <div ref={mindCorner} style={{
           position: 'fixed',
-          top: 'calc(var(--nav-h, 52px) + env(safe-area-inset-top, 0px) + 14px)',
-          right: '14px',
           width: '290px',
           maxWidth: 'calc(100vw - 28px)',
-          maxHeight: 'calc(100vh - var(--nav-h, 52px) - 40px)',
+          maxHeight: 'min(calc(100vh - var(--nav-h, 52px) - 40px), var(--corner-room, 100vh))',
           display: 'flex',
           flexDirection: 'column',
           background: 'var(--surface)',
