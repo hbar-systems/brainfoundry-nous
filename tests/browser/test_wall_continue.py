@@ -143,6 +143,10 @@ def test_prompts_are_shortcuts_that_fill_and_never_send(harness):
         # an open line fills and waits for him
         page.click(".we-chip:has-text('grade look')")
         assert page.input_value(".we-in") == "grade look: "
+        # the chip puts the cursor at the end in a setTimeout(0) (WallEnter cut); a key typed before it lands is moved
+        # behind ("grade look: armw", red on the worker): type once the cursor is there, as a person always does
+        page.wait_for_function("() => { const e = document.querySelector('.we-in'); return e && document.activeElement === e && e.selectionStart === e.value.length }", timeout=3000)
+        page.wait_for_timeout(30)
         page.type(".we-in", "warm")
         page.keyboard.press("Enter")
         page.wait_for_timeout(600)
