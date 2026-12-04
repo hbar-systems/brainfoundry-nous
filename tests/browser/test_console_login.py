@@ -114,6 +114,7 @@ FAKE = {
         "/v1/federation/peers": {"peers": []},
         "/v1/help/status": {"helper": None, "ready": False, "message": "no helper set", "button": True, "asked": []},   # MEMBERS-14 help button
         "/admin/system": {"warnings": []},
+        "/tasks": {"tasks": []},                       # PRESS-TALK-1 (032ea41): the 'yours to do' dock reads his tasks due today
     },
     "cc": {
         "/cc/health": {"ok": True, "auth": {"loggedIn": True}, "runs": [], "brain_session_id": None, "cards_waiting": 0},
@@ -140,6 +141,9 @@ FAKE = {
         "/cc/sides/seen": {"ok": True},
         "/cc/skin": {"ok": True},                      # SKIN-4: the console default skin, on the box
         "/cc/threads/style": {"ok": True, "style": {}},  # SKIN-4: one thread's look by id
+        # PRESS-TALK-1 (032ea41): the 'yours to do' dock on /talk and /wall reads the steward's waiting words and the jobs that ask
+        "/cc/dashboard": {"live": {"words": []}},
+        "/cc/actions": {"jobs": [], "next": []},
     },
     "term": {},
 }
@@ -221,6 +225,13 @@ def console_block(*, user: str, hash_line: str, console_port: int, api_front_por
     block = block.replace("console.$HANDLE.brainfoundry.ai {", f"http://127.0.0.1:{console_port} {{")
     block = block.replace("$HANDLE.brainfoundry.ai {", f"http://127.0.0.1:{api_front_port} {{")
     block = block.replace("{\\$$TOKEN_VAR}", "{$E11_FAKE_OPERATOR_TOKEN}")
+    # SEC-2 (3c2fc31): the terminal door is a unix socket per member, not a loopback port. The test
+    # points that one upstream at the fake term server so the routing and the operator header are
+    # still checked; the socket's own mode/group is covered by the SEC-2 tests.
+    term_sock = "unix//run/claude-tab-$HANDLE/ttyd.sock"
+    assert term_sock in block or "$M_TERM_PORT" in block, \
+        "add-member.sh's /claude upstream changed shape; update this test"
+    block = block.replace(term_sock, f"localhost:{ports['term']}")
     for var, role in (("$M_API_PORT", "api"), ("$M_TERM_PORT", "term"), ("$M_CC_PORT", "cc")):
         block = block.replace(var, str(ports[role]))
     block = block.replace("$M_UI_PORT", str(ui_port))
