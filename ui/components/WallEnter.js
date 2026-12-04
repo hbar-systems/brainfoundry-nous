@@ -119,7 +119,7 @@ export default function WallEnter({ t, sent, rec, secs, tools, onSend, onMic, on
         </div>
         <p className="we-now" data-now-for={sid}>{now}</p>
         {showLive ? <p className={'we-live ' + ln.kind}>{lead ? <span className="k">{lead}</span> : null}{ln.text}</p> : null}
-        <div className="we-box">
+        <div className="we-box" data-corner-obstacle="composer">
           <input ref={inp} className="we-in" value={text} onChange={e => setText(e.target.value)} onKeyDown={key} maxLength={8000} disabled={busy}
             placeholder={recording ? 'listening' : busy ? 'hearing it' : 'type your own message'} aria-label={`your message to ${name}`} />
           {recording ? <span className="we-t">{fmt(secs)}</span> : null}

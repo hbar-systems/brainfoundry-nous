@@ -8,6 +8,7 @@ import Nav from '../components/Nav'
 import SidesFooter from '../components/SidesFooter'
 import HelpButton from '../components/HelpButton'
 import ListenStrip from '../components/ListenStrip'
+import { useCorner } from '../lib/corners'
 import { watchWall } from '../lib/wallpaper'
 import { watchSkin, setLayoutLook, PREPAINT } from '../lib/skin'
 
@@ -15,6 +16,27 @@ import { watchSkin, setLayoutLook, PREPAINT } from '../lib/skin'
 // [data-theme] block on :root; chat-header switcher writes localStorage and
 // document.documentElement.dataset.theme. Default = "gold". Fonts work the
 // same way via [data-font] (ui / serif / mono).
+
+// "A new version of your brain is ready": the bottom-left corner stack's first member (CORNERS-1, 2026-12-03; it sat
+// centred at the bottom, over whatever chip or composer was there).
+function UpdateToast() {
+  const corner = useCorner('bl', { order: -10, name: 'update' })
+  return (
+    <div ref={corner} role="status" style={{
+      position: 'fixed', zIndex: 99999,
+      background: 'var(--accent)', color: 'var(--bg)', padding: '10px 14px',
+      borderRadius: 10, display: 'flex', gap: 12, alignItems: 'center',
+      fontSize: 13, fontFamily: 'var(--font-body)',
+      boxShadow: '0 6px 24px rgba(0,0,0,0.45)', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box',
+    }}>
+      <span>A new version of your brain is ready.</span>
+      <button
+        onClick={() => window.location.reload()}
+        style={{ background: 'var(--bg)', color: 'var(--text)', border: 'none', borderRadius: 6, padding: '5px 12px', cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit', fontSize: 13 }}
+      >Reload</button>
+    </div>
+  )
+}
 
 export default function App({ Component, pageProps }) {
   // Service worker registration (PWA). Best-effort — silent if unavailable.
@@ -528,22 +550,7 @@ export default function App({ Component, pageProps }) {
       {!embedded && <HelpButton />}
       {/* the radio (LISTEN-1): the console's one audio owner, top-level only, so a page or pane change never stops it */}
       {!embedded && <ListenStrip />}
-      {updateReady && (
-        <div role="status" style={{
-          position: 'fixed', bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
-          left: '50%', transform: 'translateX(-50%)', zIndex: 99999,
-          background: 'var(--accent)', color: 'var(--bg)', padding: '10px 14px',
-          borderRadius: 10, display: 'flex', gap: 12, alignItems: 'center',
-          fontSize: 13, fontFamily: 'var(--font-body)',
-          boxShadow: '0 6px 24px rgba(0,0,0,0.45)', maxWidth: '92vw',
-        }}>
-          <span>A new version of your brain is ready.</span>
-          <button
-            onClick={() => window.location.reload()}
-            style={{ background: 'var(--bg)', color: 'var(--text)', border: 'none', borderRadius: 6, padding: '5px 12px', cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit', fontSize: 13 }}
-          >Reload</button>
-        </div>
-      )}
+      {updateReady && <UpdateToast />}
       <div className="bf-page-wrap" style={{
         // Match the nav's actual rendered height (--nav-h content + safe-
         // area padding-top) so page content starts below the fixed nav in
