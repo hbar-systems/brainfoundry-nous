@@ -140,6 +140,10 @@ def test_instruments_in_the_entered_card_and_the_pin_survives_reload(harness):
         t0 = time.time()
         page.click(MUSIC + " .wo-nm")
         page.click(".we [data-instrument='listen'] .we-ins")
+        # the words reach the box a render later (setFills, then the box's effect sets its text): wait, do not read once
+        deadline = time.time() + 3
+        while time.time() < deadline and page.input_value(MUSIC + " .wo-in") != "listen on it":
+            page.wait_for_timeout(50)
         assert page.input_value(MUSIC + " .wo-in") == "listen on it"
         with h.lock:
             assert not [x for x in h.log if x[0] >= t0 and x[1] != "GET"], "an ask instrument sent something"

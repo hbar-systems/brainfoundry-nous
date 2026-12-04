@@ -170,6 +170,10 @@ def test_slide_follows_settles_and_keeps_everything(harness):
             (Path(shots) / "fps.json").write_text(json.dumps(fps) + "\n")
 
         # the last page: nothing after it, a rubber band, back in place
+        # the turn just made locks the row for LOCK_MS (650 ms) from the end of the settle (IDLE_MS + up to SETTLE_MS
+        # after the last wheel), about 1.05 s in all; a slide inside that lock is the ignored momentum and never moves
+        # the row (red on the worker, rb == 0: its asserts above ran fast enough to land inside the lock)
+        page.wait_for_timeout(700)
         over(page, "hbar.music")
         slide(page, 25, 8)
         page.wait_for_timeout(20)
