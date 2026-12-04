@@ -154,7 +154,12 @@ def test_cut_line_unfolds_in_place(harness):
         page.click(SCI + " .wo-now")
         page.click(SCI + " [data-unfold-talk]")
         page.wait_for_selector(SCI + " [data-unfolded]", state="detached", timeout=2000)
-        assert page.input_value(SCI + " .wo-in") == "half a thought next 1128-402d6b: "
+        # the id reaches the box a render later (setFills, then the box's effect): wait, do not read once (red on the worker)
+        want = "half a thought next 1128-402d6b: "
+        deadline = time.time() + 3
+        while time.time() < deadline and page.input_value(SCI + " .wo-in") != want:
+            page.wait_for_timeout(50)
+        assert page.input_value(SCI + " .wo-in") == want
         assert page.evaluate("document.activeElement && document.activeElement.classList.contains('wo-in')")
         # the grid: a cut live line unfolds on the first press; the unfolded view still reads the answer
         page.goto(h.url + "/wall?look=grid", wait_until="domcontentloaded")
