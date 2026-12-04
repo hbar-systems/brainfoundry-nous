@@ -134,4 +134,5 @@ def test_obstacle_rules():
     assert "cornerCrowded" in src, "a member with no place clear of the bars is hidden, never put on one"
     assert "ro.observe(e)" in src, "an obstacle's size is watched (a composer that grows lifts the stack at once)"
     cc = (UI / "pages/cc.js").read_text(encoding="utf-8")
+    assert 'data-corner-obstacle="composer-foot"' in cc, "the links under the /talk composer belong to the bar"
     assert "maxHeight: paneMode ? '132px' : '50vh'" in cc, "the /talk composer stops at half the window"

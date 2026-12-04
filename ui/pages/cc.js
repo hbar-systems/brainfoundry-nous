@@ -4282,7 +4282,8 @@ function CC() {
             <span style={{ marginLeft: 'auto' }}><a onClick={() => setFootOpen(true)} title="the status lines: voice, jobs, details, layout" style={{ color: C.faint, cursor: 'pointer', textDecoration: 'none', letterSpacing: '0.2em' }}>···</a></span>
           </p>
         )}
-        <div style={paneMode ? { display: paneDetails ? 'block' : 'none', maxHeight: '45vh', overflowY: 'auto', borderTop: `1px solid ${C.line}`, marginTop: '6px', paddingBottom: '4px' } : footQuiet ? { display: 'none' } : undefined}>
+        {/* CORNERS-2: the links under the composer belong to the bar: corner members sit above them too */}
+        <div data-corner-obstacle="composer-foot" style={paneMode ? { display: paneDetails ? 'block' : 'none', maxHeight: '45vh', overflowY: 'auto', borderTop: `1px solid ${C.line}`, marginTop: '6px', paddingBottom: '4px' } : footQuiet ? { display: 'none' } : undefined}>
         <p style={{ ...mono, color: C.faint, fontSize: '11px', margin: '10px 0 0 0', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
           {showDetails && <span>{health && health.session ? 'thread continues across reloads' : 'a new thread starts with your first message'}</span>}
           {showDetails && health && health.tools ? <span><a onClick={() => setShowTools(s => !s)} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>{health.tools.split(',').length} tools without a card</a></span> : null}

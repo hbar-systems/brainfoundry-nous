@@ -45,6 +45,7 @@ PressHarness, T, SERVER_JS, BUILD, launch, _ph = _pt.PressHarness, _pt.T, _pt.SE
 SHOTS = os.environ.get("CORNERS_SHOTS")
 SIZES = [(1440, 900), (1024, 768), (390, 844)]
 PAGES = ["/talk", "/wall", "/systems", "/board", "/tasks", "/files", "/sing", "/take", "/listen", "/tape"]
+WIDTHS = ["860px", "none"]           # /talk's column: narrow (the default) and full width (his screen, 2026-12-04)
 RADIO = {"cc.listen.v1": json.dumps({"station": "st1", "name": "Late", "i": 0})}
 
 _ph.API.update({"/v1/help/status": {"helper": "hbar", "ready": True, "button": True, "asked": []}})
@@ -245,41 +246,56 @@ CHIP_VS_BAR = """() => {
 
 
 def _his_case(page, label):
-    """The chip is shown, sits wholly above the composer row, and nothing fixed meets the text box."""
-    _check(page, label)
+    """The chip is shown, meets no part of the composer row, and nothing fixed meets the text box. Returns the misses."""
     v = page.evaluate(CHIP_VS_BAR)
-    assert v["chip"] and v["bar"], f"{label}: no chip or no composer {v}"
-    assert v["marked"], f"{label}: the composer row is not marked data-corner-obstacle"
-    assert not v["hidden"], f"{label}: the chip had no room and was hidden {v}"
-    assert v["chip"]["b"] <= v["bar"]["t"] + 0.5 or v["chip"]["r"] <= v["bar"]["l"] + 0.5, f"{label}: chip not clear of the composer {v}"
-    return v
+    if not (v["chip"] and v["bar"]):
+        return [f"{label}: no chip or no composer {v}"], v
+    c, r = v["chip"], v["bar"]
+    out = []
+    if v["hidden"]:
+        out.append(f"{label}: the chip had no room and was hidden")
+    if c["l"] < r["r"] - 0.5 and r["l"] < c["r"] - 0.5 and c["t"] < r["b"] - 0.5 and r["t"] < c["b"] - 0.5:
+        out.append(f"{label}: the chip sits on the composer (chip {c['t']:.0f}-{c['b']:.0f}, composer row {r['t']:.0f}-{r['b']:.0f} px from the top)")
+    out += [f"{label}: {x}" for x in page.evaluate(MEASURE)["bad"]]
+    return out, v
 
 
+@pytest.mark.parametrize("width", WIDTHS)
 @pytest.mark.parametrize("w,hgt", SIZES)
-def test_his_case_chip_above_the_composer(harness, w, hgt):
+def test_his_case_chip_above_the_composer(harness, w, hgt, width):
     """hbar 2026-12-04 12:29: /talk, "1 answer ready" on the text he was typing. One line, then his words, then the box
-    dragged to its tallest; each checked 400 ms after the change (under the 1.5 s second look: the size watch moves it)."""
+    dragged to its tallest; each checked 400 ms after the change (under the 1.5 s second look: the size watch moves it).
+    Every state is looked at before the verdict, so one run names every miss."""
     from playwright.sync_api import sync_playwright
+    fails = []
     with sync_playwright() as p:
-        b, page, errors = _open(p, harness, "/talk", w, hgt)
+        tag = "full" if width == "none" else "narrow" if width == "860px" else "wide"
+        b, page, errors = _open(p, harness, "/talk", w, hgt, local={"cc.width": width})
         box = page.locator("textarea").first
         box.click()
         box.fill("one line")
         page.wait_for_timeout(400)
-        _his_case(page, f"/talk {w} one line")
-        _shot(page, f"his-case-{w}-one-line.png")
+        f, v = _his_case(page, f"/talk {w} {tag} one line"); fails += f
+        _shot(page, f"his-case-{w}-{tag}-one-line.png")
         box.fill(HIS_TEXT)
         page.evaluate("() => { const t = document.querySelector('textarea'); t.style.height = (t.scrollHeight + 4) + 'px' }")
         page.wait_for_timeout(400)
-        _his_case(page, f"/talk {w} his words")
-        _shot(page, f"his-case-{w}-his-words.png")
+        f, v = _his_case(page, f"/talk {w} {tag} his words"); fails += f
+        _shot(page, f"his-case-{w}-{tag}-his-words.png")
         page.evaluate("() => { const t = document.querySelector('textarea'); t.style.height = '5000px' }")   # dragged as far as it goes
         page.wait_for_timeout(400)
-        v = _his_case(page, f"/talk {w} tallest")
-        assert v["ta"] <= hgt * 0.5 + 1, f"/talk {w}: the composer grew past half the window ({v['ta']} px)"
-        _shot(page, f"his-case-{w}-tallest.png")
-        assert not errors, errors
+        f, v = _his_case(page, f"/talk {w} {tag} tallest"); fails += f
+        _shot(page, f"his-case-{w}-{tag}-tallest.png")
+        if v.get("ta", 0) > hgt * 0.5 + 1:
+            fails.append(f"/talk {w} {tag}: the composer grew past half the window ({v['ta']:.0f} px)")
+        if not v.get("marked"):
+            fails.append(f"/talk {w} {tag}: the composer row is not marked data-corner-obstacle")
+        fails += [f"/talk {w} {tag}: page error {e}" for e in errors]
         b.close()
+    if SHOTS and fails:
+        with open(Path(SHOTS) / "his-case.txt", "a", encoding="utf-8") as fh:
+            fh.write("\n".join(fails) + "\n")
+    assert not fails, "\n".join(fails)
 
 
 def test_chat_input_bar_is_an_obstacle(harness):
