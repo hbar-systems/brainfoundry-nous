@@ -7,6 +7,8 @@
 #   only ahead (own unpushed commits)  -> nothing to pull, exit 0
 #   only behind                        -> fast-forward; refused if it would touch a dirty file, exit 1
 #   ahead and behind                   -> a normal merge; on any conflict, abort, exit 1
+#                                         refused while files are staged (2026-12-04, SEQ-1128-be9784: on 11-24
+#                                         staged files plus a merge made git reset the whole shared tree, WIPE-1)
 # Holds the same lock as world-keep.sh, so no two git updates of the world run at once.
 set -u
 repo="${1:-.}"
@@ -23,6 +25,9 @@ if [ "$behind" = 0 ]; then echo "safe-pull: up to date ($ahead local commit(s) n
 if [ "$ahead" = 0 ]; then
   git merge -q --ff-only '@{u}' && { echo "safe-pull: fast-forwarded $behind"; exit 0; }
   echo "safe-pull: behind $behind, not pulled: it would overwrite a file another thread is editing"; exit 1
+fi
+if ! git diff --cached --quiet; then
+  echo "safe-pull: ahead $ahead and behind $behind with $(git diff --cached --name-only | wc -l) staged file(s); not merged: commit or unstage your own paths first"; exit 1
 fi
 if git merge -q --no-edit '@{u}'; then echo "safe-pull: merged $behind from origin under $ahead local commit(s)"; exit 0; fi
 git merge --abort 2>/dev/null
