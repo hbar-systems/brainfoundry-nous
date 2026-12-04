@@ -4148,8 +4148,10 @@ function CC() {
           </div>
         )}
         {/* the quiet console (2026-11-12): with the footer hidden, the status line shows only while an answer runs */}
-        {!paneMode && (active || !footQuiet) && (() => {
+        {!paneMode && (active || !footQuiet || (srv && srv.slot_wait)) && (() => {
           const live = [...turns].reverse().find(x => x.live)
+          // LABEL-1 (2026-12-04, thread b18d651a): queued messages while every slot on the box answers is not "idle"
+          const sw = !active && srv && srv.thread === cur && srv.slot_wait ? srv.slot_wait : null
           const last = [...turns].reverse().find(x => x.who === 'brain' && !x.live && x.ms)
           return (
             <p style={{ ...mono, fontSize: '11px', margin: '12px 0 0 0', color: active ? C.gold : C.faint, display: 'flex', gap: '10px', alignItems: 'baseline' }}>
@@ -4164,6 +4166,8 @@ function CC() {
                     const nq = srv && srv.queue ? srv.queue.length : 0
                     return <span>answering{ms !== null ? ` for ${fmtElapsed(ms)}` : ''}{nSteps ? ` · ${nSteps} step${nSteps === 1 ? '' : 's'}` : (live && live.text ? ' · writing' : ' · thinking')}{sr && sr.agents ? ` · ${sr.agents} subagent${sr.agents === 1 ? '' : 's'}` : ''}{nq ? ` · ${nq} queued` : ''}{lastStep ? ` · last: ${lastStep.slice(0, 90)}` : ''}</span>
                   })()
+                : sw
+                ? <span data-slot-wait style={{ color: C.gold }} title="Messages here wait until one of the answering conversations finishes; they start by themselves, nothing is lost">waiting for a free slot ({sw.answering} of {sw.max_runs} answering){sw.position ? ` · ${sw.position} in line` : ''}{(sw.threads || []).filter(t => t.thread !== cur).map(t => <span key={t.thread}> · <a onClick={() => switchThread({ brain: t.thread, running: true })} style={{ cursor: 'pointer', textDecoration: 'underline' }}>{t.title || String(t.thread).slice(0, 8)}</a></span>)}</span>
                 : <span>idle{last ? ` · last answer ${(last.ms / 1000).toFixed(1)} s${last.meta && last.meta.steps > 1 ? `, ${last.meta.steps} steps` : ''}` : ''}</span>}
               {srv && srv.thread === cur ? <JobsLight jobs={srv.jobs_running} fontSize="11px" /> : null}
               <style>{`@keyframes ccpulse { 0%,100% { opacity: 1 } 50% { opacity: 0.25 } }`}</style>

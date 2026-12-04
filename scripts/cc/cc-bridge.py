@@ -4932,7 +4932,24 @@ def _state(thread: str | None) -> dict:
                "last": v["last"], "waiting": r.waiting, "message": r.message[:120]}
     return {"thread": thread, "running": r is not None, "run": run, "queue": _queue_view(thread),
             "jobs_running": JOBS.running_by_thread().get(thread, []) if thread else [],
-            "others": sum(1 for x in _runs_active() if x is not r), "now": time.time()}
+            "others": sum(1 for x in _runs_active() if x is not r), "now": time.time(),
+            "slot_wait": _slot_wait(thread) if r is None else None}
+
+
+def _slot_wait(thread: str | None) -> dict | None:
+    """LABEL-1 (2026-12-04, thread b18d651a): a thread with messages queued and no turn of its own,
+    while the box is at MAX_RUNS, is not idle: it waits for a free slot. The page says so and links
+    the conversations holding the slots. None when the thread is not waiting on the cap."""
+    if not thread:
+        return None
+    with RUNS_LOCK:
+        active = _runs_active()
+        line = next((i + 1 for i, x in enumerate(BOX_WAIT) if x.get("kind") == "thread" and x.get("thread") == thread), None)
+        queued = bool(QUEUES.get(thread))
+    if line is None and not (queued and len(active) >= MAX_RUNS):
+        return None
+    return {"answering": len(active), "max_runs": MAX_RUNS, "position": line, "line": len(BOX_WAIT),
+            "threads": [{"thread": x.thread, "title": (x.title or "")[:80]} for x in active if x.thread]}
 
 
 def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "") -> tuple[int, dict]:
