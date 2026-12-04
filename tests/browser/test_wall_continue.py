@@ -155,6 +155,10 @@ def test_prompts_are_shortcuts_that_fill_and_never_send(harness):
         page.wait_for_selector(".wd .wd-p", timeout=3000)
         page.click(".wd .wd-p:has-text('four')")
         page.wait_for_selector(".wd", state="detached", timeout=3000)
+        # the words reach the body's box a render later (setFills, then the box's effect sets its text): wait, do not read once
+        deadline = time.time() + 3
+        while time.time() < deadline and page.input_value(".wo-b[aria-label='hbar.film'] .wo-in") != "four":
+            page.wait_for_timeout(50)
         assert page.input_value(".wo-b[aria-label='hbar.film'] .wo-in") == "four"
         assert len(_posts(h, t0, "/say")) == 1
         # the brain's card shows the centre's list; the centre's own box is empty at rest

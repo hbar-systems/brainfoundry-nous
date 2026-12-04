@@ -114,6 +114,7 @@ FAKE = {
         "/v1/federation/peers": {"peers": []},
         "/v1/help/status": {"helper": None, "ready": False, "message": "no helper set", "button": True, "asked": []},   # MEMBERS-14 help button
         "/admin/system": {"warnings": []},
+        "/tasks": {"tasks": []},                       # PRESS-TALK-1 (032ea41): the 'yours to do' dock reads his tasks due today
     },
     "cc": {
         "/cc/health": {"ok": True, "auth": {"loggedIn": True}, "runs": [], "brain_session_id": None, "cards_waiting": 0},
@@ -140,6 +141,9 @@ FAKE = {
         "/cc/sides/seen": {"ok": True},
         "/cc/skin": {"ok": True},                      # SKIN-4: the console default skin, on the box
         "/cc/threads/style": {"ok": True, "style": {}},  # SKIN-4: one thread's look by id
+        # PRESS-TALK-1 (032ea41): the 'yours to do' dock on /talk and /wall reads the steward's waiting words and the jobs that ask
+        "/cc/dashboard": {"live": {"words": []}},
+        "/cc/actions": {"jobs": [], "next": []},
     },
     "term": {},
 }
