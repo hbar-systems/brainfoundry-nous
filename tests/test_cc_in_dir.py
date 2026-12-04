@@ -19,6 +19,26 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 GB = 1024 ** 3
 MB = 1024 ** 2
+_REAL_STATVFS = os.statvfs
+
+
+class _V:
+    def __init__(self, free):
+        self.f_bavail, self.f_frsize = free, 1
+
+
+@pytest.fixture(autouse=True)
+def _roomy_disk(monkeypatch):
+    """Every test sees 500 GB free, so the 5 GB upload floor never reads the real disk under tmp_path.
+
+    SEQ-1204-c65b68 (2026-12-04): the tests faked only their home path while pytest's temp dir sat on the box's root
+    disk; with 4.6 GB free there the guard answered 507 and the push gate went red on every nous push. The two floor
+    tests below still set their own small disks with _fake_disks.
+    """
+    def fake(p):
+        _REAL_STATVFS(str(p))                     # the folder must exist, as on the box
+        return _V(500 * GB)
+    monkeypatch.setattr(os, "statvfs", fake)
 
 
 def _load(monkeypatch, tmp_path, in_dir: str | None, tape_dir: str | None = None):
@@ -59,16 +79,11 @@ def _multipart(name: str, data: bytes) -> FakeHandler:
 def _fake_disks(monkeypatch, small_root: pathlib.Path, small_free: int, big_free: int):
     """statvfs answers small_free for paths under small_root (the home disk), big_free elsewhere (the volume)."""
     seen = []
-    real = os.statvfs
-
-    class V:
-        def __init__(self, free):
-            self.f_bavail, self.f_frsize = free, 1
 
     def fake(p):
         p = str(p); seen.append(p)
-        real(p)                                   # the folder must exist, as on the box
-        return V(small_free if p.startswith(str(small_root)) else big_free)
+        _REAL_STATVFS(p)                          # the folder must exist, as on the box
+        return _V(small_free if p.startswith(str(small_root)) else big_free)
     monkeypatch.setattr(os, "statvfs", fake)
     return seen
 
