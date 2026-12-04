@@ -4208,13 +4208,14 @@ function CC() {
           </div>
         )}
         {/* The composer wraps on a phone (360 px): the textarea takes the first row, the buttons the next. */}
-        <div style={{ display: 'flex', flexWrap: paneMode ? 'nowrap' : 'wrap', gap: paneMode ? '6px' : '8px', alignItems: 'flex-end', marginTop: paneMode ? '6px' : '12px' }}>
+        {/* CORNERS-2: the composer row is an obstacle of the corner stacks; the answers chip and every corner member sit above it, never on the text. */}
+        <div data-corner-obstacle="composer" style={{ display: 'flex', flexWrap: paneMode ? 'nowrap' : 'wrap', gap: paneMode ? '6px' : '8px', alignItems: 'flex-end', marginTop: paneMode ? '6px' : '12px' }}>
           <textarea ref={boxRef} value={draft} onChange={e => { if (checking && !curRef.current) earlyTypedRef.current = true; setDraft(e.target.value) }} onKeyDown={onKey} rows={paneMode ? 1 : 2}
             placeholder={checking && !listening ? (health === false ? 'your brain has not answered yet; type, it sends when it does' : 'opening; type now, it sends when your brain answers') : thoughts && loggedIn && !listening ? 'just thoughts; speak, type or attach: filed to the memo tape, not acted on. /thoughts off to leave.' : paneMode && loggedIn && !listening ? (active ? 'answering; Enter queues, Cmd+Enter sends now' : 'Ask your brain') : !loggedIn ? (healthKnown ? 'connect a reasoner first' : health === false ? 'the bridge is not answering yet' : 'opening') : listening ? (srOk ? 'listening; a pause ends it, or press stop' : 'recording; a pause ends it, or press stop') : active ? 'thinking; Enter queues for when it ends, Cmd/Ctrl+Enter or "send now" interrupts, Esc stops.' : W.ask}
             disabled={!canType}
             onDragOver={e => { e.preventDefault() }} onDrop={e => { e.preventDefault(); setFiles(f => [...f, ...Array.from(e.dataTransfer.files || [])]) }}
             onPaste={e => { const fs = Array.from((e.clipboardData && e.clipboardData.files) || []); if (fs.length) { e.preventDefault(); setFiles(f => [...f, ...fs]) } }}
-            style={{ flex: paneMode ? '1 1 auto' : '1 1 240px', minWidth: 0, resize: paneMode ? 'none' : 'vertical', minHeight: paneMode ? '34px' : '48px', maxHeight: paneMode ? '132px' : undefined, padding: paneMode ? '6px 10px' : '10px 12px', borderRadius: '10px', backgroundColor: C.card, color: C.ink,
+            style={{ flex: paneMode ? '1 1 auto' : '1 1 240px', minWidth: 0, resize: paneMode ? 'none' : 'vertical', minHeight: paneMode ? '34px' : '48px', maxHeight: paneMode ? '132px' : '50vh',   /* CORNERS-2: dragged taller it stops at half the window, so the conversation and the corner chips keep room above it */ padding: paneMode ? '6px 10px' : '10px 12px', borderRadius: '10px', backgroundColor: C.card, color: C.ink,
                      border: `1px solid ${listening || thoughts ? C.gold : C.line}`, fontFamily: 'inherit', fontSize: look.text || (paneMode ? '15px' : textSize), lineHeight: 1.5, outline: 'none' }} />
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={e => { setFiles(f => [...f, ...Array.from(e.target.files || [])]); e.target.value = '' }} />
           {/* the quiet console (2026-11-06): with the input buttons hidden, Enter sends, drop or paste attaches,

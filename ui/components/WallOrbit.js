@@ -217,7 +217,7 @@ function Box({ sid, rec, secs, onSend, onMic, wide, autoFocus, fill }) {
   const who = sid === CENTRE ? 'the brain' : short(sid)
   return (
     <div className="wo-bw">
-    <div className={'wo-box' + (recording || text ? ' on' : '')}>
+    <div className={'wo-box' + (recording || text ? ' on' : '')} data-corner-obstacle="line">
       <input ref={inp} className="wo-in" value={text} onChange={e => setText(e.target.value)} onKeyDown={key} autoFocus={autoFocus}
         placeholder={recording ? 'listening' : busy ? 'hearing it' : wide ? 'type to the brain' : 'type here'}
         aria-label={`say to ${who}`} disabled={busy} maxLength={8000} />

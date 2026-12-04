@@ -20,6 +20,13 @@
 // element places itself, e.g. while the radio is dragged). Members carry data-corner=<corner>, data-corner-name and
 // data-corner-at=<l|r><top|bottom> (where it sits now); a layout that moved a member fires window 'cc-corners'.
 // tests/browser/test_corners.py fails a page where two fixed boxes meet or a member covers a control.
+//
+// Obstacles (CORNERS-2, 2026-12-04; hbar, the "1 answer ready" chip on the text he was typing on /talk: "i thought we
+// would take care of corner items?"): a page's bottom bar (the composer, a wall's line) carries data-corner-obstacle.
+// An obstacle is hard, like a placed member: no member ever lands on it, also in the fallbacks that ignore the page's
+// controls; climbing over it does not count against the 60 percent; its size is watched, so a composer that grows as
+// he types (or that he drags taller) lifts the stack at once. A member with no place clear of members and obstacles
+// anywhere is hidden (data-corner-crowded) until there is room again, never put on the bar.
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 
 export const CORNERS = ['tl', 'tr', 'bl', 'br']
@@ -28,12 +35,14 @@ export const EDGE = 12
 const TOP_GAP = 10
 const CLIMB = 0.6
 const GROW_MIN = 120                 // a member that can grow is never squeezed below this
+const OBSTACLE = '[data-corner-obstacle]'
 const INTERACTIVE = 'button, textarea, input, select, a[href], a[onclick], [role="button"], [contenteditable="true"]'
 
 const members = new Map()           // el -> {el, corner, order, name, after, min, phoneMin, seq}
 let seq = 0
 let raf = 0
 let wired = false
+let ro = null                         // one ResizeObserver: members and obstacles
 
 const useIso = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
@@ -65,6 +74,23 @@ export function controlRects(doc = document) {
     }
   }
   walk(doc, 0, 0, 0)
+  return out
+}
+
+// Every visible obstacle of the page (not inside panes: a pane's composer is the pane's business), watched for size.
+export function obstacleRects(doc = document) {
+  const out = []
+  let list = []
+  try { list = doc.querySelectorAll(OBSTACLE) } catch (e) { return out }
+  for (const e of list) {
+    if (e.closest && e.closest('[data-corner]')) continue
+    const r = e.getBoundingClientRect()
+    if (r.width < 1 || r.height < 1) continue
+    const cs = window.getComputedStyle ? window.getComputedStyle(e) : null
+    if (cs && (cs.visibility === 'hidden' || cs.display === 'none')) continue
+    if (ro) { try { ro.observe(e) } catch (err) {} }
+    out.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom, ob: true })
+  }
   return out
 }
 
@@ -134,7 +160,7 @@ export function layout() {
   const far = { t: vh - EDGE - ins.b, b: vh - (nb ? nb + GAP : EDGE + ins.t) }   // the furthest a member may reach
   const list = Array.from(members.values()).filter(m => visible(m.el)).sort((a, b) => (a.order - b.order) || (a.seq - b.seq))
   const controls = list.length ? controlRects() : []
-  const placed = []
+  const placed = obstacleRects()     // hard from the start: no member lands on a page's bottom bar
   const cursor = { ...base }
   const where = {}
   const rectAt = (c, d, w, h) => {
@@ -159,13 +185,15 @@ export function layout() {
   const tryAt = (m, c, page, w, h) => {
     const limit = c[0] === 't' ? far.t : far.b
     let d = Math.max(cursor[c], minOf(m, vw))
-    for (let i = 0; i < 24; i++) {
+    let free = 0                     // px climbed over obstacles only: not counted against CLIMB
+    for (let i = 0; i < 32; i++) {
       if (d + h > limit) return null
       const hits = hitsOf(rectAt(c, d, w, h), page)
       if (!hits.length) return d
       const next = c[0] === 't' ? Math.ceil(Math.max(...hits.map(r => r.bottom)) + GAP) : Math.ceil(vh - Math.min(...hits.map(r => r.top)) + GAP)
       if (next <= d) return null
-      if (page && next - base[c] > vh * CLIMB) return null
+      if (hits.every(r => r.ob)) free += next - d
+      else if (page && next - base[c] - free > vh * CLIMB) return null
       d = next
     }
     return null
@@ -186,7 +214,17 @@ export function layout() {
     }
     let c = own, d = null, page = false
     for (const [cc, pg, hh] of tries) { d = tryAt(m, cc, pg, w, hh); if (d !== null) { c = cc; page = pg; break } }
-    if (d === null) { c = own; d = Math.max(cursor[c], minOf(m, vw)) }               // no place at all: its own corner
+    let crowded = false
+    if (d === null) {                                                              // no place at all: its own corner,
+      c = own; d = Math.max(cursor[c], minOf(m, vw))                               // hidden if that is on a bar
+      crowded = hitsOf(rectAt(c, d, w, m.grow ? Math.min(h, GROW_MIN) : h), false).some(r => r.ob)
+    }
+    if (crowded !== (m.el.dataset.cornerCrowded === '1')) {
+      if (crowded) { m.el.dataset.cornerCrowded = '1'; m.el.style.visibility = 'hidden' }
+      else { delete m.el.dataset.cornerCrowded; m.el.style.visibility = '' }
+      moved = true
+    }
+    if (crowded) continue
     const room = roomAt(c, d, w, page)
     moved = put(m, c, d, ins, room) || moved
     const hEff = m.grow ? Math.min(h, Math.max(GROW_MIN, room)) : h
@@ -203,7 +241,6 @@ export function schedule() {
   raf = window.requestAnimationFrame(() => { raf = 0; layout() })
 }
 
-let ro = null
 function wire() {
   if (wired || typeof window === 'undefined') return
   wired = true
@@ -228,6 +265,7 @@ export function register(el, opts) {
     if (ro) ro.unobserve(el)
     delete el.dataset.corner
     delete el.dataset.cornerAt
+    if (el.dataset.cornerCrowded) { delete el.dataset.cornerCrowded; el.style.visibility = '' }
     schedule()
   }
 }

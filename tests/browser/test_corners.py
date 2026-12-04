@@ -13,10 +13,15 @@ For /talk, /wall, /systems, /board, /tasks, /files and the room pages (/sing, /t
   corner  every member of a corner stack (ui/lib/corners.js, [data-corner]; the chips' own marks too, so the check
           also reads a build from before the registry) meets no control of the page (button,
           text box, link; also inside same-origin panes), like the wall/columns switch of his screenshot;
-  edge    every member sits fully inside the window.
+  edge    every member sits fully inside the window;
+  composer  no fixed box and no corner member meets the text box: every [data-corner-obstacle] (the /talk composer
+          row, the /chat input bar, the wall's lines) and every text box of the page (CORNERS-2, 2026-12-04, hbar:
+          the "1 answer ready" chip on the text he was typing on /talk, "i thought we would take care of corner items?").
 Also: the dock open, then Ask hbar's panel open too (on a phone, where a 366 px dock he opened by hand cannot help
 lying over the page, only fixed-against-fixed and the window's edge count), the radio strip in each of the four
 corners of /talk, /wall and /systems. No page error.
+His case (CORNERS-2): /talk with the chip, his words typed into the composer, at one line and dragged to its tallest,
+at 1440, 1024 and 390; the chip must be shown and sit wholly above the composer row; also /chat's input bar.
 CORNERS_SHOTS=<dir> saves <page>-<w>.png there.
 
 Run:  NOUS_CONSOLE_BUILD=<ui> /home/hands/.local/venvs/nous-browser/bin/python -m pytest tests/browser/test_corners.py -q
@@ -117,7 +122,21 @@ MEASURE = """() => {
     if (b.l < -0.5 || b.t < -0.5 || b.r > vw + 0.5 || b.b > vh + 0.5) bad.push('edge: ' + name(m) + ' leaves the window ' + JSON.stringify(b))
     for (const c of ctl) if (hit(b, c.b)) bad.push('corner: ' + name(m) + ' covers ' + c.n)
   }
-  return {bad, fixed: fixed.map(f => f.n), members: members.map(m => name(m) + '@' + (m.dataset.cornerAt || '?'))}
+  // CORNERS-2: the composer and every text box are never under a fixed box or a corner member
+  const boxes = Array.from(document.querySelectorAll('[data-corner-obstacle], textarea')).filter(e => !e.closest(CORNER)).filter(e => {
+    const cs = getComputedStyle(e); const b = box(e)
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && b.w >= 1 && b.h >= 1 && b.b > 0 && b.t < vh })
+  const over = fixed.map(f => f.e).concat(members.filter(m => !fixed.some(f => f.e === m)))
+  for (const o of over) {
+    if (getComputedStyle(o).visibility === 'hidden') continue
+    const ob = box(o)
+    for (const c of boxes) {
+      if (o.contains(c) || c.contains(o)) continue
+      if (hit(ob, box(c))) bad.push('composer: ' + name(o) + ' sits on ' + (c.getAttribute('data-corner-obstacle') ? 'the ' + c.getAttribute('data-corner-obstacle') : 'a text box'))
+    }
+  }
+  return {bad, fixed: fixed.map(f => f.n), members: members.map(m => name(m) + '@' + (m.dataset.cornerAt || '?')),
+          obstacles: boxes.filter(e => e.hasAttribute('data-corner-obstacle')).length}
 }"""
 
 
@@ -207,3 +226,69 @@ def test_radio_in_every_corner(harness, corner):
                     _shot(page, f"radio-{corner}-{w}.png")
                 assert not errors, (path, w, errors)
                 b.close()
+
+
+# His words on 2026-12-04, long enough to wrap and fill the box (the screenshot: five lines and more).
+HIS_TEXT = ("agreement lawyer no lawyer that's your business. Here is the contract: how does it relate to hbar.systems legal IP, "
+            "and how exactly in general. interested in which I think goes back to April when I was thinking to fix something. "
+            "but what? ; one thing: gamification. we have to be visual, diagramatic. so easy for me and you to discuss it.")
+
+# The chip and the composer row in window px, and whether the chip is hidden for want of room.
+CHIP_VS_BAR = """() => {
+  const chip = document.querySelector('[data-sides-footer]')
+  const bar = document.querySelector('[data-corner-obstacle="composer"]') || (document.querySelector('textarea') || {}).parentElement
+  const r = (e) => { const b = e.getBoundingClientRect(); return {l: b.left, t: b.top, r: b.right, b: b.bottom} }
+  return {chip: chip ? r(chip) : null, hidden: chip ? getComputedStyle(chip).visibility === 'hidden' : null,
+          bar: bar ? r(bar) : null, marked: !!document.querySelector('[data-corner-obstacle]'),
+          ta: (() => { const t = document.querySelector('textarea'); return t ? t.getBoundingClientRect().height : 0 })()}
+}"""
+
+
+def _his_case(page, label):
+    """The chip is shown, sits wholly above the composer row, and nothing fixed meets the text box."""
+    _check(page, label)
+    v = page.evaluate(CHIP_VS_BAR)
+    assert v["chip"] and v["bar"], f"{label}: no chip or no composer {v}"
+    assert v["marked"], f"{label}: the composer row is not marked data-corner-obstacle"
+    assert not v["hidden"], f"{label}: the chip had no room and was hidden {v}"
+    assert v["chip"]["b"] <= v["bar"]["t"] + 0.5 or v["chip"]["r"] <= v["bar"]["l"] + 0.5, f"{label}: chip not clear of the composer {v}"
+    return v
+
+
+@pytest.mark.parametrize("w,hgt", SIZES)
+def test_his_case_chip_above_the_composer(harness, w, hgt):
+    """hbar 2026-12-04 12:29: /talk, "1 answer ready" on the text he was typing. One line, then his words, then the box
+    dragged to its tallest; each checked 400 ms after the change (under the 1.5 s second look: the size watch moves it)."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b, page, errors = _open(p, harness, "/talk", w, hgt)
+        box = page.locator("textarea").first
+        box.click()
+        box.fill("one line")
+        page.wait_for_timeout(400)
+        _his_case(page, f"/talk {w} one line")
+        _shot(page, f"his-case-{w}-one-line.png")
+        box.fill(HIS_TEXT)
+        page.evaluate("() => { const t = document.querySelector('textarea'); t.style.height = (t.scrollHeight + 4) + 'px' }")
+        page.wait_for_timeout(400)
+        _his_case(page, f"/talk {w} his words")
+        _shot(page, f"his-case-{w}-his-words.png")
+        page.evaluate("() => { const t = document.querySelector('textarea'); t.style.height = '5000px' }")   # dragged as far as it goes
+        page.wait_for_timeout(400)
+        v = _his_case(page, f"/talk {w} tallest")
+        assert v["ta"] <= hgt * 0.5 + 1, f"/talk {w}: the composer grew past half the window ({v['ta']} px)"
+        _shot(page, f"his-case-{w}-tallest.png")
+        assert not errors, errors
+        b.close()
+
+
+def test_chat_input_bar_is_an_obstacle(harness):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        for w, hgt in SIZES:
+            b, page, errors = _open(p, harness, "/chat", w, hgt)
+            page.wait_for_timeout(400)
+            r = _check(page, f"/chat {w}")
+            assert r["obstacles"] >= 1, f"/chat {w}: the input bar is not marked"
+            _shot(page, f"chat-{w}.png")
+            b.close()

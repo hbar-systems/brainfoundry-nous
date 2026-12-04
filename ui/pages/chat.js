@@ -2625,7 +2625,7 @@ export default function Chat() {
         <Panel defaultSize={22} minSize={10} maxSize={70} style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
         {/* Input */}
-        <div className="bf-chat-input-bar" style={{ backgroundColor: 'var(--surface)', borderTop: '1px solid var(--border)', padding: '16px 20px', boxShadow: '0 -4px 24px rgba(0,0,0,0.4)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', height: '100%', display: 'flex', flexDirection: 'column' }}>
+        <div className="bf-chat-input-bar" data-corner-obstacle="composer" style={{ backgroundColor: 'var(--surface)', borderTop: '1px solid var(--border)', padding: '16px 20px', boxShadow: '0 -4px 24px rgba(0,0,0,0.4)', paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))', height: '100%', display: 'flex', flexDirection: 'column' }}>
           {attachedImages.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '10px', padding: '10px 12px', backgroundColor: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px' }}>
               <div style={{ width: '100%', fontSize: '11px', color: 'var(--muted)', fontFamily: 'var(--font-mono)', marginBottom: '4px' }}>

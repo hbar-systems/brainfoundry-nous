@@ -108,3 +108,30 @@ def test_registry_rules():
     assert "var(--corner-room" in (UI / "components/YoursDock.js").read_text(encoding="utf-8")
     assert "var(--corner-room" in (UI / "components/HelpButton.js").read_text(encoding="utf-8")
     assert "after: 'ask-hbar'" in (UI / "components/HelpButton.js").read_text(encoding="utf-8")
+
+
+# CORNERS-2 (hbar 2026-12-04, the "1 answer ready" chip on the text he was typing on /talk: "i thought we would take
+# care of corner items?"): every bottom bar where he types is an obstacle of the corner stacks.
+OBSTACLES = {
+    "pages/cc.js": "the /talk composer row",
+    "pages/chat.js": "the old /chat input bar",
+    "pages/wall.js": "a wall tile's line",
+    "components/WallOrbit.js": "the orbit's type-to-the-brain line",
+    "components/WallEnter.js": "a system door's own message box",
+}
+
+
+def test_bottom_bars_are_obstacles():
+    for rel, what in OBSTACLES.items():
+        assert "data-corner-obstacle=" in (UI / rel).read_text(encoding="utf-8"), f"{rel}: {what} lost data-corner-obstacle"
+
+
+def test_obstacle_rules():
+    src = (UI / "lib/corners.js").read_text(encoding="utf-8")
+    assert "[data-corner-obstacle]" in src
+    assert "const placed = obstacleRects()" in src, "obstacles must be hard from the start of the pass"
+    assert "hits.every(r => r.ob)" in src, "a climb over an obstacle must not count against CLIMB"
+    assert "cornerCrowded" in src, "a member with no place clear of the bars is hidden, never put on one"
+    assert "ro.observe(e)" in src, "an obstacle's size is watched (a composer that grows lifts the stack at once)"
+    cc = (UI / "pages/cc.js").read_text(encoding="utf-8")
+    assert "maxHeight: paneMode ? '132px' : '50vh'" in cc, "the /talk composer stops at half the window"
