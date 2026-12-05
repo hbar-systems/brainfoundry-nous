@@ -3,6 +3,10 @@ cryptography>=42.0.0
 
 # Core API
 fastapi>=0.110.0
+# opentelemetry-api 1.46.0 (2026-12-04 17:20Z, replaced by 1.46.1 four hours later) made _logs.get_logger take only
+# the name positionally; fastapi 0.165's telemetry layer calls it with three, so every TestClient request raised
+# TypeError (worker gate on 7c62240: 21 failures in test_ask.py and test_app_server_scope.py). SEQ-1204-0b8182.
+opentelemetry-api!=1.46.0
 uvicorn[standard]>=0.27.0
 pydantic>=2.6.0
 python-multipart>=0.0.9
