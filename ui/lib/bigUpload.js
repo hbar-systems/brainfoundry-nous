@@ -100,12 +100,20 @@ export async function uploadFiles(files, onProgress) {
   const saved = []
   if (small.length) {
     const fd = new FormData(); small.forEach(f => fd.append('file', f, f.name))
-    try {
-      const r = await fetch('/cc/upload', { method: 'POST', credentials: 'same-origin', body: fd })
-      const d = await r.json().catch(() => ({}))
-      if (!r.ok || !d.ok) return { ok: false, error: d.error || String(r.status) }
-      saved.push(...(d.files || []))
-    } catch { return { ok: false, error: 'the bridge did not answer' } }
+    // UPLOAD-502-1: a proxy hiccup (502, 503, 504) or a dropped connection is tried again, up to three times; the
+    // bridge answers an identical upload within 60 s as a duplicate, so a retry never saves the file twice
+    let last = ''
+    for (let i = 0; i < 4; i++) {
+      if (i) await new Promise(res => setTimeout(res, 1500 * i))
+      try {
+        const r = await fetch('/cc/upload', { method: 'POST', credentials: 'same-origin', body: fd })
+        const d = await r.json().catch(() => ({}))
+        if (r.ok && d.ok) { saved.push(...(d.files || [])); last = ''; break }
+        last = d.error || String(r.status)
+        if (![502, 503, 504].includes(r.status)) return { ok: false, error: last }
+      } catch { last = 'the bridge did not answer' }
+    }
+    if (last) return { ok: false, error: last + ' (tried 4 times)' }
   }
   for (const f of big) {
     const res = await uploadBig(f, (done, total, note) => {

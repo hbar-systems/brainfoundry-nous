@@ -8400,9 +8400,19 @@ def main() -> None:
         print(f"tailnet door open on {TAILNET_DOOR.view()['url']} serving {TAILNET_DOOR.folder}", flush=True)
     elif TAILNET_DOOR.wanted():
         print(f"tailnet door left on but not opened: {TAILNET_DOOR.error}", flush=True)
-    httpd = ThreadingHTTPServer((BIND, PORT), Handler)
+    httpd = BridgeServer((BIND, PORT), Handler)
     print(f"cc-bridge listening on {BIND}:{PORT}{BASE} cwd={RUN_CWD} tools={ALLOWED_TOOLS} memory={'on' if BRAIN_API_KEY else 'off'} mcp={MCP_CONFIG or 'none'}", flush=True)
     httpd.serve_forever()
+
+
+class BridgeServer(ThreadingHTTPServer):
+    """UPLOAD-502-1 (2026-12-05): the stdlib server listens with a queue of 5 waiting connections. Under load (jobs at
+    load 11 to 15 on 8 cores) a burst from the console (five panes, their polls, an attachment) overflowed it: the
+    kernel dropped the SYNs, the connection waited for its 1 s and 3 s retries, and Caddy's 3 s dial limit answered
+    502 (measured 2026-12-05 22:30Z: 60 connections at once, 84 drops, half over 1 s). Accept far more waiting
+    connections; every request still gets its own thread as before."""
+    request_queue_size = 512
+    daemon_threads = True
 
 
 if __name__ == "__main__":
