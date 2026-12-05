@@ -21,6 +21,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import wave
 from pathlib import Path
 
@@ -88,9 +89,19 @@ def take_dir(h) -> Path:
     return h.home / "out" / "studio" / "take"
 
 
-def newest_card(h) -> tuple[Path, dict]:
-    w = max(h.takes(), key=lambda x: x.stat().st_mtime)
-    return w, json.loads(w.with_suffix(".json").read_text())
+def newest_card(h, timeout=10.0) -> tuple[Path, dict]:
+    """The newest take and its card. The booth creates the wav first, writes its bytes, then the card beside it
+    (cc_booth.py keep), so a poll that saw the wav can read before the card lands: wait for the pair
+    (gate red 2026-12-04 23:21Z, FileNotFoundError on the card, SEQ-1204-5f27b3)."""
+    end = time.monotonic() + timeout
+    while True:
+        w = max(h.takes(), key=lambda x: x.stat().st_mtime)
+        try:
+            return w, json.loads(w.with_suffix(".json").read_text())
+        except (FileNotFoundError, ValueError):
+            if time.monotonic() > end:
+                raise
+            time.sleep(0.1)
 
 
 def fake_demo(h, w: Path, embed=False):
