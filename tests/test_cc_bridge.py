@@ -462,6 +462,11 @@ p({"type": "result", "result": "ok", "session_id": "s7", "is_error": False, "num
     c2, p2 = m._turn("to w", thread="brain-w", new=False)
     assert (c1, c2) == (202, 202) and "in line" in p1["reply"] and "in line" in p2["reply"]
     assert [x["kind"] for x in m.BOX_WAIT] == ["new", "thread"]
+    # LABEL-1: the waiting thread is not "idle": its state names the cap, its place and who holds the slots
+    sw = m._state("brain-w")["slot_wait"]
+    assert sw["answering"] == 2 and sw["max_runs"] == 2 and sw["position"] == 2 and sw["line"] == 2
+    assert {t["thread"] for t in sw["threads"]} == {"brain-a", "brain-b"}
+    assert m._state("brain-a")["slot_wait"] is None   # a thread holding a slot does not wait
     # one slot frees: the head of the line starts by itself
     full[0].emit("done", {})
     m._box_wait_next()
@@ -480,6 +485,7 @@ p({"type": "result", "result": "ok", "session_id": "s7", "is_error": False, "num
         time.sleep(0.05)
     started = [r.message for r in m.RUNS.values() if r.id not in (full[0].id, full[1].id)]
     assert "to w" in started and not m.BOX_WAIT
+    assert m._state("brain-w")["slot_wait"] is None   # nothing waits on the cap any more
 
 
 def test_hook_runs_with_system_python_when_split(monkeypatch, tmp_path):
