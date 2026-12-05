@@ -129,9 +129,12 @@ def test_chip_covers_no_composer_anywhere(harness):
             if w >= 500:
                 page.goto(h.url + "/wall", wait_until="domcontentloaded")
                 page.wait_for_selector("button.wo-sym", timeout=15000)
+                # the symbol enters the brain (WALL-6's WallEnter veil over the orbit); its footer opens the whole
+                # thread beside and closes the veil (the orbit's own "the whole thread" sits under the veil then)
                 page.locator("button.wo-sym").first.click()
-                page.wait_for_selector("button.wo-th", timeout=15000)
-                page.locator("button.wo-th").first.click()
+                page.wait_for_selector(".we-veil .we-foot button", timeout=15000)
+                page.locator(".we-veil .we-foot button", has_text="the whole thread").first.click()
+                page.wait_for_selector(".we-veil", state="detached", timeout=15000)
                 end = time.time() + 20
                 while time.time() < end and not any("pane=wall-" in f.url and f.query_selector("textarea") for f in page.frames):
                     page.wait_for_timeout(150)

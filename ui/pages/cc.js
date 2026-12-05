@@ -2126,7 +2126,9 @@ function CC() {
       try { window.parent.postMessage({ type: 'cc-pane-swipe', dx }, window.location.origin) } catch {}
     }
     window.addEventListener('wheel', wheel, { passive: false })
-    return () => window.removeEventListener('wheel', wheel, { passive: false })
+    // the pane says it listens (tests wait for it: under load the listener came after the frame had painted, SEQ-1203-ed33c2)
+    document.documentElement.dataset.paneSwipe = 'on'
+    return () => { window.removeEventListener('wheel', wheel, { passive: false }); delete document.documentElement.dataset.paneSwipe }
   }, [paneMode])
   useEffect(() => {
     // Esc, or a press outside the conversation, clears the underlined span

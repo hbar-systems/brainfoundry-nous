@@ -102,6 +102,17 @@ def _posts(h, t0, part):
         return [x for x in h.log if x[0] >= t0 and x[1] == "POST" and part in x[2]]
 
 
+def _posts_past(h, t0, part, n, timeout=3.0):
+    """The posts once more than n have landed: the page may drop its notice or show the box before the fake bridge
+    has the POST (wall_continue was red 1 run in 2 on the worker, the last post read was the one before)."""
+    deadline = time.time() + timeout
+    sv = _posts(h, t0, part)
+    while len(sv) <= n and time.time() < deadline:
+        time.sleep(0.05)
+        sv = _posts(h, t0, part)
+    return sv
+
+
 # WALL-6 (2026-11-26, hbar: "can i only send this? i cant type a message and it will go through?"): the prompts are
 # shortcut chips in the entered card, under an EMPTY box; a chip puts its words in the box and never sends; Enter sends
 # what the box holds; nothing under a body's box at rest or on focus.
@@ -132,6 +143,10 @@ def test_prompts_are_shortcuts_that_fill_and_never_send(harness):
         # an open line fills and waits for him
         page.click(".we-chip:has-text('grade look')")
         assert page.input_value(".we-in") == "grade look: "
+        # the chip puts the cursor at the end in a setTimeout(0) (WallEnter cut); a key typed before it lands is moved
+        # behind ("grade look: armw", red on the worker): type once the cursor is there, as a person always does
+        page.wait_for_function("() => { const e = document.querySelector('.we-in'); return e && document.activeElement === e && e.selectionStart === e.value.length }", timeout=3000)
+        page.wait_for_timeout(30)
         page.type(".we-in", "warm")
         page.keyboard.press("Enter")
         page.wait_for_timeout(600)
@@ -144,6 +159,10 @@ def test_prompts_are_shortcuts_that_fill_and_never_send(harness):
         page.wait_for_selector(".wd .wd-p", timeout=3000)
         page.click(".wd .wd-p:has-text('four')")
         page.wait_for_selector(".wd", state="detached", timeout=3000)
+        # the words reach the body's box a render later (setFills, then the box's effect sets its text): wait, do not read once
+        deadline = time.time() + 3
+        while time.time() < deadline and page.input_value(".wo-b[aria-label='hbar.film'] .wo-in") != "four":
+            page.wait_for_timeout(50)
         assert page.input_value(".wo-b[aria-label='hbar.film'] .wo-in") == "four"
         assert len(_posts(h, t0, "/say")) == 1
         # the brain's card shows the centre's list; the centre's own box is empty at rest
@@ -175,14 +194,15 @@ def test_faint_ring_joins_and_the_seed_notice(harness):
         # a faint press brings it in, with its box
         page.click("[data-faint='hbar.art']")
         page.wait_for_selector(".wo-b[aria-label='hbar.art'] .wo-in", timeout=3000)
-        sv = _posts(h, t0, "/cc/wall")
+        sv = _posts_past(h, t0, "/cc/wall", 0)
         body = _body(sv[-1])
         assert body == {"set": ["hbar.film", "hbar.music", "hbar.art"]}, body
         assert page.locator("[data-faint='hbar.art']").count() == 0
         # take it: the seed's set, with its stamp
+        n = len(sv)
         page.click(".wo-fresh button:has-text('take it')")
         page.wait_for_selector(".wo-fresh", state="detached", timeout=3000)
-        sv = _posts(h, t0, "/cc/wall")
+        sv = _posts_past(h, t0, "/cc/wall", n)
         body = _body(sv[-1])
         assert body == {"set": ["hbar.music", "hbar.film", "hbar.blog"], "seen": 1795560000.5}, body
         page.wait_for_selector(".wo-b[aria-label='hbar.blog'] .wo-in", timeout=3000)
