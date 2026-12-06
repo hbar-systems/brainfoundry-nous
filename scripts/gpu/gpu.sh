@@ -30,7 +30,7 @@
 # KILL_MIN in a profile puts a kill timer inside the create call: the pod's start command begins with
 # `(sleep KILL_MIN*60; runpodctl remove pod $RUNPOD_POD_ID) &`, so the pod deletes itself even if this box
 # dies. The first thing `up` checks on the pod is that runpodctl sees its own pod; if not, the pod is
-# deleted at once. The box also arms an `at` job for the same minute, and the watchdog stops it at MAX_MIN.
+# deleted at once (2026-12-06: "sees" = key, pod id and runpodctl present; the pod key may not read pods). The box also arms an `at` job for the same minute, and the watchdog stops it at MAX_MIN.
 set -Eeuo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -146,7 +146,11 @@ if kill:
     # the kill timer is the first thing the pod runs, before sshd and before any model (OPEN-SEAT-1)
     body["dockerStartCmd"] = ["bash", "-c",
         f"(sleep {int(kill) * 60}; runpodctl remove pod $RUNPOD_POD_ID) >/selfkill.log 2>&1 & "
-        "(runpodctl get pod $RUNPOD_POD_ID 2>&1 | grep -q $RUNPOD_POD_ID && echo ok || echo no) >/selfkill.status 2>&1; "
+        # the pod's own RUNPOD_API_KEY may delete its pod but gets "Unauthorized" on `runpodctl get pod` (measured
+        # 2026-12-06: test pod e0kfovlhg8k48v removed itself 80 s after start), so the check asks what the kill needs
+        "(for i in 1 2 3 4 5 6; do runpodctl version >/dev/null 2>&1 && break; sleep 2; done; "
+        "[ -n \"${RUNPOD_API_KEY:-}\" ] && [ -n \"${RUNPOD_POD_ID:-}\" ] && runpodctl version >/dev/null 2>&1 "
+        "&& echo ok || echo no) >/selfkill.status 2>&1; "
         "exec /start.sh"]
 print(json.dumps(body))
 PY
@@ -195,8 +199,8 @@ EOF
 
   if [ -n "$KILL_MIN" ]; then
     local sk; sk=$(ssh_to "$p" 'for i in $(seq 1 20); do [ -s /selfkill.status ] && break; sleep 3; done; cat /selfkill.status 2>/dev/null' || true)
-    [ "$sk" = ok ] || { say "$p: runpodctl on the pod cannot see its own pod (${sk:-no answer}); the self-kill cannot arm"; false; }
-    say "$p: self-kill armed on the pod (runpodctl sees $pod)"
+    [ "$sk" = ok ] || { say "$p: the pod has no runpodctl, key or pod id (${sk:-no answer}); the self-kill cannot arm"; false; }
+    say "$p: self-kill armed on the pod (runpodctl, key and id present on $pod)"
   fi
   local remote=11434
   if [ "$ENGINE" = vllm ]; then

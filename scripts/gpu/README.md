@@ -38,7 +38,7 @@ Four profiles, split by trust rather than by topic (`profiles/*.env`):
 
 The `seat` profile (2026-11-29) adds two things any profile may use:
 - `ENGINE=vllm`: vLLM instead of Ollama, on the pod's loopback, with a random API key per sitting in `~/.local/state/gpu/seat.key`; `up` prints the `CC_LOCAL_*` lines.
-- `KILL_MIN`: the kill timer inside the create call. The pod's start command begins with `(sleep KILL_MIN*60; runpodctl remove pod $RUNPOD_POD_ID) &`, so the pod deletes itself even if the box dies; `up` first checks that runpodctl on the pod sees its own pod and gives the pod back if not; the box arms an `at` job for the same minute; the watchdog stops it at `MAX_MIN`.
+- `KILL_MIN`: the kill timer inside the create call. The pod's start command begins with `(sleep KILL_MIN*60; runpodctl remove pod $RUNPOD_POD_ID) &`, so the pod deletes itself even if the box dies; `up` first checks that the pod has runpodctl, its RUNPOD_API_KEY and RUNPOD_POD_ID and gives the pod back if not (2026-12-06: the pod key may delete its pod but not read it, so `runpodctl get pod` always failed); the box arms an `at` job for the same minute; the watchdog stops it at `MAX_MIN`.
 
 `rest.runpod.io` did not resolve from the brain box on 2026-11-29; gpu.sh then talks GraphQL (`rp_gql.py`, the path the GATE-1b and EVALS-DAY-2 pods used). `GPU_API=rest|graphql` forces one.
 
