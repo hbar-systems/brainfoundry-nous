@@ -6307,6 +6307,26 @@ def _dashboard_view() -> dict:
     return cc_dashboard.view(WORLD_DIR or None, threads, JOBS.list(200))
 
 
+# SLOW-1 (2026-12-06, hbar: "this is too slow. unacceptable"): cc_systems.board costs about 1.6 s of CPU on his
+# brain (measured, 200 jobs) and every open /systems or wall tab asks for it every 3 to 4 seconds, so one tab held
+# half a core and, under the interpreter lock, every send and stream waited behind it. One build per
+# SYSTEMS_BOARD_TTL seconds, shared by all polls; a copy is handed out because the view writes into the tiles.
+SYSTEMS_BOARD_TTL = 8
+_SYSTEMS_BOARD: list = [0.0, None, None]   # built at, the board, the static board it was built from
+_SYSTEMS_BOARD_LOCK = threading.Lock()
+
+
+def _systems_board_cached(static) -> dict:
+    import copy
+    with _SYSTEMS_BOARD_LOCK:   # one builder; the polls that arrive meanwhile wait for it and take its result
+        if _SYSTEMS_BOARD[1] is None or _SYSTEMS_BOARD[2] is not static \
+                or time.time() - _SYSTEMS_BOARD[0] >= SYSTEMS_BOARD_TTL:
+            _SYSTEMS_BOARD[1] = cc_systems.board(WORLD_DIR or None, JOBS.list(SYSTEMS_JOBS_SEEN),
+                                                 SYSTEMS_THREADS.threads(), static=static)
+            _SYSTEMS_BOARD[0], _SYSTEMS_BOARD[2] = time.time(), static
+        return copy.deepcopy(_SYSTEMS_BOARD[1])
+
+
 def _systems_view(depth: str | None = None, slim: bool = False) -> dict:
     """GET /cc/systems[?depth=<system>]: the tiles; with depth, that one tile also carries its thread's last tree."""
     try:
@@ -6316,7 +6336,7 @@ def _systems_view(depth: str | None = None, slim: bool = False) -> dict:
     # BOARD-4: the owner's static board (scripts/board.py in the world writes out/board/board.json every 10 minutes)
     # is the tiles' data when it is there; jobs stay live from this bridge's own list (enough of it for "done today")
     static = cc_systems.load_static(SYSTEMS_BOARD, _SYSTEMS_STATIC)
-    d = cc_systems.board(WORLD_DIR or None, JOBS.list(SYSTEMS_JOBS_SEEN), SYSTEMS_THREADS.threads(), static=static)
+    d = _systems_board_cached(static)
     d["world"] = bool(WORLD_DIR)
     rows = {x.get("brain"): x for x in _threads_load() if isinstance(x, dict) and x.get("brain")}
     for t in d["tiles"]:
@@ -7533,6 +7553,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802
         # Tide (AUTO-UPDATE-1): a person's POST is his touch, an upload is counted while it comes in
         route = self._route()
+        _SYSTEMS_BOARD[0] = 0.0   # SLOW-1: anything written may change the tiles; the next poll builds them anew
         if cc_tide.touch_route(route) and not self._foreign_page() and self._operator_ok():
             TIDE.touch()
         up = cc_tide.upload_route(route)
