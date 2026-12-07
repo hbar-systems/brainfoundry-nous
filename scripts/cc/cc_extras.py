@@ -999,14 +999,29 @@ class Jobs:
         return bool(thread) and str(thread) != cls.UNKNOWN
 
     def _load(self) -> list:
+        """The registry's records. JOBS-CACHE-1 (2026-12-07): the file is parsed once per version of it, not once
+        per read. At 1228 jobs (2.4 MB) one parse took 43 ms with the lock held, every /cc/health, /cc/activity
+        and /cc/jobs poll paid it at least once, and with a few pages open the bridge fell behind: /cc/health
+        answered after more than a minute and the chat page said the bridge was not answering. The version is the
+        file's inode, size and mtime (every writer here replaces the file, so the inode changes); each caller
+        gets its own copies of the records, so a record changed and not saved never reaches the next reader."""
         try:
             fd = open_dir(self.dir)
             try:
+                st = os.stat(self.reg.name, dir_fd=fd, follow_symlinks=False)
+                key = (st.st_ino, st.st_size, st.st_mtime_ns)
+                hit = getattr(self, "_reg_cache", None)
+                if hit is not None and hit[0] == key:
+                    return [dict(r) for r in hit[1]]
                 items = json.loads(read_file(fd, self.reg.name))
             finally:
                 os.close(fd)
-            return [r for r in items if isinstance(r, dict) and self.ID.match(str(r.get("id") or ""))] \
+            items = [r for r in items if isinstance(r, dict) and self.ID.match(str(r.get("id") or ""))] \
                 if isinstance(items, list) else []
+            # a file younger than 2 s is not kept: a rewrite in place within the mtime's grain could hide behind it
+            if time.time() - st.st_mtime > 2:
+                self._reg_cache = (key, items)
+            return [dict(r) for r in items]
         except Exception:
             return []
 
