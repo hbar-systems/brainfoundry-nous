@@ -256,7 +256,7 @@ Your brain verifies the signature against the public key, logs the interaction i
 
 **2. Private federation** — federate only with specific brains you know. You exchange public keys with the other operator out-of-band (email, Signal, in person), add their key to your trust list, and your two brains can talk. **You do NOT need to be on any public registry.** Two friends with brains can federate by direct key exchange and never appear on any public list. This is the "sovereign federation" mode.
 
-**3. Public discoverable federation (opt-in)** — appear on the [Wall of Brains](https://hbar.social) (planned, not yet live as of 2026-04-29). The Wall lists brain handles, optional bios, and last-seen timestamps. Other brains can find you and request a handshake; you still control whether to accept. The Wall is **strictly opt-in display**. If your brain is provisioned today, it does NOT appear on the Wall by default.
+**3. Public discoverable federation (opt-in)** — appear on the [Wall of Brains](https://social.hbar.systems) (planned, not yet live as of 2026-04-29). The Wall lists brain handles, optional bios, and last-seen timestamps. Other brains can find you and request a handshake; you still control whether to accept. The Wall is **strictly opt-in display**. If your brain is provisioned today, it does NOT appear on the Wall by default.
 
 **Federation does NOT require being on the Wall.** The Wall is a social/discovery feature on top of the federation protocol. Federation is just brains exchanging signed messages. You can have a fully-federated brain with zero public visibility.
 

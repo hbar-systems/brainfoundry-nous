@@ -122,7 +122,7 @@ def main() -> int:
     ap.add_argument("--in-reply-to", default=None)
     ap.add_argument("--handle", default=None, help="override brain_handle (default $BRAIN_ID)")
     ap.add_argument("--relay-url", default=os.getenv("HBAR_SOCIAL_RELAY_URL",
-                                                     "https://hbar.social/v1/relay/post"))
+                                                     "https://social.hbar.systems/v1/relay/post"))
     ap.add_argument("--dry-run", action="store_true",
                     help="print canonical bytes + signature, do NOT POST")
     args = ap.parse_args()

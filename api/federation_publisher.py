@@ -35,7 +35,7 @@ router = APIRouter(prefix="/v1/federation/social", tags=["federation-social"])
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
-RELAY_URL = os.getenv("HBAR_SOCIAL_RELAY_URL", "https://hbar.social/v1/relay/post")
+RELAY_URL = os.getenv("HBAR_SOCIAL_RELAY_URL", "https://social.hbar.systems/v1/relay/post")
 PROTOCOL_VERSION = "0.5"
 VALID_POST_TYPES = {
     "text", "fivefield", "thought_drop", "project_announcement", "brain_summary",
