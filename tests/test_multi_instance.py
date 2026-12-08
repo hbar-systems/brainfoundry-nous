@@ -141,7 +141,8 @@ def _run_stubbed(tmp_path, script: str, **env) -> tuple[Path, str]:
 
 
 def test_install_defaults_are_today(tmp_path):
-    root, out = _run_stubbed(tmp_path, "install.sh", BRIDGE_USER="cc")
+    # TERM_SOCKET pinned: install.sh otherwise reads the HOST's claude-tab unit, which is on the socket since 2026-12-08
+    root, out = _run_stubbed(tmp_path, "install.sh", BRIDGE_USER="cc", TERM_SOCKET="0")
     units = sorted(p.name for p in (root / "etc" / "systemd" / "system").iterdir())
     assert units == ["cc-bridge-watch.path", "cc-bridge-watch.service", "cc-bridge.service", "cc-install-watch.path",
                      "cc-install-watch.service", "claude-tab.service"]
