@@ -103,6 +103,28 @@ def test_bridge_view_pages_and_save(monkeypatch, tmp_path):
     assert pane == {"route": "/layout?step=surfaces", "title": "Ways of working"} and clean == "Pick here."
 
 
+def test_bridge_ink_page(monkeypatch, tmp_path):
+    # INK-DOOR-1 (2026-12-09): the writing page is named in the owner's env and only as a /cc/page/ route
+    m = _load(monkeypatch, tmp_path, with_key=False)
+    monkeypatch.setenv("CC_PAGE_DECISIONS", str(tmp_path / "nowhere.html"))
+    monkeypatch.setattr(m, "TAPE", m.cc_tape.Tape(tmp_path / "no tape"))
+    monkeypatch.delenv("CC_PAGE_INK", raising=False)
+    assert "ink" not in m._surface_pages()
+    for ok in ("/cc/page/rooms/ink-paper/", "/cc/page/ink/", " /cc/page/rooms/ink-paper/ "):
+        monkeypatch.setenv("CC_PAGE_INK", ok)
+        assert m._surface_pages() == {"ink": ok.strip()}, ok
+        assert m._layout_api("GET", "/layout", None, {})[1]["pages"]["ink"] == ok.strip()
+    for bad in ("", "/cc/page/rooms/ink-paper", "/cc/page/../x/", "https://evil.example/cc/page/x/",
+                "/cc/page/a/b/c/", "/cc/files/raw/home/x.html", "/cc/page/Rooms/", "/cc/page/x/?a=1", "/cc/page/x y/"):
+        monkeypatch.setenv("CC_PAGE_INK", bad)
+        assert "ink" not in m._surface_pages(), bad
+    # the reasoner may answer "open ink" with the page as a pane
+    clean, pane = m._extract_pane("Here. <pane>/cc/page/rooms/ink-paper/</pane>")
+    assert pane == {"route": "/cc/page/rooms/ink-paper/", "title": "ink-paper"} and clean == "Here."
+    for bad in ("/cc/page/../etc/", "/cc/page/x", "/cc/page/x/y/z/", "/cc/pages/x/"):
+        assert m._extract_pane(f"no <pane>{bad}</pane>")[1] is None, bad
+
+
 # ---- the home rendering: the page glue (ui/lib/layout.js) and the console page that uses it ----
 
 def _home(layout, pages):
@@ -141,6 +163,26 @@ def test_home_second_pick_and_missing_pages():
     # an unknown id from an old file is ignored, the conversation stays
     out = _home({"surfaces": ["nope"]}, PAGES)
     assert out["on"]["chat"] and out["buttons"] == []
+
+
+def _ink(layout, pages):
+    return _node_json("const l=require('./layout.js');console.log(JSON.stringify(l.inkButton(%s,%s)))"
+                      % (json.dumps(layout), json.dumps(pages)))
+
+
+def test_ink_button_beside_thoughts():
+    ink = {**PAGES, "ink": "/cc/page/rooms/ink-paper/"}
+    want = {"id": "ink", "label": "ink", "route": "/cc/page/rooms/ink-paper/"}
+    assert _ink(None, ink) == want and _ink(L.DEFAULT, ink) == want
+    assert _ink(None, PAGES) is None and _ink(None, {}) is None and _ink(None, None) is None     # no page named
+    assert _ink(L.from_answers({"surfaces": ["systems"]}), ink) is None                           # thoughts off
+    assert _ink(None, {"ink": "https://evil.example/"}) is None and _ink(None, {"ink": "/cc/page/x"}) is None
+    # the header row stays as it was: ink is not one of its buttons
+    assert [b["id"] for b in _home(None, ink)["buttons"]] == ["decisions", "systems", "wall", "talkthrough"]
+    src = (ROOT / "ui" / "pages" / "cc.js").read_text()
+    i, j = src.index("'thoughts: on' : 'just thoughts'"), src.index("inkButton(layoutBase, surfacePages)")
+    assert 0 < j - i < 400 and "togglePaneRoute(ink.route, ink.label)" in src
+    assert "b.route.startsWith('/cc/page/')" in src
 
 
 def test_console_page_gates_each_surface():

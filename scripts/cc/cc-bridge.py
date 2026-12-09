@@ -377,6 +377,8 @@ PANE_ROUTES = {
 }
 _PANE = re.compile(r"<pane>\s*([^<\s]+)\s*</pane>")
 _APP_ROUTE = re.compile(r"^/apps/[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$")
+# an owner page served by cc_extras.Pages (/cc/page/<name>/ or /cc/page/<name>/<sub>/), framed same-origin (INK-DOOR-1, 2026-12-09)
+_PAGE_ROUTE = re.compile(r"/cc/page/[a-z][a-z0-9-]{0,31}/(?:[a-z][a-z0-9-]{0,31}/)?")
 
 
 def _extract_pane(reply: str):
@@ -392,6 +394,8 @@ def _extract_pane(reply: str):
         return clean, {"route": route, "title": PANE_ROUTES[route]}
     if _APP_ROUTE.match(route):
         return clean, {"route": route, "title": route.rsplit("/", 1)[-1]}
+    if _PAGE_ROUTE.fullmatch(route):
+        return clean, {"route": route, "title": route.rstrip("/").rsplit("/", 1)[-1]}
     return clean, None
 
 
@@ -5894,6 +5898,11 @@ def _surface_pages() -> dict:
     # the memo tape is the console's own page since TAPE-2 (2026-11-14): /tape, when this brain keeps a tape
     if TAPE.present():
         out["tape"] = "/tape"
+    # the brain's writing page (INK-DOOR-1, 2026-12-09): one owner page under /cc/page/, named in the owner's env
+    # (never in the template). The chat bar shows "ink" beside "just thoughts" and opens it beside the conversation.
+    ink = os.environ.get("CC_PAGE_INK", "").strip()
+    if _PAGE_ROUTE.fullmatch(ink):
+        out["ink"] = ink
     return out
 
 

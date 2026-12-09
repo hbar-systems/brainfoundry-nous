@@ -5,7 +5,7 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { splitPaths, isImagePath, isMdPath, rawUrl, hrefToPath, rawHrefToMdPath, splitAttached, remarkPathLinks, remarkTidyLinks, folderMarks, baseAt, codeTarget } from '../lib/pathlinks'
 import { locate, positionOf } from '../lib/spanpick'
-import { localPlan, capture, stamp, urgentLines, surfaceOn, homeButtons } from '../lib/layout'
+import { localPlan, capture, stamp, urgentLines, surfaceOn, homeButtons, inkButton } from '../lib/layout'
 import { words, stepLabel, stepSub } from '../lib/consoleText'
 import { jobsUrl, splitFinished, stripItems, stripLabel, dismissAction } from '../lib/jobs'
 import { merge as logMerge, whenOf as logWhen, addLive as logAddLive, answerAll as logAnswerAll } from '../lib/cardlog'
@@ -3930,7 +3930,7 @@ function CC() {
             {!paneMode && !hidden.tools && surfaceOn(layoutBase, 'terminal') && <Btn small accent={termOpen} onClick={toggleTerminal} title={termOpen ? 'Put the terminal away (Ctrl+`)' : 'A shell on your box, beside the conversation (Ctrl+`)'}>terminal</Btn>}
             {!hidden.nav && <>
             {/* the ways of working the layout picked for the home (SURFACES-PICK-1, 2026-11-13); unpicked ones keep their address */}
-            {!paneMode && homeButtons(layoutBase, surfacePages).map(b => b.route.startsWith('/cc/files/raw/')
+            {!paneMode && homeButtons(layoutBase, surfacePages).map(b => b.route.startsWith('/cc/files/raw/') || b.route.startsWith('/cc/page/')
               ? <Btn key={b.id} small accent={!!(pane && pane.route === b.route)} onClick={() => togglePaneRoute(b.route, b.label)} title={b.label + ', beside the conversation'}>{b.label}</Btn>
               : <Btn key={b.id} small onClick={() => { window.location.href = b.route }} title={b.label}>{b.label}</Btn>)}
             {(surfaceOn(layoutBase, 'sidepane') || paneMode) && (threads.length > 0 || archivedCount > 0) && <Btn small accent={!!(pane && pane.route === '#threads') || showThreads} onClick={() => openThreads(true)} title="Earlier conversations the brain remembers, beside this one; press one to switch">threads</Btn>}
@@ -4211,6 +4211,8 @@ function CC() {
             <Btn small onClick={() => send(PANEL.where)} disabled={active} title="This thread's last state in five lines">where were we?</Btn>
             <Btn small onClick={() => send(PANEL.decide)} disabled={active} title="The open tracks with a probability each, and one recommendation">help decide</Btn>
             {(thoughts || surfaceOn(layoutBase, 'thoughts')) && <Btn small accent={thoughts} onClick={() => slash(thoughts ? '/thoughts off' : '/thoughts on')} title="Speak, type or attach; filed to the memo tape, not acted on">{thoughts ? 'thoughts: on' : 'just thoughts'}</Btn>}
+            {/* the writing page beside it, opened beside the conversation (INK-DOOR-1, 2026-12-09) */}
+            {(() => { const ink = inkButton(layoutBase, surfacePages); return ink && <Btn small accent={!!(pane && pane.route === ink.route)} onClick={() => togglePaneRoute(ink.route, ink.label)} title="Your writing page, beside the conversation">{ink.label}</Btn> })()}
           </div>
         )}
         {/* The composer wraps on a phone (360 px): the textarea takes the first row, the buttons the next. */}

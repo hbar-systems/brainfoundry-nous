@@ -125,4 +125,12 @@ function homeButtons(layout, pages) {
   return out
 }
 
-module.exports = { localPlan, capture, applyStyle, clearStyle, stamp, urgentLines, surfaceOn, homeButtons, PANEL_KEYS, COLUMN_PX, SURFACE_KEYS }
+// The writing page beside "just thoughts" (INK-DOOR-1, 2026-12-09): when the thoughts surface is on and the brain
+// names one (GET /cc/layout pages.ink, an owner page under /cc/page/), the chat bar shows "ink"; it opens as a pane.
+function inkButton(layout, pages) {
+  const ink = pages && pages.ink
+  if (!surfaceOn(layout, 'thoughts') || typeof ink !== 'string' || !/^\/cc\/page\/[a-z][a-z0-9-]{0,31}\/(?:[a-z][a-z0-9-]{0,31}\/)?$/.test(ink)) return null
+  return { id: 'ink', label: 'ink', route: ink }
+}
+
+module.exports = { localPlan, capture, applyStyle, clearStyle, stamp, urgentLines, surfaceOn, homeButtons, inkButton, PANEL_KEYS, COLUMN_PX, SURFACE_KEYS }
