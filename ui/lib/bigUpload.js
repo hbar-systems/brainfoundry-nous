@@ -8,6 +8,7 @@
 // Plain fetch with Blob slices: works in Safari on iPhone and in Firefox.
 
 export const SMALL_MAX = 50 * 1024 * 1024
+export const BATCH_MAX = SMALL_MAX - 1024 * 1024    // one /cc/upload request's files, with room for its headers
 const GIVE_UP_MS = 15 * 60 * 1000          // no progress for this long: stop, say so; dropping it again resumes
 
 export function fmtMB(n) {
@@ -96,10 +97,20 @@ export async function uploadBig(file, onProgress) {
 // Resolves {ok:true, files:[{name, path, size, sha256?}]} or {ok:false, error}.
 export async function uploadFiles(files, onProgress) {
   const list = Array.from(files || [])
-  const small = list.filter(f => f.size <= SMALL_MAX), big = list.filter(f => f.size > SMALL_MAX)
+  // UPLOAD-BATCH-1 (2026-12-09, hbar: three WAVs refused right after a 1.5 GB video went through): the bridge
+  // caps one /cc/upload request at SMALL_MAX in total, so small files are packed into requests that each stay
+  // under BATCH_MAX (room for the multipart headers); a file too near the cap on its own goes in pieces.
+  const small = list.filter(f => f.size <= BATCH_MAX), big = list.filter(f => f.size > BATCH_MAX)
+  const batches = []
+  let cur = [], curSize = 0
+  for (const f of small) {
+    if (cur.length && curSize + f.size > BATCH_MAX) { batches.push(cur); cur = []; curSize = 0 }
+    cur.push(f); curSize += f.size
+  }
+  if (cur.length) batches.push(cur)
   const saved = []
-  if (small.length) {
-    const fd = new FormData(); small.forEach(f => fd.append('file', f, f.name))
+  for (const batch of batches) {
+    const fd = new FormData(); batch.forEach(f => fd.append('file', f, f.name))
     // UPLOAD-502-1: a proxy hiccup (502, 503, 504) or a dropped connection is tried again, up to three times; the
     // bridge answers an identical upload within 60 s as a duplicate, so a retry never saves the file twice
     let last = ''
