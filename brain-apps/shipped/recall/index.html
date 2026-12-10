@@ -1,0 +1,103 @@
+<!doctype html>
+<!-- Recall (kit): guess a figure first, then see it with its source. General copy of a 2026-11-11 recall page,
+     stripped for any member (SOCIO-KIT-1, 2026-12-10): no names, no marks, English and Russian, the console skin.
+     Everything stays in this app's own store (localStorage, kept by the host per app); "Save a copy" downloads it. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Recall</title>
+<style>
+:root{--bg:#000;--ink:#EBEBE6;--dim:#8a8a85;--faint:#3a3a38;--line:#222220;--ok:#9fc7a0;--mid:#c9c3a0;--bad:#c79f9f}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Inter Tight",Inter,system-ui,sans-serif;font-weight:300;line-height:1.45}
+.mono,.cap,button,.chip{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.cap{font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+main{max-width:760px;margin:0 auto;padding:28px 20px 60px}
+header{display:flex;align-items:baseline;gap:14px;margin-bottom:6px}
+header .h{font-size:30px;font-family:serif}
+h1{font-weight:300;font-size:28px;margin:0}
+.sub{color:var(--dim);font-size:15px;margin:0 0 22px}
+nav{display:flex;gap:8px;margin-bottom:26px;flex-wrap:wrap}
+button{background:transparent;color:var(--ink);border:1px solid var(--faint);border-radius:2px;padding:9px 14px;font-size:12px;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+button:hover{border-color:var(--ink)}
+button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.ghost{border-color:transparent;color:var(--dim);padding-left:0}
+button:disabled{opacity:.35;cursor:default}
+.card{border:1px solid var(--line);padding:22px 20px;margin-bottom:18px}
+.q{font-size:22px;line-height:1.4;margin:10px 0 18px}
+.q .blank{display:inline-block;min-width:64px;border-bottom:1px solid var(--ink);text-align:center;color:var(--dim)}
+.q .fig{border-bottom:1px solid var(--ok);padding:0 4px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+input.t,textarea{background:#0b0b0a;color:var(--ink);border:1px solid var(--faint);border-radius:2px;font:inherit;font-size:18px;padding:10px 12px;outline:none}
+input.t:focus,textarea:focus{border-color:var(--ink)}
+input.t.num{width:170px;font-family:"IBM Plex Mono",monospace}
+input.t.wide{width:100%;font-size:16px}
+textarea{width:100%;min-height:170px;font-size:15px;resize:vertical}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--faint);padding:6px 10px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);cursor:pointer;user-select:none}
+.chip.on{color:var(--bg);background:var(--ink);border-color:var(--ink)}
+.reveal{border-top:1px solid var(--line);margin-top:18px;padding-top:16px}
+.big{font-size:40px;font-family:"IBM Plex Mono",monospace;font-weight:300}
+.verdict{font-size:12px;letter-spacing:.14em;text-transform:uppercase;font-family:"IBM Plex Mono",monospace}
+.v-ok{color:var(--ok)}.v-mid{color:var(--mid)}.v-bad{color:var(--bad)}
+.src{font-size:13px;color:var(--dim);font-family:"IBM Plex Mono",monospace;margin-top:8px}
+.kv{display:grid;grid-template-columns:1fr auto auto auto;gap:6px 18px;font-size:15px}
+.kv .cap{padding-bottom:4px;border-bottom:1px solid var(--line)}
+.bar{height:3px;background:var(--line);margin-top:4px}.bar i{display:block;height:3px;background:var(--ink)}
+.note{color:var(--dim);font-size:14px}
+.list{font-size:14px}
+.list div{padding:8px 0;border-bottom:1px solid var(--line);display:flex;gap:12px}
+.list .n{font-family:"IBM Plex Mono",monospace;min-width:70px;text-align:right}
+.hidden{display:none}
+.msg{font-size:14px;color:var(--ok);min-height:20px;margin-top:10px}
+@media (max-width:520px){main{padding:20px 14px 50px}.q{font-size:19px}.big{font-size:32px}.kv{grid-template-columns:1fr auto auto;}.kv .opt{display:none}}
+
+.lang{margin-left:auto;display:flex;gap:6px}
+</style>
+</head>
+<body>
+<main>
+<header><h1 id="h1"></h1><div class="lang chips" id="lang"></div></header>
+<p class="sub" id="sub"></p>
+<nav>
+  <button data-tab="play" class="on" id="t_play"></button>
+  <button data-tab="add" id="t_add"></button>
+  <button data-tab="score" id="t_score"></button>
+</nav>
+
+<section id="play"></section>
+
+<section id="add" class="hidden">
+  <div class="card">
+    <div class="cap" id="l_topic"></div>
+    <div class="chips" id="topicChips" style="margin:10px 0"></div>
+    <input class="t wide" id="topic">
+    <div class="cap" style="margin-top:18px" id="l_figs"></div>
+    <p class="note" id="l_how"></p>
+    <textarea id="paste"></textarea>
+    <div class="cap" style="margin-top:14px" id="l_src"></div>
+    <input class="t wide" id="source">
+    <div class="row" style="margin-top:16px">
+      <button id="addBtn"></button>
+      <button id="fileBtn"></button>
+      <input type="file" id="file" accept=".txt,.md,.csv,.tsv" class="hidden">
+    </div>
+    <div class="msg" id="addMsg"></div>
+  </div>
+  <div class="card">
+    <div class="cap" id="l_all"></div>
+    <div class="list" id="allList" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:14px">
+      <button class="ghost" id="exportBtn"></button>
+      <button class="ghost" id="clearBtn"></button>
+    </div>
+  </div>
+</section>
+
+<section id="score" class="hidden"></section>
+</main>
+
+<script src="./recall.js"></script>
+</body>
+</html>

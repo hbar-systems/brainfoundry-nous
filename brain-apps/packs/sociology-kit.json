@@ -1,0 +1,46 @@
+{
+  "dialect": "brain-apps-pack/v1",
+  "name": "sociology-kit",
+  "version": "0.1.0",
+  "description": "Workshop kit (SOCIO-KIT-1, 2026-12-10): Science (five-field experiments, sociology templates, publishing off until the member turns it on), Recall (guess-then-source figures) and Learn with sociology and statistics. Tilt slot (field, links, corpus folder) is empty: kit/tilt.json on the member's desk, see brain-apps/shipped/science-kit/README.md.",
+  "requires": [
+    "base"
+  ],
+  "apps": [
+    {
+      "id": "science-kit",
+      "shipped": "science-kit"
+    },
+    {
+      "id": "recall",
+      "shipped": "recall"
+    },
+    {
+      "id": "learn",
+      "shipped": "learn"
+    }
+  ],
+  "tools": [],
+  "md": [],
+  "compute": null,
+  "host": {
+    "needs": [],
+    "steps": [
+      {
+        "id": "sociology",
+        "run": "scripts/learn-subject.sh {member} sociology {mode}",
+        "purpose": "adds sociology to the subjects the Learn app shows {member} (out/learn/subjects.json)"
+      },
+      {
+        "id": "statistics",
+        "run": "scripts/learn-subject.sh {member} statistics {mode}",
+        "purpose": "adds statistics to the subjects the Learn app shows {member} (out/learn/subjects.json)"
+      },
+      {
+        "id": "tilt",
+        "run": "scripts/kit-tilt.sh {member} {mode}",
+        "purpose": "puts the empty tilt slot kit/tilt.json on {member}'s desk (out/kit/tilt.json), never over an existing one"
+      }
+    ]
+  }
+}

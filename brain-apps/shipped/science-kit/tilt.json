@@ -1,0 +1,6 @@
+{
+  "_doc": "The tilt slot: the part of this kit that belongs to one person. Left empty in the kit. Fill it on the member's own Files desk as kit/tilt.json (same keys); the app reads that file and it wins over this one. field: their discipline in a few words. links: their public pages (shown, never fetched by the app). corpus_folder: the Knowledge folder that holds their own work, once they say yes to adding it.",
+  "field": "",
+  "links": [],
+  "corpus_folder": ""
+}
