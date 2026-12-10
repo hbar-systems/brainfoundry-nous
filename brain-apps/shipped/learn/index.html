@@ -76,11 +76,17 @@
     })
   }
   function skin(t) {
+    // The host sends the console skin as CSS custom properties ({ tokens: { '--bg', '--text', '--muted', ... } },
+    // ui/pages/apps/[id].js readTheme); the bare names are kept for older hosts. Fixed 2026-12-10 (SOCIO-KIT-1).
     var k = (t && t.tokens) || {}, r = document.documentElement.style
-    if (k.bg) r.setProperty('--bg', k.bg)
-    if (k.ink || k.fg) r.setProperty('--ink', k.ink || k.fg)
-    if (k.dim || k.muted) r.setProperty('--dim', k.dim || k.muted)
-    if (k.line || k.border) r.setProperty('--line', k.line || k.border)
+    var g = function () { for (var i = 0; i < arguments.length; i++) if (k[arguments[i]]) return k[arguments[i]]; return '' }
+    var bg = g('--bg', 'bg'), ink = g('--text', 'ink', 'fg'), dim = g('--muted', '--text-dim', 'dim', 'muted'), line = g('--border', 'line', 'border'), card = g('--surface')
+    if (bg) r.setProperty('--bg', bg)
+    if (ink) { r.setProperty('--ink', ink); r.setProperty('--acc', ink) }
+    if (dim) r.setProperty('--dim', dim)
+    if (line) r.setProperty('--line', line)
+    if (card) r.setProperty('--card', card)
+    if (k['--font-body']) document.body.style.fontFamily = k['--font-body']
   }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] }) }
   function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem('learn:' + k) || 'null'); localStorage.setItem('learn:' + k, JSON.stringify(v)) } catch (_) { return null } }
