@@ -3933,6 +3933,8 @@ function CC() {
             {!paneMode && homeButtons(layoutBase, surfacePages).map(b => b.route.startsWith('/cc/files/raw/')
               ? <Btn key={b.id} small accent={!!(pane && pane.route === b.route)} onClick={() => togglePaneRoute(b.route, b.label)} title={b.label + ', beside the conversation'}>{b.label}</Btn>
               : <Btn key={b.id} small onClick={() => { window.location.href = b.route }} title={b.label}>{b.label}</Btn>)}
+            {/* INK-BUTTON-1 (2026-12-15, hbar: "I want to access this ink easier ... some button that just easily goes to it") */}
+            {!paneMode && <Btn small onClick={() => { window.location.href = '/cc/page/rooms/ink-paper/' }} title="The ink paper: write, the paper answers, each idea goes to its system">ink</Btn>}
             {(surfaceOn(layoutBase, 'sidepane') || paneMode) && (threads.length > 0 || archivedCount > 0) && <Btn small accent={!!(pane && pane.route === '#threads') || showThreads} onClick={() => openThreads(true)} title="Earlier conversations the brain remembers, beside this one; press one to switch">threads</Btn>}
             <Btn small onClick={fresh} title={busy ? 'Start another conversation; this one keeps answering' : 'Start a new conversation'}>new thread</Btn>
             {!paneMode && !hidden.sidebyside && <Btn small onClick={() => { window.location.href = '/panes?from=' + encodeURIComponent(cur && !String(cur).startsWith('new:') ? cur : 'new') }} title="This conversation beside a new one, like terminal windows">side by side</Btn>}
