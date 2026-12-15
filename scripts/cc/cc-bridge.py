@@ -78,6 +78,9 @@ Endpoints (JSON):
   GET  /cc/listen         {ok, stations:[{id,name,kind,count,note?,first?}], from|why}: /listen, the owner's listening played back (LISTEN-1, cc_listen.py)
   GET  /cc/listen/station?id=<pl:..|likes|own|mix>  {ok,id,name,kind,items:[{k:yt,id,title,artist,dur?}|{k:file,n,...}]}
   GET  /cc/listen/file?n=<id>  an own track named in own.tsv (byte ranges)   POST /cc/listen/event {event,station,kind,item,...} -> one row in the play log
+  GET  /cc/live/state     the Live set open on the owner's Mac, trimmed, plus the switcher's sets (LIVE-SURFACE-1, cc_live.py)
+  POST /cc/live/do {actions}  mixer and parameter writes from a press on a room page (no transport, launches or builds)
+  POST /cc/live/open {id}  a registered set opens in Live (background; progress in /cc/live/state)   POST /cc/live/answer {button}
   POST /cc/login/start    {"method": "claudeai"|"console"} -> {"ok","phase"}
   GET  /cc/login/state    {"phase","url","tail","loggedIn"}   phase: idle|starting|url|code_sent|done|error
   POST /cc/login/code     {"code"} -> {"ok"}
@@ -604,6 +607,7 @@ import cc_library  # noqa: E402   the private library guard on the release doors
 import cc_take  # noqa: E402    /take: record, demo, ask (DEMO-1, 2026-11-25)
 import cc_steward  # noqa: E402   the setup period's console side (STEWARD-1, 2026-11-27)
 import cc_find  # noqa: E402    /take: the orfeo library search under the voice (DEMO-2, 2026-11-25)
+import cc_live  # noqa: E402   the Live door for room pages: state, mixer writes, set open (LIVE-SURFACE-1)
 import cc_music  # noqa: E402   the music door: Treblo with the bridge's key, a card per paid run (MUSIC-DOOR-1)
 import cc_listening  # noqa: E402   "Bring your listening": YouTube likes and playlists into this brain (YT-2, 2026-11-23)
 import cc_guard  # noqa: E402
@@ -3164,6 +3168,11 @@ def _music_door(ask=None):
     return cc_music.Door(OUT_DIR, STATE_DIR, MUSIC_STYLE, ask or _box_ask_inner,
                          spend=lambda what, prov, mins: SPEND.append(what, prov, eur=None, usd=None, tokens=None,
                                                                      minutes=mins, estimate=False))
+
+
+# ---- The Live door for room pages (LIVE-SURFACE-1, 2026-12-15, cc_live.py) ----
+# A room page cannot reach the Mac's loopback; the bridge forwards to the hands' SSH forward. Console only.
+LIVE = cc_live.Door(WORLD_DIR or None, STATE_DIR, lambda cmd: _as_hands(cmd))
 
 
 def _music(route: str, body: dict) -> tuple[int, dict]:
@@ -7410,6 +7419,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(*cc_systems_done.view(cc_systems_done.load(SYSTEMS_DONE), _q.get("system") or None, _q.get("n")))
         elif route == "/wall":
             self._send(200, _wall_view())
+        elif route == "/live/state":
+            self._send(*LIVE.state())
         elif route == "/surfaces":
             # a system's card (SURFACES-1): read fresh each time (a few small files), so a register edit shows at once
             _host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").split(",")[0].strip().split(":")[0]
@@ -8205,6 +8216,11 @@ class Handler(BaseHTTPRequestHandler):
                 return
             rc, out, err = _spoke_door("leave", [], None)
             self._send(200 if rc == 0 else 502, {"ok": rc == 0, "out": out, "error": err})
+            return
+        if route in ("/live/do", "/live/open", "/live/answer"):
+            # LIVE-SURFACE-1: the owner's press on a room page; the console's operator token was checked above
+            b = req if isinstance(req, dict) else {}
+            self._send(*(LIVE.do(b) if route == "/live/do" else LIVE.open(b) if route == "/live/open" else LIVE.answer(b)))
             return
         if route in ("/music/generate", "/music/balance", "/music/fetch"):
             # MUSIC-DOOR-1: the reasoner's token or the console; the key never leaves the bridge
