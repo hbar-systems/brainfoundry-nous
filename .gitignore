@@ -133,3 +133,9 @@ api/brain_persona.md
 
 # private golden sets (tests/golden/README.md)
 tests/golden/retrieval.jsonl
+
+# This instance's own configuration (EXTEND-1, 2026-12-19, docs/EXTENDING.md): never in git, except its README
+# and the worked examples
+instance/*
+!instance/README.md
+!instance/examples/

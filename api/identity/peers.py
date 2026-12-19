@@ -35,8 +35,18 @@ _DEFAULT_PEERS_PATH = Path(__file__).parent / "known_peers.toml"
 
 
 def _peers_path() -> Path:
+    """BRAIN_KNOWN_PEERS_PATH first (tests), then the instance folder's known_peers.toml (EXTEND-1, 2026-12-19:
+    an instance pins its peers there instead of bind-mounting a file over the code tree), then the file beside
+    this module (the older place; still read, so brains that mount it keep working)."""
     override = os.getenv("BRAIN_KNOWN_PEERS_PATH")
-    return Path(override) if override else _DEFAULT_PEERS_PATH
+    if override:
+        return Path(override)
+    try:
+        from api.instance import instance_file
+        inst = instance_file("known_peers.toml")
+    except Exception:
+        inst = None
+    return inst or _DEFAULT_PEERS_PATH
 
 
 def load_peers() -> List[Dict[str, Any]]:
