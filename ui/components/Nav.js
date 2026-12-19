@@ -33,7 +33,8 @@ const FALLBACK_NAV = [
 // `_apps` hub at /apps which lists them as cards; each is reachable at
 // /apps/<id> via ui/pages/apps/[id].js.
 function tabsFromApi(apiTabs) {
-  return apiTabs.map(t => ({ id: t.id, href: t.route, label: t.label }))
+  // pinned: an installed app the owner pinned in appearance (EXTEND-1, 2026-12-19); shown in every mode
+  return apiTabs.map(t => ({ id: t.id, href: t.route, label: t.label, ...(t.pinned ? { pinned: true } : {}) }))
 }
 
 // Console mode (2026-10-17, new-mind standard section 2), from the bridge's layout file. "newcomer"
@@ -44,7 +45,7 @@ function splitByMode(tabs, mode) {
   const std = mode.tiers.standard || []
   const cat = mode.tiers.catalogue || []
   return {
-    shown: tabs.filter(t => t.id === '_cc' || std.includes(t.id)),
+    shown: tabs.filter(t => t.id === '_cc' || t.pinned || std.includes(t.id)),
     more: tabs.filter(t => cat.includes(t.id)),
   }
 }
@@ -63,6 +64,7 @@ function withPeople(tabs, hasPeers) {
 function isActive(router, tab) {
   // the home (NAV-1): "/" and its second address /talk are the same conversation page
   if (tab.href === HOME_THREADS) return router.pathname === '/' || router.pathname === '/talk'
+  if (tab.pinned) return router.pathname === '/apps/[id]' && router.query && `/apps/${router.query.id}` === tab.href
   if (tab.href === '/apps') {
     // The Apps hub is "active" both at /apps (the index) and inside any
     // installed-app iframe shell at /apps/<id>.

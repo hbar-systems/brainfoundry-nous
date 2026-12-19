@@ -723,7 +723,12 @@ class Pages:
         self.out = Path(out_dir)
         env = (os.environ.get("CC_PAGES") or "").strip()
         raw = names if names is not None else ([n.strip() for n in env.split(",")] if env else PAGE_NAMES)
-        self.names = tuple(n for n in raw if PAGE_NAME_RE.fullmatch(n or ""))
+        # CC_PAGES_EXTRA (EXTEND-1, 2026-12-19): an instance adds its own working pages to the shipped list
+        # without repeating it (CC_PAGES still replaces the whole list). Same name rule, same folder rule.
+        extra = (os.environ.get("CC_PAGES_EXTRA") or "").strip() if names is None else ""
+        if extra:
+            raw = tuple(raw) + tuple(n.strip() for n in extra.split(","))
+        self.names = tuple(dict.fromkeys(n for n in raw if PAGE_NAME_RE.fullmatch(n or "")))
 
     def path(self, name: str, sub: str = "") -> Path | None:
         """The file for /cc/page/<name>[/<sub>], or None. Symlinks out of the page folder are refused."""

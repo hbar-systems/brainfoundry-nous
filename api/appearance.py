@@ -34,8 +34,12 @@ _HISTORY_CAP = 20
 
 # ── Closed schema ────────────────────────────────────────────────────────────
 # Themes are the [data-theme] palettes in ui/pages/_app.js (gold = default :root).
+# EXTEND-1 (2026-12-19): the same fourteen as scripts/cc/cc_skin.SKINS and ui/lib/skin.js SKINS; Settings offered
+# all fourteen while this set held nine, so saving dusk, ocean, rose, sage or sand answered 400.
+# tests/test_extend_points.py keeps the three lists equal.
 ALLOWED_THEMES = {
     "gold", "paper", "sapphire", "forest", "crimson", "mono", "fox", "octopus", "owl",
+    "dusk", "ocean", "rose", "sage", "sand",
 }
 # Accent palette: "default" keeps the theme's own accent; otherwise a fixed set
 # of hexes (the per-theme accents in _app.js) — a closed palette, not free input.
@@ -48,7 +52,12 @@ _MENU_TITLE_MAX = 40
 # config plane). Always rendered regardless of hiddenTabs.
 _PROTECTED_TABS = {"_settings"}
 
-ALLOWED_FIELDS = {"menuTitle", "theme", "accent", "hiddenTabs", "tabOrder"}
+# pinnedApps (EXTEND-1, 2026-12-19): installed app ids shown as tabs in the nav, in this order, after the
+# built-ins. Ids only; an id that is not installed (or is disabled) is simply not shown.
+_PINNED_MAX = 8
+_APP_ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,63}$")
+
+ALLOWED_FIELDS = {"menuTitle", "theme", "accent", "hiddenTabs", "tabOrder", "pinnedApps"}
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     "menuTitle": None,      # None -> use the brain's default brand name
@@ -56,6 +65,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "accent": "default",
     "hiddenTabs": [],
     "tabOrder": [],
+    "pinnedApps": [],
 }
 
 
@@ -135,6 +145,18 @@ def validate(patch: Dict[str, Any], *, base: Optional[Dict[str, Any]] = None) ->
     if len(set(order)) != len(order):
         raise AppearanceError("tabOrder has duplicates")
     cfg["tabOrder"] = order
+
+    # pinnedApps
+    pinned = cfg.get("pinnedApps") or []
+    if not isinstance(pinned, list) or not all(isinstance(x, str) for x in pinned):
+        raise AppearanceError("pinnedApps must be a list of app ids")
+    bad = [x for x in pinned if not _APP_ID_RE.match(x)]
+    if bad:
+        raise AppearanceError(f"bad app id(s) in pinnedApps: {bad}")
+    pinned = list(dict.fromkeys(pinned))
+    if len(pinned) > _PINNED_MAX:
+        raise AppearanceError(f"pinnedApps holds at most {_PINNED_MAX} apps")
+    cfg["pinnedApps"] = pinned
 
     return cfg
 
@@ -216,6 +238,24 @@ def history() -> List[Dict[str, Any]]:
 
 
 # ── Apply config to the nav tab list (pure, testable) ────────────────────────
+
+def pinned_app_tabs(apps: List[Dict[str, Any]], config: Optional[Dict[str, Any]] = None
+                    ) -> List[Dict[str, Any]]:
+    """Nav tabs for the owner's pinned apps (EXTEND-1, 2026-12-19): one tab per id in pinnedApps that is
+    installed and not disabled, in pinnedApps order, routed to the app's own host shell /apps/<id>.
+    Never a built-in id, never a route other than /apps/<id>. Pure function, unit-tested."""
+    cfg = config or get_config()
+    by_id = {a.get("id"): a for a in apps or [] if isinstance(a, dict)}
+    out: List[Dict[str, Any]] = []
+    for i, app_id in enumerate(cfg.get("pinnedApps") or []):
+        a = by_id.get(app_id)
+        if not a or a.get("enabled") is False or not _APP_ID_RE.match(app_id):
+            continue
+        label = str((a.get("tab") or {}).get("label") or a.get("name") or app_id).strip()[:40] or app_id
+        out.append({"id": f"app:{app_id}", "label": label, "route": f"/apps/{app_id}",
+                    "order": 90 + i, "builtin": False, "pinned": True})
+    return out
+
 
 def apply_to_tabs(tabs: List[Dict[str, Any]], config: Optional[Dict[str, Any]] = None
                   ) -> List[Dict[str, Any]]:
@@ -321,6 +361,18 @@ async def nl_to_diff(instruction: str, complete_fn=None, model: Optional[str] = 
         return {"diff": {}, "error": "could not parse a valid diff"}
 
 
+def _installed_apps_safe() -> List[Dict[str, Any]]:
+    """Installed, enabled apps as {id, label} for the Settings pin control (EXTEND-1). [] on any error."""
+    try:
+        from api.apps import _load_installed
+        apps = _load_installed().get("apps", [])
+        return [{"id": t["route"][len("/apps/"):], "label": t["label"]}
+                for t in pinned_app_tabs(apps, {"pinnedApps": [a.get("id") for a in apps
+                                                               if isinstance(a, dict) and _APP_ID_RE.match(str(a.get("id") or ""))]})]
+    except Exception:
+        return []
+
+
 def _builtin_tabs_safe() -> List[Dict[str, Any]]:
     try:
         from api.apps import BUILTIN_TABS
@@ -349,6 +401,7 @@ try:
         accent: Optional[str] = None
         hiddenTabs: Optional[List[str]] = None
         tabOrder: Optional[List[str]] = None
+        pinnedApps: Optional[List[str]] = None
 
         def to_patch(self) -> Dict[str, Any]:
             # Only the fields the client actually sent (exclude_unset) so a PUT
@@ -368,6 +421,7 @@ try:
             "themes": sorted(ALLOWED_THEMES),
             "accents": sorted(ACCENT_PALETTE),
             "protected_tabs": sorted(_PROTECTED_TABS),
+            "apps": _installed_apps_safe(),
         }
 
     @router.put("")

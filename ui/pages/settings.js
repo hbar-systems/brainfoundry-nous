@@ -190,6 +190,7 @@ function BrainLayoutPanel() {
   const [tabs, setTabs] = useState([])
   const [accents, setAccents] = useState(['default'])
   const [protectedTabs, setProtectedTabs] = useState([])
+  const [apps, setApps] = useState([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const [msg, setMsg] = useState(null)
@@ -213,6 +214,7 @@ function BrainLayoutPanel() {
       const d = await api('/appearance')
       setCfg(d.config); setTabs(d.tabs || []); setAccents(d.accents || ['default'])
       setProtectedTabs(d.protected_tabs || [])
+      setApps(d.apps || [])
       applyLive(d.config)
     } catch (e) { setErr(String(e.message || e)) }
   }
@@ -287,6 +289,9 @@ function BrainLayoutPanel() {
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
     save({ tabOrder: arr })
   }
+  // Apps in the menu (EXTEND-1, 2026-12-19): an installed app pinned here gets its own tab after the built-ins.
+  const isPinned = (id) => (cfg.pinnedApps || []).includes(id)
+  const togglePinned = (id) => save({ pinnedApps: isPinned(id) ? cfg.pinnedApps.filter(x => x !== id) : [...(cfg.pinnedApps || []), id] })
   const labelFor = (id) => (tabs.find(t => t.id === id) || {}).label || id
 
   return (
@@ -376,6 +381,24 @@ function BrainLayoutPanel() {
           })}
         </div>
       </div>
+
+      {/* Apps in the menu: installed apps pinned as tabs (EXTEND-1) */}
+      {apps.length > 0 && (
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ fontSize: 12, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Apps in the menu</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {apps.map(a => (
+              <button key={a.id} onClick={() => togglePinned(a.id)} disabled={busy} aria-pressed={isPinned(a.id)}
+                style={{ padding: '6px 10px', background: isPinned(a.id) ? 'var(--surface2)' : 'transparent',
+                  color: isPinned(a.id) ? 'var(--text)' : 'var(--text-dim)',
+                  border: `1px solid ${isPinned(a.id) ? 'var(--accent)' : 'var(--border)'}`,
+                  borderRadius: 8, cursor: 'pointer', fontSize: 12 }}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Natural-language input — thin translator to a validated diff */}
       <div style={{ marginBottom: 18 }}>
