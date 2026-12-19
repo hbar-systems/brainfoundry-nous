@@ -6,6 +6,13 @@ Thank you for your interest in brainfoundry-nous.
 
 Open an issue on GitHub. Include your stack version (`docker compose exec api python -c "import api.main; print(api.main.BRAIN_VERSION)"`), your deployment environment (cloud/local), and a description of the problem.
 
+## Before you fork
+
+Most changes people want for their own brain need no fork and no pull request: an app, a pack in `instance/packs/`,
+or a line of config. The list, with a worked example for each, is [docs/EXTENDING.md](docs/EXTENDING.md) (2026-12-19).
+Fork when you want to change the walls (the sandbox, the kernel, the permit gate) or to leave; send a pull request
+when every brain would want your change.
+
 ## Submitting changes
 
 1. Fork the repository and create a branch from `main`.

@@ -37,6 +37,7 @@ _See a brain live right now: **[nous.brainfoundry.ai](https://nous.brainfoundry.
 
 Have a brain already? Start with the [Member Handbook](docs/handbook/README.md): eight short pages, plain language.
 Making brains for friends or members on a shared box: [docs/MEMBER_STANDARD.md](docs/MEMBER_STANDARD.md).
+Want your brain to differ? You do not need to fork: apps, packs and config cover it, listed in [docs/EXTENDING.md](docs/EXTENDING.md).
 
 ## Quickstart
 
