@@ -259,12 +259,15 @@ class AudioPlace:
     audio.tsv planted as a link makes the import fail; nothing outside ~/in is opened, created,
     chmodded or chowned, and mode and owner are set only on descriptors this writer created."""
 
-    def __init__(self, root: Path, rel: str, created: float):
+    def __init__(self, root: Path, rel: str, created: float, top: str | None = None):
         self.root = Path(root)
         self.fds: list[int] = []
         self.tmp_name = None
         day = time.strftime("%Y-%m-%d", time.gmtime(created))
-        parts = [day, "import", *PurePosixPath(rel).parts]
+        # top (MUSIC-GO-1 courier): <root>/<top>/<date>/<name>, listed in <top>/<listing>; else <date>/import/<path>
+        parts = [top, day, *PurePosixPath(rel).parts] if top else [day, "import", *PurePosixPath(rel).parts]
+        list_at = 0 if top else 1
+        self._list_strip = 1 if top else 2
         if any(x in ("", ".", "..") or "/" in x for x in parts):
             raise ValueError("bad path")
         try:
@@ -285,7 +288,7 @@ class AudioPlace:
                 if fresh:
                     os.fchmod(fd, 0o755)
                     _chown_fd(fd, self.root_st)
-                if i == 1:
+                if i == list_at:
                     self.import_fd = fd
             self.dir_fd = fd
             base = parts[-1]
@@ -354,9 +357,20 @@ class AudioPlace:
                 os.fchmod(fd, 0o644)
                 _chown_fd(fd, self.root_st)
                 f.write("file\tbytes\tsha256\tarrived\n")
-            f.write(f"{self.rel.split('/', 2)[2]}\t{size}\t{sha}\t"
+            f.write(f"{'/'.join(self.rel.split('/')[self._list_strip:])}\t{size}\t{sha}\t"
                     f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n")
         return "in/" + self.rel
+
+    def write_beside(self, suffix: str, text: str) -> str:
+        """A small new file beside the kept one (<name><suffix>, e.g. the courier's .card.json): created
+        exclusive in the same folder descriptor, never through a link, opened to the member like the file."""
+        name = self.rel.rsplit("/", 1)[-1] + suffix
+        fd = os.open(name, _NEW_FILE, 0o644, dir_fd=self.dir_fd)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(fd, 0o644)
+            _chown_fd(fd, self.root_st)
+            f.write(text)
+        return "in/" + self.rel + suffix
 
     def close(self) -> None:
         if self.tmp_name and getattr(self, "dir_fd", None) is not None:

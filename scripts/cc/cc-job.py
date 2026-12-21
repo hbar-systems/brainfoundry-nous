@@ -28,6 +28,9 @@ CC_THREAD_ID and CC_RUN_ID, so a job knows which conversation started it.
                                     PAID: a card shows the request and its price first; after Allow the WAVs land in
                                     out/<date>/music-gen/<name>/ and the paths print (waits up to 15 min for the press)
     cc-job music fetch <task id> --name N   a task's WAVs again, free (a poll that died)
+    cc-job music courier <link> [--wait S]   the member's own computer downloads the link (YouTube refuses servers);
+                                    the file lands in ~/in/music-inbox/<date>/ with <file>.card.json (codec, bitrate, verdict)
+    cc-job music courier status     the courier (installed, checked in) and the newest fetches
     cc-job spoke <verb>       the owner's laptop through its door (docs/spoke.md, 2026-11-14):
                               status | inventory | plan [--plan F] | apply [--plan F] | undo <id> | leave
                               | organise on|off; a plan is "mkdir<TAB>folder" / "mv<TAB>from<TAB>to" lines
@@ -47,6 +50,7 @@ import json
 import os
 import shlex
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -138,6 +142,42 @@ def _call(method: str, route: str, body: dict | None = None, timeout: float = 30
             return {"error": f"HTTP {e.code}"}
 
 
+def _music_courier(rest: list[str]) -> int:
+    """cc-job music courier <link> [--wait S] | status: the member's own computer fetches the link (MUSIC-GO-1;
+    YouTube refuses servers). The file lands in ~/in/music-inbox/<date>/ with <file>.card.json beside it."""
+    import argparse
+    if rest[:1] == ["status"]:
+        d = _call("POST", "/music/courier-status", {})
+        if d.get("detail") or d.get("error"):
+            print("refused:", d.get("detail") or d.get("error")); return 1
+        print(f"courier installed: {'yes' if d.get('installed') else 'no'}; checked in now: {'yes' if d.get('checked_in') else 'no'}")
+        for r in (d.get("requests") or [])[:10]:
+            print(f"{r['id']}  {r['state']:8}  {r['url'][:80]}  {r.get('say', '')}")
+        return 0
+    ap = argparse.ArgumentParser(prog="cc-job music courier")
+    ap.add_argument("url"); ap.add_argument("--wait", type=int, default=300, help="seconds to wait for the file (0: do not wait)")
+    a = ap.parse_args(rest)
+    d = _call("POST", "/music/courier", {"url": a.url})
+    r = d.get("request")
+    if not r:
+        print("refused:", d.get("detail") or d.get("error") or "no answer"); return 1
+    print(f"fetch {r['id']}: {r.get('say', '')}")
+    if not d.get("installed"):
+        print("The member has no courier yet: on their brain's home, Fetch on my computer shows the one line to install it once.")
+        return 1
+    deadline = time.time() + max(0, a.wait)
+    while time.time() < deadline:
+        time.sleep(5)
+        r = _call("POST", "/music/courier-status", {"id": r["id"]}) or r
+        if r.get("state") in ("done", "failed", "expired"):
+            break
+    print(f"{r.get('state')}: {r.get('say', '')}")
+    res = r.get("result") or {}
+    if res.get("where"):
+        print(os.path.join(os.path.expanduser("~"), res["where"]))
+    return 0 if r.get("state") == "done" else (0 if r.get("state") in ("queued", "claimed") else 1)
+
+
 def _music_cmd(rest: list[str]) -> int:
     import argparse
     verb, rest = (rest[0], rest[1:]) if rest else ("", [])
@@ -146,6 +186,8 @@ def _music_cmd(rest: list[str]) -> int:
         if not d.get("ok"):
             print("refused:", d.get("error") or "no answer"); return 1
         print(f"Treblo balance: {d.get('balance') if d.get('balance') is not None else d.get('raw')} credits"); return 0
+    if verb == "courier":
+        return _music_courier(rest)
     if verb == "fetch":
         ap = argparse.ArgumentParser(prog="cc-job music fetch")
         ap.add_argument("task_id"); ap.add_argument("--name", required=True)
@@ -165,7 +207,7 @@ def _music_cmd(rest: list[str]) -> int:
                                               "register": a.register, "prompt_strength": a.strength,
                                               "run": os.environ.get("CC_RUN_ID", "").strip() or None}, timeout=3000)
     else:
-        print("cc-job music balance | generate --name N --prompt P --bpm B [...] | fetch <task id> --name N"); return 2
+        print("cc-job music balance | generate --name N --prompt P --bpm B [...] | fetch <task id> --name N | courier <link> [--wait S] | courier status"); return 2
     for f in d.get("files") or []:
         print(f)
     if not d.get("ok"):

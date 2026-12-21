@@ -11,6 +11,7 @@ import { HOME_NEWEST, chatState, docState, folded, MOVE_WAIT_KEY, MOVE_DOCS_KEY,
 import { readingState, refusedState, bigTotals, fmtHours, defaultPicks, pickTotals, overCaps, pullState, surveyStep, fmtBytes, surveyCommands, helperCommands, agentUrls, vendorsOf, continueHref, planWords } from '../lib/moveInPlan'
 import { AI_EXPORTS } from '../lib/aiExports'
 import ConnectComputer from './ConnectComputer'
+import FetchOnComputer from './FetchOnComputer'
 
 const API = '/api/bf'
 const ls = {
@@ -276,6 +277,8 @@ function WholeComputer({ lang, W, P, busy, onFiles, docBusy, docLine, remember, 
         {step === 'pulled' && <button type="button" className="mi-btn" onClick={start}>{P.compNew}</button>}
       </div>
       {(step === 'start' || step === 'pulled') && <p className="mi-note mi-dim">{P.compPhone} {P.dropOr}</p>}
+      {/* MUSIC-GO-1: a link fetched by the member's own computer (sites refuse the brain's server) */}
+      <FetchOnComputer lang={lang} />
     </Card>
   )
 }
@@ -485,6 +488,7 @@ export default function MoveInCards({ lang = 'en', onMoved }) {
           <button type="button" onClick={() => setReopen(true)}
             style={{ color: 'var(--accent)', background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', textDecoration: 'underline', textUnderlineOffset: '3px' }}>{W.foldedMore}</button>
         </p>
+        <section className="mi-card mi-done"><FetchOnComputer lang={lang} alone /></section>
         {list}
         <style jsx>{miStyles}</style>
       </div>

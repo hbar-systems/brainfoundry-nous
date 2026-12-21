@@ -76,6 +76,8 @@ Endpoints (JSON):
   POST /cc/music/generate {name,prompt,tags,bpm,instrumental?,num_songs?,seed?,register?,run?}  PAID: a card with the price in
                           Treblo credits first; after Allow the bridge runs Treblo with its own key, WAVs into out/<date>/music-gen/<name>/
   POST /cc/music/balance  free, no card    POST /cc/music/fetch {task_id,name}  free: a task's WAVs again (MUSIC-DOOR-1, cc_music.py)
+  POST /cc/music/courier {url}  the member's own computer fetches the link (MUSIC-GO-1, api/music_courier.py); ~/in/music-inbox/
+  POST /cc/music/courier-status {id?}  the courier and the newest fetches, each with a plain sentence
   GET  /cc/listening      {one, accounts:[{tail,channel,handle}], running, error, last, disclosure}: "Bring your listening" (YT-2, cc_listening.py)
   POST /cc/listening/read -> 202: read the owner's YouTube likes and playlists through one-read (GET only), keep them here, a taste note into memory
   GET  /cc/listen         {ok, stations:[{id,name,kind,count,note?,first?}], from|why}: /listen, the owner's listening played back (LISTEN-1, cc_listen.py)
@@ -8168,7 +8170,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(*cc_steward.ask(body if isinstance(body, dict) else {}, _turn, lambda: LAST_SOURCES,
                                        lambda a: SETUP_API("POST", "/setup/log/append", {"action": a})))
             return
-        if route not in ("/ask", "/jobs/start", "/spend/append", "/tasks/add", "/tasks/done", "/ask-peer", "/radio/link", "/orfeo/post", "/notify", "/send-file", "/spoke", "/knowledge/recall", "/knowledge/docs", "/music/generate", "/music/balance", "/music/fetch") and not self._operator_ok():
+        if route not in ("/ask", "/jobs/start", "/spend/append", "/tasks/add", "/tasks/done", "/ask-peer", "/radio/link", "/orfeo/post", "/notify", "/send-file", "/spoke", "/knowledge/recall", "/knowledge/docs", "/music/generate", "/music/balance", "/music/fetch", "/music/courier", "/music/courier-status") and not self._operator_ok():
             self._send(403, {"error": "operator token missing: this door opens only through the console"})
             return
         if route in ("/restart", "/restart/now", "/restart/cancel"):
@@ -8878,6 +8880,22 @@ class Handler(BaseHTTPRequestHandler):
             # LIVE-SURFACE-1: the owner's press on a room page; the console's operator token was checked above
             b = req if isinstance(req, dict) else {}
             self._send(*(LIVE.do(b) if route == "/live/do" else LIVE.open(b) if route == "/live/open" else LIVE.answer(b)))
+            return
+        if route in ("/music/courier", "/music/courier-status"):
+            # MUSIC-GO-1: "fetch this link on the member's computer"; the reasoner's token or the console, the
+            # bridge asks the api with the brain's own key (the hands never hold it). The courier on the member's
+            # computer downloads it; the file lands in the hands' ~/in/music-inbox/<date>/ with a .card.json
+            if not (self._operator_ok() or _hmac.compare_digest(self.headers.get("X-CC-Ask", ""), ASK_TOKEN)):
+                self._send(403, {"ok": False, "error": "not the reasoner or the console"})
+                return
+            b = req if isinstance(req, dict) else {}
+            if route == "/music/courier":
+                d = _brain_api_why("POST", "/music/courier/fetch", {"url": str(b.get("url") or ""), "by": "reasoner"})
+            else:
+                rid = re.sub(r"[^0-9a-f]", "", str(b.get("id") or ""))[:32]
+                d = _brain_api_why("GET", "/music/courier/status" + (f"?id={rid}" if rid else ""))
+            d = d if isinstance(d, dict) else {"detail": "the brain's api did not answer"}
+            self._send(200 if "detail" not in d else 502, d)
             return
         if route in ("/music/generate", "/music/balance", "/music/fetch"):
             # MUSIC-DOOR-1: the reasoner's token or the console; the key never leaves the bridge

@@ -429,6 +429,53 @@ The agent runs once and is gone. A standing version (re-scan on a schedule, so a
 - A real Mac: the privacy prompts above, BSD find and stat on a large home, the time it takes.
 - A real Windows laptop (Elena's): the whole of agent.ps1. What the test needs: Windows 10 or 11, a member brain with a survey token and the Caddy paths open, PowerShell from the Start menu, the line pasted; watch for TLS errors on the first `irm`, Defender or SmartScreen prompts, OneDrive online-only files, Cyrillic names, and the time for a full profile.
 
+## Fetch on my computer: the music courier (MUSIC-GO-1, 2026-12-21)
+
+Measured 2026-12-21: YouTube answers every brain server with "Sign in to confirm you're not a bot" (a datacenter address); from hbar's Mac at home the same `-f bestaudio` fetch took 2 to 3 s with no cookies and no JS runtime. So the member's own computer fetches the link and hands the file to their brain. Code: `api/music_courier.py`, the routes beside the laptop agent's in `api/main.py`, `scripts/import/courier.sh`, `ui/components/FetchOnComputer.js` (words in `ui/lib/fetchOnComputer.js`, en and ru). Tests: `tests/test_music_courier.py`.
+
+### What the member sees and presses
+
+1. On the home, inside the "Bring in this computer" card (and on its own once the move-in cards fold): **Fetch on my computer**, one field ("https://...") and one button, **Fetch on my computer**.
+2. They paste a link (YouTube, YouTube Music, SoundCloud, Bandcamp, Mixcloud, a direct file) and press. The row below says "waiting".
+3. The first time only, no courier is installed yet: the same press shows "Once, on this computer: open Terminal, paste this line, press Return." and the line with **Copy the line**:
+   `curl -fsSL https://<brain>/api/bf/laptop/courier.sh | bash -s -- cpr_...`
+   Terminal prints "Connected to your brain", "Getting yt-dlp (the official release, checked)...", "Done." The waiting fetch starts on the courier's first call (within ~20 s). The line works once, for one hour; **Make a new line** makes another.
+4. From then on every fetch is only the press. The row turns "fetching", then "in your music inbox" with the quality sentence, e.g. "stream copy, AAC 130 kbps: fine to practise and preview, not a master; a WAV or 320 MP3 made from it would only be bigger, not better".
+5. When the computer is off or asleep: "Your computer has not checked in: is it on? The fetch waits an hour for it." After an hour unclaimed the fetch expires with the same sentence.
+6. **Disconnect this computer** (below the list) revokes the courier; its next three calls are refused and it removes itself (key, yt-dlp, folder, LaunchAgent or service).
+
+Windows: not built (the card says "not yet"). Mac and Linux only.
+
+### On the computer
+
+- Folder: `~/Library/Application Support/BrainCourier` (Mac), `~/.local/share/brain-courier` (Linux), mode 700: `key` (mode 600, the `Authorization` line curl reads with `-H @file`, never on a command line), `base`, `courier.sh`, `yt-dlp`, `courier.log`.
+- Start at login: `~/Library/LaunchAgents/ai.brainfoundry.courier.plist` (KeepAlive) on a Mac; `~/.config/systemd/user/brain-courier.service` (Restart=always) on Linux; without a user systemd it runs under nohup until the next restart and says so.
+- Every ~20 s: `GET /music/courier/c/next?form=lines` over HTTPS. It only calls out; nothing listens on the computer; no ssh.
+- yt-dlp: the official standalone release for the platform (`yt-dlp_macos`, `yt-dlp_linux`, `yt-dlp_linux_aarch64`) from `https://github.com/yt-dlp/yt-dlp/releases/latest/download/`, its SHA-256 checked against that release's `SHA2-256SUMS` before it is kept; again weekly, the same way (a failed or mismatched download keeps the old one).
+- A fetch: `yt-dlp --no-playlist --fixup never -f 'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio/best' --max-filesize <cap>`: AAC (m4a) first, because CDJs and rekordbox play MP3, AAC, WAV, AIFF and FLAC but not Opus/WebM, and YouTube's AAC (~130 kbps) is the same quality class as its Opus (~129 kbps). Never re-encoded, no ffmpeg. Only if the source asks for a sign-in or a bot check, it tries once more per browser found (Chrome, Firefox, Brave, Safari) with `--cookies-from-browser`, and the card names the browser that worked. On a Mac, Chrome's cookies make macOS ask whether yt-dlp may use "Chrome Safe Storage"; Allow or Deny are both fine.
+- The file and yt-dlp's facts (`acodec, vcodec, abr, asr, ext, duration, title, artist, uploader, webpage_url, id`) go to `POST /music/courier/c/upload`; the copy on the computer is deleted. A failure goes to `/music/courier/c/fail` with yt-dlp's last 600 characters and the browsers tried.
+- The installed `courier.sh` is fetched from the brain once, at install, and never re-fetched: the brain hands the courier links, not code. To update the courier, run a new line. What a compromised brain could still do: make the computer download any link (into the courier's folder, then upload it) and, for a site that asks for a sign-in, let yt-dlp read that browser's cookies for that site.
+
+### On the brain
+
+Owner routes (the owner key: the console, or the bridge for the reasoner): `POST /music/courier/pair` (a one-time `cpr_` code, 1 hour, and the line), `POST /music/courier/fetch {url}`, `GET /music/courier/status[?id=]`, `POST /music/courier/revoke {id?}`. Courier routes: `GET /laptop/courier.sh` (public script, Host's address), `POST /music/courier/c/hello` (the code for the long-lived `cou_` key, once), `GET /music/courier/c/next`, `POST /music/courier/c/upload`, `POST /music/courier/c/fail`. Codes and keys are kept as sha256 only, in `<runtime>/music_courier.json` (mode 600). One fetch at a time per courier (a fetch it holds comes back to it until it answers); unclaimed for an hour: expired; claimed and silent for 30 minutes: failed; at most 20 waiting; upload cap `MUSIC_COURIER_MAX_MB` (300).
+
+The reasoner: `cc-job music courier <link> [--wait 300]` and `cc-job music courier status` (the bridge's `/cc/music/courier`, `/cc/music/courier-status`, its ask token; the bridge calls the api with the brain's key, the hands never hold it). It prints the file's path when done.
+
+### Where the files land
+
+`LAPTOP_AUDIO_DIR/music-inbox/<UTC date>/<title>.<ext>`, the same bind mount as the laptop import's audio: on a member brain `LAPTOP_AUDIO_HOST_DIR=/home/<handle>-hands/in`, so on the host **`/home/<handle>-hands/in/music-inbox/<date>/<title>.<ext>`**, owned by the hands (mode 644, written by descriptor, no link followed), beside it `<title>.<ext>.card.json`, and one line per file in `/home/<handle>-hands/in/music-inbox/tracks.tsv` (`file bytes sha256 arrived`). The card: `source_url, asked_url, title, artist, uploader, codec, bitrate_kbps, bitrate_from (source | file header | file size), sample_rate, bits, channels, container, duration, bytes, sha256, fetched_on: "member's computer", cookies_from, fetched_at, file, cdj_playable, verdict`. A direct MP3, WAV or FLAC link carries no site facts, so the brain reads the file's own header (MP3 frame and Xing tag, WAV fmt chunk, FLAC STREAMINFO). A brain without `LAPTOP_AUDIO_HOST_DIR` keeps them in the `laptop_audio` docker volume, which the hands cannot read: set it as in "Music: kept as files in ~/in" above.
+
+### Caddy
+
+The console block opens five more exact paths straight to the api (no wildcard), like the agent's: add `/api/bf/laptop/courier.sh /api/bf/music/courier/c/hello /api/bf/music/courier/c/next /api/bf/music/courier/c/upload /api/bf/music/courier/c/fail` to both `path` lines (`scripts/add-member.sh` prints them for new members). The owner routes stay behind the login (a request through the opened paths reaches the api without the owner key). Existing brains: the central thread adds them on hbar's word.
+
+### Proven, and how (2026-12-21, on the box)
+
+- Tests (`tests/test_music_courier.py`): keys hashed and one-time, pair expiry, fetch expiry after an hour with the "is it on?" sentence, one claim at a time, link rules, the card and verdicts, header sniffing, the size cap (413, the fetch failed, no temp file left), the owner gate, the script rendered and `bash -n`; end to end the install line piped to bash against the api on 127.0.0.1 with a fake yt-dlp: a plain link, a sign-in check answered by the next try with Chrome's cookies, a failure reported, and revoke removing the courier; the yt-dlp download kept only when its SHA-256 matches `SHA2-256SUMS` (a local stand-in release, right and wrong sum).
+- Real run: the api on 127.0.0.1 (uvicorn, temp runtime), the real line, the real `yt-dlp_linux_aarch64` downloaded and checked by the courier, then a direct MP3 (soundhelix.com, MP3 192 kbps from its header), SoundCloud (AAC 96 kbps m4a) and Bandcamp (MP3 128 kbps) landed in `music-inbox/` with cards, 5 to 7 s each. YouTube and YouTube Music from the box: "Sign in to confirm you're not a bot", reported as a failure, no browser to try: the reason this runs on the member's computer.
+- Not proven: a real Mac (LaunchAgent, Keychain prompt for Chrome cookies, the yt-dlp_macos first start), YouTube from a home address through the courier (hbar's 12-21 Mac measurement is the evidence), the console card in a real build (rendered from the real component with React 18 against a mocked api, desktop and phone, no errors).
+
 ## Your map: the move-in ends on the person's own areas (ORGANISE-1, 2026-11-26)
 
 hbar, at the end of a member's move-in (243 chats, 1,660 documents in): "is there no ... auto step that organizes users old laptop + AI into one coherent organized mental structure (anne.world folder, like hbar.world)? and when do i show the intro stuff!" The move-in ended on a count. Now it ends on a map, and the intro comes after it.
