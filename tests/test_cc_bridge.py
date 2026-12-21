@@ -1637,8 +1637,9 @@ def test_console_offers_the_local_seat(monkeypatch, tmp_path):
     sw = (ROOT / "ui" / "components" / "SeatSwitch.js").read_text()
     assert "const SEATS = ['claude', 'codex', 'local']" in src
     assert "SEATS.includes(s) ? s : 'claude'" in src
-    assert "useSeatSwitch({ seat, model: seatModel" in src and "{seatSw.pill}" in src
-    assert "local: 'Any'" in sw and "onSeat(s.seat)" in sw and "s.step" in sw
+    assert "useSeatSwitch({ seat, model: seatModel, models:" in src and "{seatSw.pill}" in src
+    # SEATS-3 (2026-12-21): a press on any seat opens that seat's own list (onToggle(s.seat)); a model press switches
+    assert "local: 'Any'" in sw and "onToggle(s.seat)" in sw and "s.step" in sw
     assert "/seat claude|codex|local" in src
 
 
