@@ -516,7 +516,21 @@ def list_pack_names() -> list[str]:
         names |= {p.stem for p in PACKS_DIR.glob("*.json")}
     if BASE_PACK not in names and DEFAULTS_JSON.exists():
         names.add(BASE_PACK)
+    # EXTEND-1 (2026-12-19): the instance's own packs (instance/packs/, read-only to the api) beside the shipped
+    # ones; a shipped name wins, so an instance adds packs and never replaces one.
+    try:
+        from api.instance import instance_pack_names
+        names |= set(instance_pack_names())
+    except Exception:
+        pass
     return sorted(names)
+
+
+def pack_source(name: str) -> str:
+    """'shipped' for a pack in brain-apps/packs/ (or the base alias), 'instance' for one only in instance/packs/."""
+    if (PACKS_DIR / f"{name}.json").exists() or name == BASE_PACK:
+        return "shipped"
+    return "instance"
 
 
 def load_pack(name: str) -> dict:
@@ -536,6 +550,23 @@ def load_pack(name: str) -> dict:
         pack.setdefault("md", [])
         pack.setdefault("compute", None)
         return pack
+    if name != BASE_PACK:
+        try:
+            from api.instance import instance_pack_path
+            ipath = instance_pack_path(name)
+        except Exception:
+            ipath = None
+        if ipath is not None:
+            try:
+                pack = json.loads(ipath.read_text())
+            except Exception as e:
+                raise PackError(f"instance pack {name} unreadable: {e}") from e
+            _validate_pack(pack, name)
+            pack.setdefault("requires", [])
+            pack.setdefault("tools", [])
+            pack.setdefault("md", [])
+            pack.setdefault("compute", None)
+            return pack
     if name == BASE_PACK:
         apps = _load_defaults()
         if apps or DEFAULTS_JSON.exists():
@@ -805,6 +836,7 @@ def list_packs() -> dict:
             "compute": pack.get("compute"),
             "installed": bool(app_ids) and all(i in installed_ids for i in app_ids),
             "record": records.get(name),
+            "source": pack_source(name),
         })
     return {"packs": out, "requested": requested_packs(),
             "defaults_seeded": state.get("defaults_seeded")}
@@ -1012,6 +1044,8 @@ def list_apps() -> dict:
         cfg = appearance.get_config()
         tabs = appearance.apply_to_tabs(tabs, cfg)
         menu_title = cfg.get("menuTitle")
+        # EXTEND-1: installed apps the owner pinned, after the built-ins (config, not a code edit)
+        tabs = tabs + appearance.pinned_app_tabs(apps, cfg)
     except Exception:
         pass
     return {"tabs": tabs, "apps": apps, "menuTitle": menu_title, "ccHome": CC_ENABLED}

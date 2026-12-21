@@ -1,0 +1,23 @@
+{
+  "dialect": "brain-apps-pack/v1",
+  "name": "my-desk",
+  "version": "0.1.0",
+  "description": "Worked example of an instance pack (EXTEND-1, 2026-12-19): the week page shipped with the template plus the clip app. Copy to instance/packs/my-desk.json and change the apps.",
+  "requires": [
+    "base"
+  ],
+  "apps": [
+    {
+      "id": "week",
+      "shipped": "week"
+    },
+    {
+      "id": "clip",
+      "repo_url": "https://github.com/hbar-systems/brain-app-clip",
+      "ref": "HEAD"
+    }
+  ],
+  "tools": [],
+  "md": [],
+  "compute": null
+}

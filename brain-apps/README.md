@@ -10,7 +10,7 @@ repository conforming to the `brain-app/v1` manifest dialect.
 A brain is a sovereign cognitive substrate. Apps are how the substrate gains
 new surfaces. An installed app:
 
-- adds a tab to the brain UI nav,
+- is reached from the Apps page, and gets its own tab in the nav when the owner pins it (Settings, "Apps in the menu", `pinnedApps`, 2026-12-19),
 - runs as a sandboxed iframe served at `/apps/<id>/`, in an opaque origin (since 2026-10-16, see "The sandbox" below),
 - talks to the brain through a postMessage bridge,
 - declares its memory-layer access and permissions in `brain-app.yaml`,
@@ -132,7 +132,7 @@ that app's store.
 ## Packs (added 2026-09-13, unreleased 0.10.0)
 
 A pack is a domain bundle: brain-apps plus tool ids, governance `.md` files,
-and an optional compute spoke. Files live at `packs/<name>.json`, validated
+and an optional compute spoke. Files live at `packs/<name>.json` (and an instance's own in `instance/packs/<name>.json`, 2026-12-19, docs/EXTENDING.md), validated
 against `api/schemas/brain-pack.schema.json`, each with its own `version`.
 
 - `packs/base.json` is what every instance ships with: since 2026-10-22

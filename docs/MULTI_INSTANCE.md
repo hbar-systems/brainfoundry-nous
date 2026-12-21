@@ -250,6 +250,13 @@ Doing it over ssh: upload the script with `cat > file` over stdin and byte-compa
 inside a script that itself arrives on stdin every `docker compose exec -T` needs `</dev/null`, or it
 reads the rest of the script as its input and the script ends there.
 
+## A member's own configuration (2026-12-19)
+
+Peers and packs of one member go into the checkout's `instance/` folder (`known_peers.toml`, `packs/<name>.json`),
+owned by the admin, mounted read-only into the member's api, ignored by git: no override line, no edit of the code
+tree. A member that bind-mounts `api/identity/known_peers.toml` through its override keeps working; to move it,
+copy the file into `instance/` and drop the mount line. See [EXTENDING.md](EXTENDING.md).
+
 ## The cut-over test (before anyone moves in)
 
 One scratch member, `test1`, beside the brain a box already runs. Not on hbar's own box: use a

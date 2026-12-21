@@ -19,6 +19,7 @@ import ListeningCard from '../components/ListeningCard'
 import FirstSignIn from '../components/FirstRun'
 import SignInSteps from '../components/SignInSteps'
 import SeatChoice from '../components/SeatChoice'
+import { useSeatSwitch, SEAT_WORD } from '../components/SeatSwitch'
 import { currentStep, showFirstRun } from '../lib/firstRun'
 import { CARDS_WAIT, readJson, retryIn, underLive } from '../lib/opening'
 import { VEILS, readWall, setVeil, clearWall, setWallFromFile } from '../lib/wallpaper'
@@ -99,6 +100,12 @@ function sharedHealth(fresh) {
   return p
 }
 function shortModel(m) { return String(m || '').replace(/^claude-/, '').replace(/-\d{8}$/, '') }
+// who answered (SEAT-SWITCH-1): "Claude · fable-5-2", "Codex · gpt-6.1-sol", "Open model · llama3.2:3b"
+function answeredBy(meta) {
+  const seat = (meta && meta.seat) || 'claude'
+  const m = meta && meta.model && meta.model !== seat ? shortModel(meta.model) : ''
+  return `${SEAT_WORD[seat] || seat}${m ? ` · ${m}` : ''}`
+}
 function kTok(n) { n = Number(n) || 0; return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n) }
 // The panel above the composer (hbar 2026-10-24): fixed asks, so the organizer thread needs no typing for the three daily questions.
 const PANEL = {
@@ -109,8 +116,8 @@ const PANEL = {
 const SLASH = [
   { c: '/new', d: 'start a new thread' },
   { c: '/stop', d: 'stop the answer in progress; the thread keeps everything up to here (Esc does the same)' },
-  { c: '/model', d: 'pick the model: /model sonnet, /model opus, or a full id; /model alone for the default' },
-  { c: '/seat', d: 'who answers this thread: /seat claude (the default; edits pass your Allow) /seat codex (Codex, read-only: reads and answers, never writes) or /seat local (a self-hosted model, read-only; its writes come as cards)' },
+  { c: '/model', d: 'who answers this thread and on which model: /model alone lists them; /model opus, /model codex, /model open, /model gpt-6 (a short or family name is enough); /model default' },
+  { c: '/seat', d: 'who answers this thread, on its default model: /seat claude, /seat codex or /seat local (an open model); the same list as /model' },
   { c: '/posture', d: 'own-box actions: /posture cards (every edit and command asks), /posture auto (the vendor classifier decides), /posture judged (TypeSafe scores each action; harmless runs, the rest ask)' },
   { c: '/pane', d: 'open a pane beside the chat: /pane /graph' },
   { c: '/files', d: 'open the files pane: what the brain made, what you gave it, your repositories' },
@@ -623,43 +630,6 @@ function codexWords(cx) {
 // Its chip shows once CC_LOCAL_BASE_URL is set, or while a thread sits on it; its words are
 // health.local.line, read from configuration only (no live probe on the health poll).
 const SEATS = ['claude', 'codex', 'local']
-const seatName = (s, local) => s === 'codex' ? 'Codex (read-only)' : s === 'local' ? ((local && local.label) || 'Local (read-only)') : 'Claude'
-function SeatLine({ seat, onPick, codex, local, onOpenPane, onRecheck }) {
-  const lbl = { ...mono, fontSize: '10px', color: C.faint, letterSpacing: '0.08em', textTransform: 'uppercase' }
-  const ready = !!(codex && codex.installed && codex.signedIn)
-  const localOn = !!(local && local.configured)
-  return (
-    <span data-nopick="1" style={{ display: 'inline-flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
-      <span style={lbl}>seat</span>
-      <Chip on={seat !== 'codex' && seat !== 'local'} onClick={() => onPick('claude')} title="Claude answers; on this box its edits and commands pass your Allow">Claude</Chip>
-      <Chip on={seat === 'codex'} onClick={() => onPick('codex')}
-        title={ready ? (codex.mode === 'gated' ? 'Codex answers this thread; its edits and commands pass your Allow, like Claude' : 'Codex answers this thread, read-only: it reads files and runs read-only commands, never writes') : codexWords(codex) + '; a turn on this seat is refused until it is'}>
-        {(codex && codex.label) || 'Codex (read-only)'}
-      </Chip>
-      {seat === 'codex' || (codex && codex.installed) ? (
-        <span style={{ ...mono, fontSize: '10px', color: ready ? C.faint : '#d08a7a' }}>
-          {codexWords(codex)}
-          {codex && codex.installed && !codex.signedIn ? <> · <a onClick={() => onOpenPane && onOpenPane(CODEX_LOGIN)} style={{ color: C.gold, cursor: 'pointer', textDecoration: 'underline' }}>Sign in with ChatGPT</a></> : null}
-          {' '}· <a onClick={onRecheck} title="read the Codex status again" style={{ color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>recheck</a>
-        </span>
-      ) : null}
-      {localOn || seat === 'local' ? (
-        <>
-          <Chip on={seat === 'local'} onClick={() => onPick('local')}
-            title={localOn ? 'a self-hosted model answers this thread, read-only like Codex; a write it wants comes to you as a card' : ((local && local.line) || 'local model: no endpoint configured') + '; a turn on this seat is refused until it is'}>
-            {seatName('local', local)}
-          </Chip>
-          <span style={{ ...mono, fontSize: '10px', color: localOn ? C.faint : '#d08a7a' }}>{(local && local.line) || 'local model: status unknown'}</span>
-          {/* the way back to the sign-in screen from the private brain (SEAT-3): the choice is undone, nothing else */}
-          {local && local.chosen && local.engine === 'native' ? (
-            <a onClick={() => fetch('/cc/seat/private', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: false }) }).then(() => onRecheck && onRecheck()).catch(() => {})}
-              title="back to the sign-in screen: Claude or ChatGPT answer better" style={{ ...mono, fontSize: '10px', color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>sign in instead</a>
-          ) : null}
-        </>
-      ) : null}
-    </span>
-  )
-}
 // SKIN-3 (2026-11-23): the skin and font chips set one of two levels, named on the line: "this thread" (kept
 // with the thread, drawn only where it is open) or "default" (every thread without its own, and the pages that
 // are not a thread: apps, tasks, systems, the brain's own pages). `defaults` is the console default now.
@@ -2294,6 +2264,18 @@ function CC() {
     }
     clearSpan(); setPick(null)
   }
+  // SEAT-SWITCH-1 (2026-12-21): a hold ends on any release, also one outside the conversation (the slot opening under a
+  // line at the bottom edge moves the layout, and the mic kept listening when the release landed outside)
+  useEffect(() => {
+    const up = (e) => {
+      const conv = convRef.current
+      if (conv && e.target && conv.contains(e.target)) return          // the conversation's own handler takes it
+      const h = endHold()
+      if (h && h.fired && listeningRef.current && talkToRef.current) stopListening(false)
+    }
+    window.addEventListener('mouseup', up, true)
+    return () => window.removeEventListener('mouseup', up, true)
+  })
   // the slot's mic: a press starts dictation into it, the next press (or the release of a hold) stops it
   function slotMic(id) {
     if (listeningRef.current) { stopListening(false); return }
@@ -2507,7 +2489,7 @@ function CC() {
   const curThread = threads.find(t => t.brain === cur) || null
   // The seat for this thread: the owner's pick for the thread on screen, else the seat the thread
   // last answered on (the bridge keeps it), else Claude.
-  const [seatPick, setSeatPick] = useState(null)   // { key, seat }
+  const [seatPick, setSeatPick] = useState(null)   // { key, seat, model? } (model: SEAT-SWITCH-1; absent = the thread's hold)
   const seatKey = cur || 'new'
   // A brain signed in only with ChatGPT starts its threads on Codex, not on a Claude that cannot answer (2026-11-07).
   const claudeIn = !!(health && health.auth && health.auth.loggedIn)
@@ -2517,9 +2499,33 @@ function CC() {
   const defaultSeat = claudeIn ? 'claude' : codexIn ? 'codex' : localIn ? 'local' : 'claude'
   const seat = (seatPick && seatPick.key === seatKey) ? seatPick.seat : ((curThread && curThread.reasoner) || defaultSeat)
   const seatRef = useRef('claude'); seatRef.current = seat
-  const pickSeat = (s) => setSeatPick({ key: seatKey, seat: SEATS.includes(s) ? s : 'claude' })
-  const recheckCodex = () => fetch('/cc/codex/status?fresh=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null))
-    .then(cx => { if (cx) setHealth(h => (h ? { ...h, codex: cx } : h)) }).catch(() => {})
+  // the model inside the seat (SEAT-SWITCH-1): the pick on this page, else the one the thread holds for that seat
+  const pickedModel = (seatPick && seatPick.key === seatKey && typeof seatPick.model === 'string') ? seatPick.model : undefined
+  const seatModel = pickedModel !== undefined ? pickedModel : ((curThread && curThread.models && curThread.models[seat]) || '')
+  const modelRef = useRef(undefined); modelRef.current = pickedModel
+  const [seatOpen, setSeatOpen] = useState(false)
+  const [seatNote, setSeatNote] = useState('')
+  // One press switches this thread: the page at once, the bridge's thread entry too when the thread is saved, so the
+  // choice holds after a reload and from the phone. A new thread carries it with its first message.
+  const pickSeat = (s, m) => {
+    const st = SEATS.includes(s) ? s : 'claude'
+    // a seat pressed alone comes back on the model this thread held for it, else the seat's default
+    const md = typeof m === 'string' ? m : ((curThread && curThread.models && curThread.models[st]) || '')
+    setSeatPick({ key: seatKey, seat: st, model: md })
+    setSeatNote('')
+    if (cur && !String(cur).startsWith('new')) {
+      fetch('/cc/seats/hold', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ thread: cur, seat: st, model: md }) })
+        .then(() => loadThreads()).catch(() => {})
+    }
+  }
+  const lcSeat = health && health.local
+  const seatSw = useSeatSwitch({ seat, model: seatModel, thread: cur, onPick: pickSeat, small: !!paneMode && !paneBig,   // a focused pane shows every seat
+    open: seatOpen, setOpen: (o) => { setSeatOpen(o); if (!o) setSeatNote('') }, note: seatNote,
+    onOpen: (route) => { setSeatOpen(false); openPane(route === CODEX_LOGIN.route ? CODEX_LOGIN : { route, title: route === '/terminal' ? 'Terminal' : route }) },
+    // the way back to the sign-in screen from the private brain (SEAT-3): the choice is undone, nothing else
+    foot: lcSeat && lcSeat.chosen && lcSeat.engine === 'native' ? (
+      <a onClick={() => fetch('/cc/seat/private', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: false }) }).then(() => loadHealth(true)).catch(() => {})}
+        title="back to the sign-in screen: Claude or ChatGPT answer better" style={{ ...mono, fontSize: '11px', color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>sign in instead</a>) : null })
   // The thread's look (the tool line, 2026-10-13): kept on the box with the thread, changed here at once, written
   // back a moment after the last touch so a drag round the wheel is one write.
   // SKIN-4 (2026-11-24): the thread id is the key everywhere. The look is read by id (GET /cc/threads/style), never
@@ -3002,7 +3008,7 @@ function CC() {
       setTurns(t => {
         const c = t.slice(); const i = liveIdx(c); if (i < 0) return c
         const cur = c[i]
-        const fin = { live: false, ms: data.ms, error: !!data.error, proposal: data.proposal || null, meta: data.meta || null, sources: data.sources || [] }
+        const fin = { live: false, ms: data.ms, error: !!data.error, proposal: data.proposal || null, meta: (data.meta || data.reasoner) ? { ...(data.meta || {}), seat: data.reasoner || (data.meta && data.meta.reasoner) } : null, sources: data.sources || [] }
         // The reply is the run's LAST text. Earlier blocks stay as streamed; only the last bubble is
         // settled to the reply (it has the proposal and pane markers cut out). A stopped turn adds its note.
         if (!cur.text && !data.error && !data.stopped) {
@@ -3449,24 +3455,29 @@ function CC() {
       setTurns(t => [...t, { who: 'brain', text: r.ok ? said : (d.error || 'not set'), error: !r.ok }])
       loadHealth(); return true
     }
-    if (cmd === 'seat') {
-      const s = (arg || '').toLowerCase()
-      const lc = health && health.local
-      if (!SEATS.includes(s)) { setTurns(t => [...t, { who: 'brain', text: `Seat: ${seatName(seatRef.current, lc)}. Say /seat claude, /seat codex or /seat local.` }]); return true }
-      pickSeat(s)
-      const cx = health && health.codex
-      setTurns(t => [...t, { who: 'brain', text: s === 'codex'
-        ? `Seat: Codex (read-only), from the next message in this thread. It reads files and answers; it cannot write, run changing commands or reach the network. ${codexWords(cx)}.`
-        : s === 'local'
-        ? `Seat: ${seatName('local', lc)}, from the next message in this thread. A self-hosted model reads and answers; a write it proposes comes to you as a card. ${(lc && lc.line) || 'local model: status unknown'}.`
-        : 'Seat: Claude, from the next message in this thread.' }])
-      return true
+    if (cmd === 'seat' || (cmd === 'model' && !arg)) {
+      // SEAT-SWITCH-1: /model alone (and /seat alone) opens the switchboard; /seat <name> is the seat on its default model
+      const sw = (arg || '').toLowerCase().trim()
+      if (cmd === 'seat' && SEATS.includes(sw)) { pickSeat(sw, ''); setTurns(t => [...t, { who: 'brain', text: `Now ${SEAT_WORD[sw]}, on its default model, for this thread.` }]); return true }
+      setSeatNote(cmd === 'seat' && sw ? `No seat called "${arg}". Press one below, or /seat claude, codex, local.` : '')
+      setSeatOpen(true); return true
     }
     if (cmd === 'model') {
-      const r = await fetch('/cc/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: arg }) })
-      const d = await r.json().catch(() => ({}))
-      setTurns(t => [...t, { who: 'brain', text: r.ok ? `Model: ${d.model || 'the reasoner\'s default'}. Takes effect on the next turn.` : (d.error || 'not set'), error: !r.ok }])
-      loadHealth(); return true
+      // loose: a short name, a family, a seat word ("codex", "open"); the bridge matches against what this brain has
+      const r = await fetch('/cc/seats/match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: arg, seat: seatRef.current }) }).catch(() => null)
+      const d = r && r.ok ? await r.json().catch(() => ({})) : {}
+      const p = d.pick
+      if (p && p.usable) {
+        pickSeat(p.seat, p.model)
+        setTurns(t => [...t, { who: 'brain', text: `Now ${p.label}${p.model ? '' : ' (its default model)'}, for this thread.` }])
+      } else if (p) {
+        setSeatNote(`${p.label} cannot answer here yet: ${p.why || 'not set up'}. The step is below.`)
+        seatSw.setFocus(p.seat); setSeatOpen(true)
+      } else {
+        setSeatNote(d.line || (r ? `No model called "${arg}" here.` : 'The bridge did not answer; nothing switched.'))
+        setSeatOpen(true)
+      }
+      return true
     }
     if (cmd === 'pane' && arg) { openPane(arg.startsWith('/') ? arg : '/' + arg); return true }
     if (cmd === 'file') {
@@ -3523,7 +3534,7 @@ function CC() {
       return true
     }
     if (cmd === 'help' || cmd === '') {
-      setTurns(t => [...t, { who: 'brain', text: 'Here: /new (new thread), /model sonnet|opus|<id> (or /model alone for the default), /posture cards|auto|judged (how much your own box asks), /seat claude|codex|local (who answers this thread; Codex and Local are read-only; Local asks for writes by card), /files, /jobs, /talk (speak instead of typing; /talk free on for hands-free), /voice on|off|list, /guide (the guide and tutorial), /pane /graph (open a pane), /help. Other slash commands go to the reasoner.' }])
+      setTurns(t => [...t, { who: 'brain', text: 'Here: /new (new thread), /model (who answers this thread and on which model: /model alone lists them, /model opus|codex|open|<name> switches), /posture cards|auto|judged (how much your own box asks), /seat claude|codex|local (the seat on its default model), /files, /jobs, /talk (speak instead of typing; /talk free on for hands-free), /voice on|off|list, /guide (the guide and tutorial), /pane /graph (open a pane), /help. Other slash commands go to the reasoner.' }])
       return true
     }
     return false
@@ -3636,11 +3647,12 @@ function CC() {
     let named = !isNew
     // the seat picked on the blank page follows the thread to its temporary key and then its real id;
     // without this it fell back to Claude the moment the thread got a key (hbar 2026-11-07)
-    if (isNew) { setSeatPick({ key, seat: seatRef.current }); showThread(key) }
+    if (isNew) { setSeatPick({ key, seat: seatRef.current, ...(modelRef.current !== undefined ? { model: modelRef.current } : {}) }); showThread(key) }
     markRunning(key, true)
     try {
       const r = await fetch('/cc/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ message: text, new: isNew, thread: isNew ? null : key, stream: true, reasoner: seatRef.current }) })
+                            body: JSON.stringify({ message: text, new: isNew, thread: isNew ? null : key, stream: true, reasoner: seatRef.current,
+                                                   ...(modelRef.current !== undefined ? { model: modelRef.current } : {}) }) })
       freshRef.current = false
       let data = null
       if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream') && r.body) {
@@ -3658,7 +3670,7 @@ function CC() {
           }
         }
         const reply = data.reply || (r.ok ? '(no answer)' : `The bridge answered ${r.status}.`)
-        if (curRef.current === key) setTurns(t => [...t, { who: 'brain', text: reply, ms: data.ms, error: !!data.error, proposal: data.proposal || null, meta: data.meta || null, pane: data.pane || null }])
+        if (curRef.current === key) setTurns(t => [...t, { who: 'brain', text: reply, ms: data.ms, error: !!data.error, proposal: data.proposal || null, meta: (data.meta || data.reasoner) ? { ...(data.meta || {}), seat: data.reasoner || (data.meta && data.meta.reasoner) } : null, pane: data.pane || null }])
         if (data.pane && curRef.current === key) openPane(data.pane)
       }
       if (isNew && data && data.thread) {
@@ -3997,7 +4009,6 @@ function CC() {
               posture={health && health.box ? (health.posture || 'cards') : null} setPosture={setPosture}
               small={!!paneMode && String(paneMode).startsWith('sys-') && !paneBig}
               extra={<span style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap' }}>
-                <SeatLine seat={seat} onPick={pickSeat} codex={health && health.codex} local={health && health.local} onOpenPane={openPane} onRecheck={() => { recheckCodex(); loadHealth(true) }} />
                 <Chip on={!!look.learn} onClick={() => setLook(look.learn ? (({ learn, ...r }) => r)(look) : { ...look, learn: true })}
                   title="learning mode: bold phrases and code terms get a 'learn' door with a mini lesson (one small side call each, nothing posted here)">learn {look.learn ? 'on' : 'off'}</Chip>
                 <Recall />
@@ -4115,7 +4126,7 @@ function CC() {
                 )}
                 {t.who === 'brain' && typeof t.ms === 'number' && (
                   <div style={{ ...mono, color: C.faint, fontSize: '11px', marginTop: '6px' }}>
-                    {(t.ms / 1000).toFixed(1)} s{t.meta && t.meta.model ? ` · ${shortModel(t.meta.model)}` : ''}{t.meta && (t.meta.in || t.meta.cached) ? ` · ${kTok(t.meta.in)} in${t.meta.cached ? ` (+${kTok(t.meta.cached)} cached)` : ''} · ${kTok(t.meta.out)} out` : ''}{t.meta && t.meta.steps > 1 ? ` · ${t.meta.steps} steps` : ''}{t.sources && t.sources.length ? <span title={t.sources.join('\n')}> · <a onClick={() => openPane({ route: '/graph', title: 'Memory' })} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>{t.sources.length} memor{t.sources.length === 1 ? 'y' : 'ies'} used</a></span> : null} · <CopyLink text={t.text} label="copy" style={{ fontSize: 'inherit', letterSpacing: 'normal', textTransform: 'none' }} />
+                    {(t.ms / 1000).toFixed(1)} s{t.meta && (t.meta.model || t.meta.seat) ? <span data-answeredby="1"> · {answeredBy(t.meta)}</span> : ''}{t.meta && (t.meta.in || t.meta.cached) ? ` · ${kTok(t.meta.in)} in${t.meta.cached ? ` (+${kTok(t.meta.cached)} cached)` : ''} · ${kTok(t.meta.out)} out` : ''}{t.meta && t.meta.steps > 1 ? ` · ${t.meta.steps} steps` : ''}{t.sources && t.sources.length ? <span title={t.sources.join('\n')}> · <a onClick={() => openPane({ route: '/graph', title: 'Memory' })} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>{t.sources.length} memor{t.sources.length === 1 ? 'y' : 'ies'} used</a></span> : null} · <CopyLink text={t.text} label="copy" style={{ fontSize: 'inherit', letterSpacing: 'normal', textTransform: 'none' }} />
                     {health && health.voice && t.text ? <> · <a onClick={() => (speaking ? stopSpeaking() : say(t.text))} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>{speaking ? 'stop' : 'listen'}</a></> : null}
                   </div>
                 )}
@@ -4215,6 +4226,8 @@ function CC() {
             {(thoughts || surfaceOn(layoutBase, 'thoughts')) && <Btn small accent={thoughts} onClick={() => slash(thoughts ? '/thoughts off' : '/thoughts on')} title="Speak, type or attach; filed to the memo tape, not acted on">{thoughts ? 'thoughts: on' : 'just thoughts'}</Btn>}
           </div>
         )}
+        {/* SEAT-SWITCH-1: the switchboard opens just above the composer (the pill below, in the composer row) */}
+        {loggedIn && seatSw.board}
         {/* The composer wraps on a phone (360 px): the textarea takes the first row, the buttons the next. */}
         {/* CORNERS-2: the composer row is an obstacle of the corner stacks; the answers chip and every corner member sit above it, never on the text. */}
         <div data-corner-obstacle="composer" style={{ display: 'flex', flexWrap: paneMode ? 'nowrap' : 'wrap', gap: paneMode ? '6px' : '8px', alignItems: 'flex-end', marginTop: paneMode ? '6px' : '12px' }}>
@@ -4226,6 +4239,9 @@ function CC() {
             style={{ flex: paneMode ? '1 1 auto' : '1 1 240px', minWidth: 0, resize: paneMode ? 'none' : 'vertical', minHeight: paneMode ? '34px' : '48px', maxHeight: paneMode ? '132px' : '50vh',   /* CORNERS-2: dragged taller it stops at half the window, so the conversation and the corner chips keep room above it */ padding: paneMode ? '6px 10px' : '10px 12px', borderRadius: '10px', backgroundColor: C.card, color: C.ink,
                      border: `1px solid ${listening || thoughts ? C.gold : C.line}`, fontFamily: 'inherit', fontSize: look.text || (paneMode ? '15px' : textSize), lineHeight: 1.5, outline: 'none' }} />
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={e => { setFiles(f => [...f, ...Array.from(e.target.files || [])]); e.target.value = '' }} />
+          {/* who answers, at rest: one pill, few words; one press opens the list above (SEAT-SWITCH-1) */}
+          {/* its own slim line right above the box (order -1), so the box keeps its width; inline in a narrow pane */}
+          {loggedIn && <span style={paneMode ? { flex: '0 0 auto', alignSelf: 'center' } : { flex: '0 0 100%', order: -1, display: 'flex' }}>{seatSw.pill}</span>}
           {/* the quiet console (2026-11-06): with the input buttons hidden, Enter sends, drop or paste attaches,
               voice runs hands-free and Esc stops; a stop shows only while an answer runs */}
           {hidden.inputbuttons && active && (paneMode

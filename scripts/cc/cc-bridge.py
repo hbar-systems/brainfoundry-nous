@@ -30,6 +30,9 @@ Endpoints (JSON):
                           parent as a card, handed to the parent's page in GET /cc/jobs?take=1&thread=<parent> -> "reports"
   GET  /cc/local/status   {"configured","reachable","model","host","mode","label","line","engine","private","chosen"}  (live GET <base>/models, 5 s)
   POST /cc/seat/private   {"on": true|false} -> {"ok","local"}: the person chooses the private brain (SEAT-3)
+  GET  /cc/seats[?thread=] the switchboard (SEAT-SWITCH-1): every seat and its models, usable or with the one step that enables it; the thread's hold
+  POST /cc/seats/match    {"q", "seat"?} -> {"pick": {seat, model, label, usable, ...}} or {"pick": null, "nearest", "line"} (/model <q>)
+  POST /cc/seats/hold     {"thread", "seat", "model"} -> {"ok","thread"}: the thread answers on that seat and model from its next turn
   GET  /cc/codex/status   {"installed","signedIn","method","mode","label"}  (?fresh=1 skips the 20 s cache)
   POST /cc/new            fresh thread
   GET  /cc/threads/style?brain=<id>  {"ok","style"}: one thread's look by id, archived or not, whatever the list shows (SKIN-4)
@@ -593,6 +596,7 @@ import cc_doors  # noqa: E402   the doors view (2026-11-08)
 import cc_tailnet_door  # noqa: E402   the read-only tailnet page door (TAILNET-DOOR-1, 2026-11-29)
 import cc_codex_gate  # noqa: E402   the Codex seat's gated write mode (2026-11-03, CC_CODEX_WRITE=1)
 import cc_local  # noqa: E402   the Local seat (2026-10-25): Codex's machinery, a self-hosted model
+import cc_seats  # noqa: E402   the switchboard (SEAT-SWITCH-1): seats, models, /model matching, the per-thread hold
 import cc_private  # noqa: E402   the private seat's lean engine (SEAT-3, 2026-11-23): Ollama direct, three read-only tools
 import cc_systems  # noqa: E402   the systems board (BOARD-3, 2026-11-12)
 import cc_swap  # noqa: E402   a standing thread keeps its place while the session under it starts fresh (THREAD-SWAP-1)
@@ -3533,6 +3537,8 @@ def _record_turn(state: dict, message: str, reply: str, card: dict | None, earli
                  "title": title, "started": now, "last": now, "via": source}
         if state.get("reasoner") in REASONERS:
             entry["reasoner"] = state["reasoner"]
+        if isinstance(state.get("models"), dict):
+            entry["models"] = state["models"]
         if state.get("codex_id"):
             entry["codex"] = state["codex_id"]
         if state.get("local_id"):
@@ -3567,6 +3573,10 @@ def _record_turn(state: dict, message: str, reply: str, card: dict | None, earli
                 th["local"] = state["local_id"]
             if state.get("reasoner") in REASONERS:
                 th["reasoner"] = state["reasoner"]
+            if isinstance(state.get("models"), dict):
+                th["models"] = state["models"]
+            elif "models" in th and "models" not in state:
+                th.pop("models", None)
     _threads_save(threads)
     return state
 
@@ -4343,7 +4353,7 @@ def _stream_turn(cmd: list[str], on_event, run: Run | None = None, prompt: str =
     return result, err, proc.returncode
 
 
-def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_event=None, run: Run | None = None, recent: str = "", first_use: str = "", seed: str = "") -> tuple[str, str | None, bool]:
+def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_event=None, run: Run | None = None, recent: str = "", first_use: str = "", seed: str = "", model: str = "") -> tuple[str, str | None, bool]:
     """A turn. With on_event, the reasoner streams (start / text / tool events) and the
     same reply comes back at the end; META holds the last turn's usage for the page."""
     prompt, used = _compose(message, recent, first_use, seed)
@@ -4364,8 +4374,8 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
     if WORK_DIR and BOX_ENABLED and not SAME_ROOT:
         cmd += ["--add-dir", WORK_DIR]
     cmd += ["--add-dir", str(OUT_DIR), "--add-dir", str(IN_DIR)]
-    if _model_current():
-        cmd += ["--model", _model_current()]
+    if model or _model_current():   # the thread's own model (SEAT-SWITCH-1), else the brain's default
+        cmd += ["--model", model or _model_current()]
     if BOX_ENABLED and GATE is not None:
         cmd += ["--settings", _hook_settings(), *cc_guard.setting_sources_args()]
         if _posture_current() == "auto":
@@ -4395,10 +4405,10 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
             err = err_msg or (stderr or out or "no output").strip()[-600:]
             low = err.lower()
             if session_id and ("session" in low or "resume" in low) and not err_msg and not emitted["any"]:
-                return _run_turn(message, None, on_event=on_event, run=run, seed=seed)
+                return _run_turn(message, None, on_event=on_event, run=run, seed=seed, model=model)
             if "refresh oauth token" in low and not _retry and not emitted["any"]:
                 time.sleep(4)
-                return _run_turn(message, session_id, _retry=True, on_event=on_event, run=run, recent=recent, seed=seed)
+                return _run_turn(message, session_id, _retry=True, on_event=on_event, run=run, recent=recent, seed=seed, model=model)
             if "log in" in low or "login" in low or "not authenticated" in low or "sign in again" in low:
                 return "The reasoner's sign-in needs renewing. Use disconnect and connect again below.", session_id, True
             return f"The reasoner could not answer this turn: {err}", session_id, True
@@ -4421,11 +4431,11 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
             err = err_msg or (proc.stderr or out or "no output").strip()[-600:]
             low = err.lower()
             if session_id and ("session" in low or "resume" in low) and not err_msg:
-                return _run_turn(message, None, seed=seed)
+                return _run_turn(message, None, seed=seed, model=model)
             if "refresh oauth token" in low and not _retry:
                 # Two processes refreshing the same sign-in at once; the vendor calls it transient.
                 time.sleep(4)
-                return _run_turn(message, session_id, _retry=True, recent=recent, seed=seed)
+                return _run_turn(message, session_id, _retry=True, recent=recent, seed=seed, model=model)
             if "log in" in low or "login" in low or "not authenticated" in low or "sign in again" in low:
                 return "The reasoner's sign-in needs renewing. Use disconnect and connect again below.", session_id, True
             return f"The reasoner could not answer this turn: {err}", session_id, True
@@ -4445,7 +4455,7 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
     # turns), and a subagent can out-write the main model (2026-10-14), so the most-output guess is
     # only the fallback when no init event was seen.
     models = sorted(mu, key=lambda k: -int((mu.get(k) or {}).get("outputTokens") or 0)) if isinstance(mu, dict) else []
-    META.update({"model": data.get("_init_model") or (models[0] if models else (_model_current() or None)),
+    META.update({"model": data.get("_init_model") or (models[0] if models else (model or _model_current() or None)),
                  "in_fresh": int(usage.get("input_tokens") or 0),
                  "cache_write": int(usage.get("cache_creation_input_tokens") or 0),
                  # "in" is what was newly read this turn; "cached" is the thread and instructions
@@ -4663,6 +4673,53 @@ def _default_seat() -> str:
     return "claude"
 
 
+# ---- the switchboard (SEAT-SWITCH-1, 2026-12-21; scripts/cc/cc_seats.py) ----
+SEATS_CACHE: dict = {"at": 0.0, "cat": None}
+SEATS_TTL = 30.0
+
+
+def _seats_catalog(fresh: bool = False) -> dict:
+    """Every seat and model this brain can answer with now, from the bridge's own facts: the Claude sign-in and
+    CC_MODEL, the Codex sign-in and the Codex CLI's model list (~/.codex/models_cache.json, the hands' own), the
+    Local endpoint's listed models, and when no open model is set, the stack's Ollama (to say what one step would
+    give). Probes take at most 3 s each and are cached 30 s; read only on a press, never on the health poll."""
+    if not fresh and SEATS_CACHE["cat"] is not None and time.time() - SEATS_CACHE["at"] < SEATS_TTL:
+        return SEATS_CACHE["cat"]
+    lst = cc_local.settings(os.environ)
+    local = _local_status(live=False)
+    local_list: list = []
+    here: list = []
+    if lst["base"]:
+        got = cc_seats.endpoint_models(lst["base"], lst["key"])
+        local["reachable"] = got is not None
+        if got is None:
+            local["reason"] = cc_local.NOT_ANSWERING
+        local_list = got or []
+    else:
+        here = cc_seats.endpoint_models(os.environ.get("CC_PRIVATE_URL") or cc_local.PRIVATE_URL) or []
+    cat = cc_seats.catalog(claude_in=bool(_auth_status().get("loggedIn")), claude_default=_model_current(),
+                           codex=_codex_status(fresh=fresh), codex_list=cc_seats.codex_models(HANDS_HOME / ".codex" / "models_cache.json"),
+                           codex_default=CODEX_MODEL, local=local, local_list=local_list, ollama_here=here)
+    SEATS_CACHE.update({"at": time.time(), "cat": cat})
+    return cat
+
+
+def _seats_hold(brain: str, seat: str, model: str) -> dict | None:
+    """The thread answers on `seat` with `model` ("" = the seat's default) from its next turn; the box's current
+    state follows when it is that thread. None when the thread is unknown."""
+    threads = _threads_load()
+    th = next((x for x in threads if x.get("brain") == brain), None)
+    if not th:
+        return None
+    cc_seats.hold(th, seat, model)
+    _threads_save(threads)
+    st = _load_state()
+    if st.get("brain_session_id") == brain:
+        cc_seats.hold(st, seat, model)
+        _save_state(st)
+    return {"brain": brain, "reasoner": th.get("reasoner"), "models": th.get("models") or {}}
+
+
 def _reasoner_pick(requested, thread_entry: dict | None, state: dict, default=None) -> str:
     """Which seat answers: the one this turn asks for, else the thread's own, else default()
     (the signed-in seat, _default_seat), else Claude."""
@@ -4711,7 +4768,7 @@ def _run_private_turn(message: str, session_id: str | None, lst: dict, on_event,
 
 
 def _run_codex_turn(message: str, session_id: str | None, on_event=None, run: Run | None = None,
-                    recent: str = "", first_use: str = "", seat: str = "codex") -> tuple[str, str | None, bool]:
+                    recent: str = "", first_use: str = "", seat: str = "codex", model: str = "") -> tuple[str, str | None, bool]:
     """A turn on the Codex seat (seat="local": the same machinery on a self-hosted model, cc_local.py): `codex exec --json` as the hands, read-only, the prompt on stdin.
     Streams start / block / text / tool like the Claude seat. Refuses (is_error, no fallback) when
     the binary is missing or not signed in."""
@@ -4719,7 +4776,10 @@ def _run_codex_turn(message: str, session_id: str | None, on_event=None, run: Ru
     local = seat == "local"
     name = "Local" if local else "Codex"
     lst = cc_local.settings(os.environ) if local else {}
-    model = (lst["model"] if local else CODEX_MODEL)
+    if local and model:
+        lst = {**lst, "model": model}         # the thread's own open model (SEAT-SWITCH-1)
+    codex_model = model or CODEX_MODEL        # the thread's own Codex model, else the brain's default
+    model = (lst["model"] if local else codex_model)
     META.update({"reasoner": seat, "model": model or seat})
     no = cc_local.probe(lst) if local else cc_codex.refusal(_codex_status(fresh=True))
     if no:
@@ -4742,9 +4802,9 @@ def _run_codex_turn(message: str, session_id: str | None, on_event=None, run: Ru
         if write and local:
             cmd = cc_local.build_write_cmd(CODEX_BIN, RUN_CWD, lst, session_id, sandbox=CODEX_WRITE_SANDBOX)
         elif write:
-            cmd = cc_codex_gate.build_cmd(CODEX_BIN, RUN_CWD, session_id, CODEX_MODEL, sandbox=CODEX_WRITE_SANDBOX)
+            cmd = cc_codex_gate.build_cmd(CODEX_BIN, RUN_CWD, session_id, codex_model, sandbox=CODEX_WRITE_SANDBOX)
         else:
-            cmd = cc_local.build_cmd(CODEX_BIN, RUN_CWD, lst, session_id) if local else cc_codex.build_cmd(CODEX_BIN, RUN_CWD, session_id, CODEX_MODEL)
+            cmd = cc_local.build_cmd(CODEX_BIN, RUN_CWD, lst, session_id) if local else cc_codex.build_cmd(CODEX_BIN, RUN_CWD, session_id, codex_model)
     except cc_codex.Unsafe as e:
         return f"The {name} seat refused to start: {e}. Nothing ran.", session_id, True
     prompt, used = _compose(message, recent, first_use)
@@ -4913,7 +4973,7 @@ def _box_wait_next() -> None:
         threading.Thread(target=_turn, args=(item["message"],), daemon=True,
                          kwargs={"thread": None, "new": True, "source": item["source"], "waited": True,
                                  "reasoner": item.get("reasoner"), "parent": item.get("parent"),
-                                 "label": item.get("label") or ""}).start()
+                                 "label": item.get("label") or "", "model": item.get("model")}).start()
 
 
 def _drain(thread: str) -> None:
@@ -4961,7 +5021,7 @@ def _slot_wait(thread: str | None) -> dict | None:
             "threads": [{"thread": x.thread, "title": (x.title or "")[:80]} for x in active if x.thread]}
 
 
-def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "") -> tuple[int, dict]:
+def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "", model: str | None = None) -> tuple[int, dict]:
     """A turn, then the thread's next queued message (if any) is started, then the box's wait line."""
     if thread and not new and source not in ("steer", "note"):
         # INLINE-1: the owner wrote into the thread, so its open cards from before are answered
@@ -4969,7 +5029,7 @@ def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: s
             CARDLOG.answer_before(thread)
         except Exception:  # noqa: BLE001
             pass
-    status, payload = _turn_inner(message, thread=thread, new=new, on_run=on_run, source=source, queue=queue, from_queue=from_queue, waited=waited, reasoner=reasoner, parent=parent, label=label)
+    status, payload = _turn_inner(message, thread=thread, new=new, on_run=on_run, source=source, queue=queue, from_queue=from_queue, waited=waited, reasoner=reasoner, parent=parent, label=label, model=model)
     if status in (200, 500):
         # a thread started from another thread's choice button tells that thread how the turn ended (REPORT-1)
         _report_to_parent(status, payload, parent if new else None, label)
@@ -4980,7 +5040,7 @@ def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: s
     return status, payload
 
 
-def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "") -> tuple[int, dict]:
+def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "", model: str | None = None) -> tuple[int, dict]:
     """One turn, for the page and for Telegram (2026-09-29). Picks the conversation (an explicit
     thread, a new one, or the box's current one), registers the Run, runs the reasoner, records
     the turn in the brain, emits "done" to every sink, and returns (status, payload). on_run(run)
@@ -4998,7 +5058,8 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
         if explicit is None:
             return 404, {"error": "no such thread", "reply": "That conversation is not on this box any more; start a new one."}
         state = {"session_id": explicit.get("claude"), "brain_session_id": explicit["brain"], "title": explicit.get("title"),
-                 "prompt_hash": PROMPT_HASH, "codex_id": explicit.get("codex"), "local_id": explicit.get("local"), "reasoner": explicit.get("reasoner")}
+                 "prompt_hash": PROMPT_HASH, "codex_id": explicit.get("codex"), "local_id": explicit.get("local"), "reasoner": explicit.get("reasoner"),
+                 **({"models": explicit["models"]} if isinstance(explicit.get("models"), dict) else {})}
     else:
         state = _load_state()
         # A thread started under older instructions carries their conclusions ("I can't
@@ -5032,7 +5093,7 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
         active = _runs_active()
         if len(active) >= MAX_RUNS and not from_queue:
             if new:
-                n = _box_wait_add({"kind": "new", "message": message, "source": source, "at": time.time(), "reasoner": reasoner,
+                n = _box_wait_add({"kind": "new", "message": message, "source": source, "at": time.time(), "reasoner": reasoner, "model": model,
                                    "parent": parent, "label": label}, front=waited)
                 return 202, {"waiting": n, "reply": f"{len(active)} conversations are answering; this one waits in line "
                                                     f"({n} in line) and starts by itself when one finishes."}
@@ -5051,18 +5112,20 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
     t0 = time.time()
     seat = _reasoner_pick(reasoner, explicit, {} if new else state, default=_default_seat)
     skey = {"codex": "codex_id", "local": "local_id"}.get(seat, "session_id")   # each seat keeps its own session in the thread
+    # the model inside the seat (SEAT-SWITCH-1): the one this turn names, else the one the thread holds for this seat
+    tmodel = cc_seats.model_pick(model, None if new else (explicit or state), seat)
     try:
         fresh = new or not state.get(skey)   # a new thread, or one this seat has not seen yet
         if seat in READ_ONLY_SEATS:
             reply, sid, is_error = _run_codex_turn(message, state.get(skey), on_event=run.emit, run=run,
-                                                   recent=_recent(message, fresh), first_use=_first_use(fresh), seat=seat)
+                                                   recent=_recent(message, fresh), first_use=_first_use(fresh), seat=seat, model=tmodel)
         else:
             swap = {} if fresh else _swap_before(state)
             reply, sid, is_error = _run_turn(message, None if swap.get("swap") else state.get(skey), on_event=run.emit, run=run,
-                                             recent=_recent(message, fresh), first_use=_first_use(fresh), seed=swap.get("seed") or "")
+                                             recent=_recent(message, fresh), first_use=_first_use(fresh), seed=swap.get("seed") or "", model=tmodel)
             sid = _swap_after(swap, sid, bool(is_error or run.stopped))
             state["ctx"] = 0 if swap.get("swap") and sid == swap["old"] else run.ctx   # a swap that failed measures nothing
-        state["reasoner"] = seat
+        cc_seats.hold(state, seat, tmodel)   # state["reasoner"] = seat, and the model it ran (held for the thread)
         if sid:
             state[skey] = sid
             state["prompt_hash"] = PROMPT_HASH
@@ -5112,7 +5175,7 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                 st = _load_state()
                 if st.get(skey) == sid or not st.get(skey):
                     st[skey] = sid
-                    st["reasoner"] = seat
+                    cc_seats.hold(st, seat, tmodel)
                     st = _record_turn(st, message, rec_reply, card, _earlier_pieces(run), source=source)
                     _save_state(st)
                 state = st
@@ -5121,7 +5184,7 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                 cur = _load_state()
                 if cur.get("brain_session_id") == state.get("brain_session_id"):
                     cur["session_id"] = state.get("session_id"); cur["prompt_hash"] = PROMPT_HASH
-                    cur["codex_id"] = state.get("codex_id"); cur["local_id"] = state.get("local_id"); cur["reasoner"] = seat
+                    cur["codex_id"] = state.get("codex_id"); cur["local_id"] = state.get("local_id"); cc_seats.hold(cur, seat, tmodel)
                     _save_state(cur)
             run.thread = state.get("brain_session_id") or run.thread
             run.title = state.get("title") or run.title
@@ -5151,7 +5214,8 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                estimate=seat != "local" and _auth_status().get("method") != "api-key")
     payload = {"reply": reply, "session_id": sid, "ms": ms, "error": is_error, "proposal": card, "pane": pane, "meta": dict(META),
                "thread": run.thread, "title": run.title, "run": run.id, "sources": list(LAST_SOURCES),
-               "stopped": bool(run.stopped), "reasoner": seat}
+               "stopped": bool(run.stopped), "reasoner": seat, "seat_model": tmodel,
+               "seat_label": cc_seats.label(seat, tmodel)}
     run.emit("done", payload)
     _runs_prune()
     return 200, payload
@@ -7184,6 +7248,15 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/mail/count":
             self._send(200, _mail_count())
             return
+        if route == "/seats":
+            qs = self._query()
+            cat = dict(_seats_catalog(fresh=qs.get("fresh") == "1"))
+            want = (qs.get("thread") or "").strip()
+            th = next((x for x in _threads_load() if x.get("brain") == want), None) if want else None
+            if th:
+                cat["held"] = {"seat": th.get("reasoner") or "", "model": ((th.get("models") or {}).get(th.get("reasoner") or "") or "")}
+            self._send(200, cat)
+            return
         if route == "/health":
             _st = _load_state()
             # ?fresh=1 (2026-11-08): the page asks for it when a sign-in panel closes or recheck is
@@ -7994,6 +8067,25 @@ class Handler(BaseHTTPRequestHandler):
             print(f"posture set to {want}", flush=True)
             self._send(200, {"ok": True, "posture": want})
             return
+        if route == "/seats/match":
+            q = str(req.get("q", ""))[:120]
+            cur = req.get("seat") if req.get("seat") in REASONERS else "claude"
+            self._send(200, cc_seats.match(q, _seats_catalog(), cur))
+            return
+        if route == "/seats/hold":
+            want = str(req.get("thread", "")).strip()
+            seat_w = req.get("seat")
+            m = req.get("model", "")
+            if seat_w not in REASONERS or not isinstance(m, str) or (m and not cc_seats.MODEL_OK.match(m)):
+                self._send(400, {"ok": False, "error": "seat is claude, codex or local; model a model name or empty"})
+                return
+            th = _seats_hold(want, seat_w, m)
+            if not th:
+                self._send(404, {"ok": False, "error": "no such thread"})
+                return
+            print(f"thread {want[:8]} held on {seat_w} {m or 'default'}", flush=True)
+            self._send(200, {"ok": True, "thread": th, "label": cc_seats.label(seat_w, m, _seats_catalog())})
+            return
         if route == "/model":
             m = str(req.get("model", "")).strip()
             if len(m) > 80 or any(c in m for c in " \n\t\"'"):
@@ -8066,7 +8158,8 @@ class Handler(BaseHTTPRequestHandler):
             # today's instructions so the hash rule does not immediately reset it.
             _save_state({"session_id": th.get("claude"), "brain_session_id": th["brain"],
                          "title": th.get("title"), "prompt_hash": PROMPT_HASH,
-                         "codex_id": th.get("codex"), "local_id": th.get("local"), "reasoner": th.get("reasoner")})
+                         "codex_id": th.get("codex"), "local_id": th.get("local"), "reasoner": th.get("reasoner"),
+                         **({"models": th["models"]} if isinstance(th.get("models"), dict) else {})})
             print(f"thread switched to {th['brain'][:8]}", flush=True)
             self._send(200, {"ok": True, "current": th["brain"]})
             return
@@ -8353,6 +8446,10 @@ class Handler(BaseHTTPRequestHandler):
         if seat is not None and seat not in REASONERS:
             self._send(400, {"error": "reasoner must be claude, codex or local"})
             return
+        tmodel = req.get("model")   # SEAT-SWITCH-1: the thread's model inside its seat; absent = the thread's hold
+        if tmodel is not None and not (isinstance(tmodel, str) and (tmodel == "" or cc_seats.MODEL_OK.match(tmodel))):
+            self._send(400, {"error": "model: a model name (letters, digits, . _ : / - [ ]), or empty for the seat's default"})
+            return
         dup = _duplicate(str(req.get("thread") or "").strip() or None, message)
         if dup:
             self._send(202, dup)
@@ -8363,7 +8460,7 @@ class Handler(BaseHTTPRequestHandler):
         if parent and not (req.get("new") is True and any(x.get("brain") == parent for x in _threads_load())):
             parent = None
         status, payload = _turn(message, thread=str(req.get("thread") or "").strip() or None, new=req.get("new") is True, on_run=on_run, queue=req.get("queue") is True, reasoner=seat,
-                                parent=parent, label=str(req.get("label") or "")[:120] if parent else "")
+                                parent=parent, label=str(req.get("label") or "")[:120] if parent else "", model=tmodel)
         if status >= 300:
             SENT.forget((str(req.get("thread") or "").strip(), message))
         if status != 200 or not stream:

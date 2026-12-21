@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { wake as wakePresses } from '../lib/presses'
 import { setConsoleTheme, setFont as setSkinFont } from '../lib/skin'
+import { SeatBoard, loadSeats } from '../components/SeatSwitch'
 
 const API = '/api/bf'
 
@@ -190,6 +191,7 @@ function BrainLayoutPanel() {
   const [tabs, setTabs] = useState([])
   const [accents, setAccents] = useState(['default'])
   const [protectedTabs, setProtectedTabs] = useState([])
+  const [apps, setApps] = useState([])
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const [msg, setMsg] = useState(null)
@@ -213,6 +215,7 @@ function BrainLayoutPanel() {
       const d = await api('/appearance')
       setCfg(d.config); setTabs(d.tabs || []); setAccents(d.accents || ['default'])
       setProtectedTabs(d.protected_tabs || [])
+      setApps(d.apps || [])
       applyLive(d.config)
     } catch (e) { setErr(String(e.message || e)) }
   }
@@ -287,6 +290,9 @@ function BrainLayoutPanel() {
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
     save({ tabOrder: arr })
   }
+  // Apps in the menu (EXTEND-1, 2026-12-19): an installed app pinned here gets its own tab after the built-ins.
+  const isPinned = (id) => (cfg.pinnedApps || []).includes(id)
+  const togglePinned = (id) => save({ pinnedApps: isPinned(id) ? cfg.pinnedApps.filter(x => x !== id) : [...(cfg.pinnedApps || []), id] })
   const labelFor = (id) => (tabs.find(t => t.id === id) || {}).label || id
 
   return (
@@ -376,6 +382,24 @@ function BrainLayoutPanel() {
           })}
         </div>
       </div>
+
+      {/* Apps in the menu: installed apps pinned as tabs (EXTEND-1) */}
+      {apps.length > 0 && (
+        <div style={{ marginBottom: 18 }}>
+          <div style={{ fontSize: 12, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Apps in the menu</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {apps.map(a => (
+              <button key={a.id} onClick={() => togglePinned(a.id)} disabled={busy} aria-pressed={isPinned(a.id)}
+                style={{ padding: '6px 10px', background: isPinned(a.id) ? 'var(--surface2)' : 'transparent',
+                  color: isPinned(a.id) ? 'var(--text)' : 'var(--text-dim)',
+                  border: `1px solid ${isPinned(a.id) ? 'var(--accent)' : 'var(--border)'}`,
+                  borderRadius: 8, cursor: 'pointer', fontSize: 12 }}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Natural-language input — thin translator to a validated diff */}
       <div style={{ marginBottom: 18 }}>
@@ -633,6 +657,31 @@ function KeysPanel() {
         )
       })}
       {err && <div style={{ color: '#d97777', fontSize: 12, marginTop: 10 }}>{err}</div>}
+    </div>
+  )
+}
+
+// ---------- Seats (SEAT-SWITCH-1, 2026-12-21) ----------
+// Who answers in the console: every seat and model the bridge knows, the faded ones with the one step that turns them
+// on. A thread switches from its own composer (the pill, or /model); here a Claude chip sets the brain-wide default for
+// threads that hold no model of their own (the bridge's CC_MODEL, as /model did before).
+function SeatsPanel() {
+  const [cat, setCat] = useState(null)
+  const [note, setNote] = useState('')
+  const load = (fresh) => (fresh ? fetch('/cc/seats?fresh=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null) : loadSeats()).then(d => setCat(d || { seats: [] }))
+  useEffect(() => { load(false) }, [])
+  const claude = cat && (cat.seats || []).find(x => x.seat === 'claude')
+  const pick = async (seat, model) => {
+    if (seat !== 'claude') { setNote('Codex and the open model switch per thread: the pill beside the composer, or /model there.'); return }
+    const want = model || (claude && claude.default_model) || ''
+    const r = await fetch('/cc/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: want }) }).catch(() => null)
+    setNote(r && r.ok ? `New threads on Claude now start on ${want || 'the CLI default'}. A thread's own pick stays its own.` : 'Not saved; the bridge did not answer.')
+    load(true)
+  }
+  return (
+    <div style={{ paddingTop: 8 }}>
+      <SeatBoard seat="claude" model={(claude && claude.default_model) || ''} cat={cat} onPick={pick} note={note}
+        onOpen={(route) => { window.location.href = route }} onRecheck={() => load(true)} />
     </div>
   )
 }
@@ -2096,6 +2145,10 @@ export default function Settings() {
 
       <Section title="Keys" subtitle="Bring your own — Anthropic, OpenAI, Gemini, and more.">
         <KeysPanel />
+      </Section>
+
+      <Section title="Seats" subtitle="Who answers in the console: Claude, Codex, an open model, and the model inside each.">
+        <SeatsPanel />
       </Section>
 
       <Section title="Models" subtitle="Local Ollama is free. Cloud providers unlock when keyed.">
