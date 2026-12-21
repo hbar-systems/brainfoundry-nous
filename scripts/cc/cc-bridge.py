@@ -598,6 +598,8 @@ import cc_codex_gate  # noqa: E402   the Codex seat's gated write mode (2026-11-
 import cc_local  # noqa: E402   the Local seat (2026-10-25): Codex's machinery, a self-hosted model
 import cc_seats  # noqa: E402   the switchboard (SEAT-SWITCH-1): seats, models, /model matching, the per-thread hold
 import cc_private  # noqa: E402   the private seat's lean engine (SEAT-3, 2026-11-23): Ollama direct, three read-only tools
+import cc_general  # noqa: E402   the general seat (SEATS-2): any Chat Completions address from Settings, docs/seats.md
+import cc_commands  # noqa: E402   the "/" list per seat, the seat's own commands, effort and plan per thread (SEATS-2)
 import cc_systems  # noqa: E402   the systems board (BOARD-3, 2026-11-12)
 import cc_swap  # noqa: E402   a standing thread keeps its place while the session under it starts fresh (THREAD-SWAP-1)
 import cc_systems_done  # noqa: E402   what each system already finished (SYSTEMS-PAGES-1, 2026-11-27)
@@ -3567,6 +3569,13 @@ def _record_turn(state: dict, message: str, reply: str, card: dict | None, earli
                 th["claude"] = state["session_id"]
             if state.get("ctx"):
                 th["ctx"] = state["ctx"]
+            if state.get("window"):
+                th["window"] = state["window"]
+            for k in ("effort", "plan"):   # SEATS-2: held on the thread
+                if state.get(k):
+                    th[k] = state[k]
+                else:
+                    th.pop(k, None)
             if state.get("codex_id"):
                 th["codex"] = state["codex_id"]
             if state.get("local_id"):
@@ -4353,7 +4362,7 @@ def _stream_turn(cmd: list[str], on_event, run: Run | None = None, prompt: str =
     return result, err, proc.returncode
 
 
-def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_event=None, run: Run | None = None, recent: str = "", first_use: str = "", seed: str = "", model: str = "") -> tuple[str, str | None, bool]:
+def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_event=None, run: Run | None = None, recent: str = "", first_use: str = "", seed: str = "", model: str = "", held: dict | None = None) -> tuple[str, str | None, bool]:
     """A turn. With on_event, the reasoner streams (start / text / tool events) and the
     same reply comes back at the end; META holds the last turn's usage for the page."""
     prompt, used = _compose(message, recent, first_use, seed)
@@ -4376,10 +4385,16 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
     cmd += ["--add-dir", str(OUT_DIR), "--add-dir", str(IN_DIR)]
     if model or _model_current():   # the thread's own model (SEAT-SWITCH-1), else the brain's default
         cmd += ["--model", model or _model_current()]
+    cmd += cc_commands.claude_flags(held)   # SEATS-2: the thread's effort (--effort <level>)
+    plan = cc_commands.plan_on(held)        # SEATS-2: plan mode reads and plans, changes nothing: stricter than any posture
     if BOX_ENABLED and GATE is not None:
         cmd += ["--settings", _hook_settings(), *cc_guard.setting_sources_args()]
-        if _posture_current() == "auto":
+        if plan:
+            cmd += ["--permission-mode", "plan"]
+        elif _posture_current() == "auto":
             cmd += ["--permission-mode", "auto"]
+    elif plan:
+        cmd += ["--permission-mode", "plan"]
     if session_id:
         cmd += ["--resume", session_id]
     META.clear()
@@ -4405,10 +4420,10 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
             err = err_msg or (stderr or out or "no output").strip()[-600:]
             low = err.lower()
             if session_id and ("session" in low or "resume" in low) and not err_msg and not emitted["any"]:
-                return _run_turn(message, None, on_event=on_event, run=run, seed=seed, model=model)
+                return _run_turn(message, None, on_event=on_event, run=run, seed=seed, model=model, held=held)
             if "refresh oauth token" in low and not _retry and not emitted["any"]:
                 time.sleep(4)
-                return _run_turn(message, session_id, _retry=True, on_event=on_event, run=run, recent=recent, seed=seed, model=model)
+                return _run_turn(message, session_id, _retry=True, on_event=on_event, run=run, recent=recent, seed=seed, model=model, held=held)
             if "log in" in low or "login" in low or "not authenticated" in low or "sign in again" in low:
                 return "The reasoner's sign-in needs renewing. Use disconnect and connect again below.", session_id, True
             return f"The reasoner could not answer this turn: {err}", session_id, True
@@ -4431,11 +4446,11 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
             err = err_msg or (proc.stderr or out or "no output").strip()[-600:]
             low = err.lower()
             if session_id and ("session" in low or "resume" in low) and not err_msg:
-                return _run_turn(message, None, seed=seed, model=model)
+                return _run_turn(message, None, seed=seed, model=model, held=held)
             if "refresh oauth token" in low and not _retry:
                 # Two processes refreshing the same sign-in at once; the vendor calls it transient.
                 time.sleep(4)
-                return _run_turn(message, session_id, _retry=True, recent=recent, seed=seed, model=model)
+                return _run_turn(message, session_id, _retry=True, recent=recent, seed=seed, model=model, held=held)
             if "log in" in low or "login" in low or "not authenticated" in low or "sign in again" in low:
                 return "The reasoner's sign-in needs renewing. Use disconnect and connect again below.", session_id, True
             return f"The reasoner could not answer this turn: {err}", session_id, True
@@ -4463,7 +4478,9 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
                  "in": int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0),
                  "cached": int(usage.get("cache_read_input_tokens") or 0),
                  "out": int(usage.get("output_tokens") or 0), "steps": int(data.get("num_turns") or 0),
-                 "cost": data.get("total_cost_usd")})
+                 "cost": data.get("total_cost_usd"),
+                 # SEATS-2: the window of the model the turn ran on, for "N% context" at rest
+                 "window": int(((mu.get(data.get("_init_model") or (models[0] if models else "")) or {}) if isinstance(mu, dict) else {}).get("contextWindow") or 0)})
     reply = data.get("result") or data.get("text") or json.dumps(data)[:2000]
     return reply, data.get("session_id") or session_id, bool(data.get("is_error"))
 
@@ -4700,8 +4717,177 @@ def _seats_catalog(fresh: bool = False) -> dict:
     cat = cc_seats.catalog(claude_in=bool(_auth_status().get("loggedIn")), claude_default=_model_current(),
                            codex=_codex_status(fresh=fresh), codex_list=cc_seats.codex_models(HANDS_HOME / ".codex" / "models_cache.json"),
                            codex_default=CODEX_MODEL, local=local, local_list=local_list, ollama_here=here)
+    _seats_with_endpoints(cat, _endpoints())
     SEATS_CACHE.update({"at": time.time(), "cat": cat})
     return cat
+
+
+# ---- the general seat (SEATS-2, 2026-12-21; scripts/cc/cc_general.py, docs/seats.md) ----
+ENDPOINTS_FILE = STATE_DIR / cc_general.FILE    # mode 0600, keys included; never in the repo, never sent to the page
+
+
+def _endpoints() -> list:
+    return cc_general.load(ENDPOINTS_FILE)
+
+
+def _seats_with_endpoints(cat: dict, eps: list) -> dict:
+    """The addresses added in Settings are models of the Any-model seat (seat id "local"): one chip each, usable at
+    once. With no Local endpoint set, the seat answers on them and its first one is the seat's default."""
+    if not eps:
+        return cat
+    for s in cat.get("seats", []):
+        if s.get("seat") != "local":
+            continue
+        chips = cc_general.chips(eps)
+        if s.get("usable"):
+            s["models"] = list(s.get("models") or []) + chips
+        else:
+            for k in ("why", "step", "route"):
+                s.pop(k, None)
+            chips[0]["default"] = True
+            s.update({"usable": True, "models": chips, "default_model": chips[0]["id"], "mode": "read-only"})
+    return cat
+
+
+def _general_default() -> str:
+    """The Any-model seat's model when a thread holds none and no Local endpoint is set: the first Settings address."""
+    if cc_local.settings(os.environ)["base"]:
+        return ""
+    eps = _endpoints()
+    return cc_general.model_id(eps[0]["name"], eps[0]["models"][0]) if eps else ""
+
+
+def _run_general_turn(message: str, session_id: str | None, ep: dict, model: str, on_event, run, recent: str, first_use: str):
+    """A turn on a Chat Completions address from Settings: the Local seat's instructions and composed prompt, the
+    private engine's three read tools as the hands user (none on a talk-only address), the same box-proposal card path."""
+    sid = session_id if (session_id and re.fullmatch(r"[a-f0-9]{32}", session_id)) else uuid.uuid4().hex
+    hist_file = PRIVATE_DIR / f"{sid}.json"
+    try:
+        history = json.loads(hist_file.read_text())
+    except Exception:
+        history = []
+    prompt, used = _compose(message, recent, first_use)
+    print(f"memory chunks={used} recent={len(recent)} seat=local engine=general at={ep['name']}", flush=True)
+    on_event("start", {"model": model, "session_id": sid, "reasoner": "local"})
+
+    def _run_tool(argv):
+        p = subprocess.run(_as_hands(argv), cwd=RUN_CWD, capture_output=True, text=True, timeout=30)
+        return p.stdout, p.returncode
+    d = cc_general.run_turn(ep, model, LOCAL_SYSTEM, prompt, history, RUN_CWD, _run_tool, on_event=on_event)
+    META.update({"in": d["in"], "cached": 0, "out": d["out"], "steps": d["steps"], "cost": d.get("cost"),
+                 "model": f"{ep['name']} · {model}", "talk_only": d.get("talk_only")})
+    if run is not None and getattr(run, "stopped", False):
+        return "(stopped by you)", sid, False
+    if d["error"]:
+        return f"{ep['name']} could not answer this turn: {d['error']}. Nothing fell back to another seat.", sid, True
+    try:
+        PRIVATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        hist_file.write_text(json.dumps(cc_private.keep(history, d["messages"])))
+    except OSError:
+        pass
+    on_event("block", {})
+    on_event("text", {"t": d["reply"]})
+    return d["reply"], sid, False
+
+
+# ---- the "/" list and the seat's own commands (SEATS-2; scripts/cc/cc_commands.py) ----
+SKILLS_CACHE: dict = {"at": 0.0, "list": []}
+
+
+def _skills() -> list:
+    """The hands' installed Claude skills (name and description from each SKILL.md), cached 60 s."""
+    if time.time() - SKILLS_CACHE["at"] < 60:
+        return SKILLS_CACHE["list"]
+    out = []
+    try:
+        root = HANDS_HOME / ".claude" / "skills"
+        r = subprocess.run(_as_hands(["/usr/bin/find", "-L", str(root), "-mindepth", "2", "-maxdepth", "2", "-name", "SKILL.md"]),
+                           capture_output=True, text=True, timeout=10)
+        for path in sorted(r.stdout.split())[:200]:
+            txt = _hands_read(Path(path))
+            sk = cc_commands.parse_skill((txt or "")[:4000], Path(path).parent.name)
+            if sk:
+                out.append(sk)
+    except Exception as e:  # noqa: BLE001
+        print(f"skills not read: {type(e).__name__}", flush=True)
+    SKILLS_CACHE.update({"at": time.time(), "list": out})
+    return out
+
+
+def _thread_row(brain: str) -> dict | None:
+    return next((x for x in _threads_load() if x.get("brain") == brain), None) if brain else None
+
+
+def _commands_for(brain: str, seat_q: str = "") -> dict:
+    th = _thread_row(brain)
+    seat = seat_q if seat_q in REASONERS else ((th or {}).get("reasoner") if (th or {}).get("reasoner") in REASONERS else _default_seat())
+    usage = {"used": int((th or {}).get("ctx") or 0), "window": int((th or {}).get("window") or 0)} if seat == "claude" else None
+    return {"seat": seat, "items": cc_commands.catalog(seat, _skills() if seat == "claude" else []),
+            "rest": cc_commands.at_rest(th, seat, usage, 0)}
+
+
+def _thread_set(brain: str, fn) -> dict | None:
+    """Apply fn(entry) to the thread's row and, when it is the box's current thread, to the state too."""
+    threads = _threads_load()
+    th = next((x for x in threads if x.get("brain") == brain), None)
+    if not th:
+        return None
+    fn(th)
+    _threads_save(threads)
+    st = _load_state()
+    if st.get("brain_session_id") == brain:
+        fn(st)
+        _save_state(st)
+    return th
+
+
+def _plan_set(entry: dict, on: bool) -> dict:
+    if on:
+        entry["plan"] = True
+    else:
+        entry.pop("plan", None)
+    return entry
+
+
+def _seat_command(brain: str, text: str) -> tuple[int, dict]:
+    """One of the seat's own commands (/context, /compact, /recap, /usage, /goal, /mcp, /output-style) on the thread's
+    Claude session, as `claude -p` with no brain prompt around it. Same hook settings as a turn; no tool may run
+    (--max-turns 1, plan mode), so the gate is never asked and never loosened."""
+    parsed = cc_commands.seat_command("claude", text)
+    if not parsed:
+        return 400, {"error": "not a command this seat runs here"}
+    th = _thread_row(brain)
+    if not th:
+        return 404, {"error": "no such thread"}
+    if (th.get("reasoner") or "claude") != "claude":
+        return 400, {"error": "this thread answers on another seat; that seat has no such command"}
+    sid = th.get("claude")
+    if not sid:
+        return 409, {"error": "this thread has no Claude conversation yet; say something first"}
+    if _run_for_thread(brain):
+        return 409, {"error": "this thread is answering; wait for it, or stop it"}
+    name, arg = parsed
+    cmd = [REASONER, "-p", "--output-format", "json", "--max-turns", "1", "--permission-mode", "plan", "--resume", sid]
+    held = ((th.get("models") or {}).get("claude")) or _model_current()
+    if held:
+        cmd += ["--model", held]
+    if BOX_ENABLED and GATE is not None:
+        cmd += ["--settings", _hook_settings(), *cc_guard.setting_sources_args()]
+    try:
+        env = _run_env(None)
+        proc = subprocess.run(_as_hands(cmd, env), cwd=RUN_CWD, env=env, input=f"/{name}" + (f" {arg}" if arg else ""),
+                              capture_output=True, text=True, timeout=300)
+        d = json.loads(proc.stdout or "{}")
+    except subprocess.TimeoutExpired:
+        return 504, {"error": "the seat did not answer within 5 minutes"}
+    except (json.JSONDecodeError, OSError) as e:
+        return 502, {"error": f"the seat's answer was not readable ({type(e).__name__})"}
+    out = str(d.get("result") or "").strip()
+    if name == "compact":
+        _thread_set(brain, lambda e: (e.pop("ctx", None), e.__setitem__("claude", d.get("session_id") or sid)))
+        out = out or "Compacted: this thread goes on from a summary of itself. The words above stay on the page."
+    print(f"seat command /{name} on {brain[:8]}: {'error' if d.get('is_error') else 'ok'}", flush=True)
+    return 200, {"ok": not d.get("is_error"), "command": name, "text": out or "(the seat said nothing)"}
 
 
 def _seats_hold(brain: str, seat: str, model: str) -> dict | None:
@@ -4768,13 +4954,22 @@ def _run_private_turn(message: str, session_id: str | None, lst: dict, on_event,
 
 
 def _run_codex_turn(message: str, session_id: str | None, on_event=None, run: Run | None = None,
-                    recent: str = "", first_use: str = "", seat: str = "codex", model: str = "") -> tuple[str, str | None, bool]:
+                    recent: str = "", first_use: str = "", seat: str = "codex", model: str = "", held: dict | None = None) -> tuple[str, str | None, bool]:
     """A turn on the Codex seat (seat="local": the same machinery on a self-hosted model, cc_local.py): `codex exec --json` as the hands, read-only, the prompt on stdin.
     Streams start / block / text / tool like the Claude seat. Refuses (is_error, no fallback) when
     the binary is missing or not signed in."""
     META.clear()
     local = seat == "local"
     name = "Local" if local else "Codex"
+    if local:   # SEATS-2: a model from a Settings address runs on the general engine; nothing else changes
+        gm = model or _general_default()
+        hit = cc_general.find(_endpoints(), gm) if gm else None
+        if hit:
+            META.update({"reasoner": seat, "model": gm})
+            return _run_general_turn(message, session_id, hit[0], hit[1], on_event or (lambda k, p: None), run, recent, first_use)
+        if cc_general.split_id(gm or ""):
+            return (f"{gm.split(cc_general.SEP)[0]} is not among this brain's addresses any more (Settings, Seats). "
+                    "Nothing was sent; pick another model."), session_id, True
     lst = cc_local.settings(os.environ) if local else {}
     if local and model:
         lst = {**lst, "model": model}         # the thread's own open model (SEAT-SWITCH-1)
@@ -4802,9 +4997,11 @@ def _run_codex_turn(message: str, session_id: str | None, on_event=None, run: Ru
         if write and local:
             cmd = cc_local.build_write_cmd(CODEX_BIN, RUN_CWD, lst, session_id, sandbox=CODEX_WRITE_SANDBOX)
         elif write:
-            cmd = cc_codex_gate.build_cmd(CODEX_BIN, RUN_CWD, session_id, codex_model, sandbox=CODEX_WRITE_SANDBOX)
+            cmd = cc_codex_gate.build_cmd(CODEX_BIN, RUN_CWD, session_id, codex_model, sandbox=CODEX_WRITE_SANDBOX,
+                                          extra=cc_commands.codex_overrides(held))   # SEATS-2: the thread's effort
         else:
-            cmd = cc_local.build_cmd(CODEX_BIN, RUN_CWD, lst, session_id) if local else cc_codex.build_cmd(CODEX_BIN, RUN_CWD, session_id, codex_model)
+            cmd = cc_local.build_cmd(CODEX_BIN, RUN_CWD, lst, session_id) if local else cc_codex.build_cmd(
+                CODEX_BIN, RUN_CWD, session_id, codex_model, extra=cc_commands.codex_overrides(held))
     except cc_codex.Unsafe as e:
         return f"The {name} seat refused to start: {e}. Nothing ran.", session_id, True
     prompt, used = _compose(message, recent, first_use)
@@ -5021,7 +5218,7 @@ def _slot_wait(thread: str | None) -> dict | None:
             "threads": [{"thread": x.thread, "title": (x.title or "")[:80]} for x in active if x.thread]}
 
 
-def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "", model: str | None = None) -> tuple[int, dict]:
+def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "", model: str | None = None, held: dict | None = None) -> tuple[int, dict]:
     """A turn, then the thread's next queued message (if any) is started, then the box's wait line."""
     if thread and not new and source not in ("steer", "note"):
         # INLINE-1: the owner wrote into the thread, so its open cards from before are answered
@@ -5029,7 +5226,7 @@ def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: s
             CARDLOG.answer_before(thread)
         except Exception:  # noqa: BLE001
             pass
-    status, payload = _turn_inner(message, thread=thread, new=new, on_run=on_run, source=source, queue=queue, from_queue=from_queue, waited=waited, reasoner=reasoner, parent=parent, label=label, model=model)
+    status, payload = _turn_inner(message, thread=thread, new=new, on_run=on_run, source=source, queue=queue, from_queue=from_queue, waited=waited, reasoner=reasoner, parent=parent, label=label, model=model, held=held)
     if status in (200, 500):
         # a thread started from another thread's choice button tells that thread how the turn ended (REPORT-1)
         _report_to_parent(status, payload, parent if new else None, label)
@@ -5040,7 +5237,7 @@ def _turn(message: str, *, thread: str | None, new: bool, on_run=None, source: s
     return status, payload
 
 
-def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "", model: str | None = None) -> tuple[int, dict]:
+def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, source: str = "page", queue: bool = False, from_queue: str | None = None, waited: bool = False, reasoner: str | None = None, parent: str | None = None, label: str = "", model: str | None = None, held: dict | None = None) -> tuple[int, dict]:
     """One turn, for the page and for Telegram (2026-09-29). Picks the conversation (an explicit
     thread, a new one, or the box's current one), registers the Run, runs the reasoner, records
     the turn in the brain, emits "done" to every sink, and returns (status, payload). on_run(run)
@@ -5059,7 +5256,9 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
             return 404, {"error": "no such thread", "reply": "That conversation is not on this box any more; start a new one."}
         state = {"session_id": explicit.get("claude"), "brain_session_id": explicit["brain"], "title": explicit.get("title"),
                  "prompt_hash": PROMPT_HASH, "codex_id": explicit.get("codex"), "local_id": explicit.get("local"), "reasoner": explicit.get("reasoner"),
-                 **({"models": explicit["models"]} if isinstance(explicit.get("models"), dict) else {})}
+                 **({"models": explicit["models"]} if isinstance(explicit.get("models"), dict) else {}),
+                 **({"effort": explicit["effort"]} if isinstance(explicit.get("effort"), dict) else {}),
+                 **({"plan": True} if explicit.get("plan") else {})}
     else:
         state = _load_state()
         # A thread started under older instructions carries their conclusions ("I can't
@@ -5114,17 +5313,25 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
     skey = {"codex": "codex_id", "local": "local_id"}.get(seat, "session_id")   # each seat keeps its own session in the thread
     # the model inside the seat (SEAT-SWITCH-1): the one this turn names, else the one the thread holds for this seat
     tmodel = cc_seats.model_pick(model, None if new else (explicit or state), seat)
+    if new:   # SEATS-2: a new thread's first message carries the effort and plan chosen before it existed
+        for k in ("effort", "plan"):
+            state.pop(k, None)
+        if held:
+            state.update({k: v for k, v in held.items() if k in ("effort", "plan") and v})
+    hset = {k: state.get(k) for k in ("effort", "plan") if state.get(k)}
     try:
         fresh = new or not state.get(skey)   # a new thread, or one this seat has not seen yet
         if seat in READ_ONLY_SEATS:
             reply, sid, is_error = _run_codex_turn(message, state.get(skey), on_event=run.emit, run=run,
-                                                   recent=_recent(message, fresh), first_use=_first_use(fresh), seat=seat, model=tmodel)
+                                                   recent=_recent(message, fresh), first_use=_first_use(fresh), seat=seat, model=tmodel, held=hset)
         else:
             swap = {} if fresh else _swap_before(state)
             reply, sid, is_error = _run_turn(message, None if swap.get("swap") else state.get(skey), on_event=run.emit, run=run,
-                                             recent=_recent(message, fresh), first_use=_first_use(fresh), seed=swap.get("seed") or "", model=tmodel)
+                                             recent=_recent(message, fresh), first_use=_first_use(fresh), seed=swap.get("seed") or "", model=tmodel, held=hset)
             sid = _swap_after(swap, sid, bool(is_error or run.stopped))
             state["ctx"] = 0 if swap.get("swap") and sid == swap["old"] else run.ctx   # a swap that failed measures nothing
+            if META.get("window"):
+                state["window"] = META["window"]   # SEATS-2: the model's window, for "N% context" at rest
         cc_seats.hold(state, seat, tmodel)   # state["reasoner"] = seat, and the model it ran (held for the thread)
         if sid:
             state[skey] = sid
@@ -7248,6 +7455,13 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/mail/count":
             self._send(200, _mail_count())
             return
+        if route == "/commands":   # SEATS-2: the "/" list for this thread's seat, and the words at rest
+            qs = self._query()
+            self._send(200, _commands_for((qs.get("thread") or "").strip(), (qs.get("seat") or "").strip()))
+            return
+        if route == "/seats/endpoints":   # SEATS-2: Settings' addresses, never their keys
+            self._send(200, {"endpoints": cc_general.public(_endpoints()), "auth": list(cc_general.AUTH)})
+            return
         if route == "/seats":
             qs = self._query()
             cat = dict(_seats_catalog(fresh=qs.get("fresh") == "1"))
@@ -8072,6 +8286,60 @@ class Handler(BaseHTTPRequestHandler):
             cur = req.get("seat") if req.get("seat") in REASONERS else "claude"
             self._send(200, cc_seats.match(q, _seats_catalog(), cur))
             return
+        if route == "/seat-command":   # SEATS-2: /context, /compact, /recap ... on the thread's own session
+            status, payload = _seat_command(str(req.get("thread", "")).strip(), str(req.get("text", "")))
+            self._send(status, payload)
+            return
+        if route == "/threads/effort":   # SEATS-2: low ... max, or default
+            want = str(req.get("thread", "")).strip()
+            seat_w, level = req.get("seat"), str(req.get("level") or "").strip().lower()
+            if seat_w not in ("claude", "codex"):
+                self._send(400, {"ok": False, "error": "effort is set on the Claude or the Codex seat"})
+                return
+            try:
+                th = _thread_set(want, lambda e: cc_commands.hold_effort(e, seat_w, level))
+            except ValueError as e:
+                self._send(400, {"ok": False, "error": str(e)})
+                return
+            if not th:
+                self._send(404, {"ok": False, "error": "no such thread"})
+                return
+            self._send(200, {"ok": True, "effort": (th.get("effort") or {}).get(seat_w) or ""})
+            return
+        if route == "/threads/plan":   # SEATS-2: plan mode on or off for this thread's next turns (Claude)
+            want = str(req.get("thread", "")).strip()
+            on = req.get("on") is True
+            th = _thread_set(want, lambda e: _plan_set(e, on))
+            if not th:
+                self._send(404, {"ok": False, "error": "no such thread"})
+                return
+            self._send(200, {"ok": True, "plan": bool(th.get("plan"))})
+            return
+        if route in ("/seats/endpoints/save", "/seats/endpoints/remove", "/seats/endpoints/test"):   # SEATS-2, Settings
+            eps = _endpoints()
+            try:
+                if route.endswith("/save"):
+                    eps = cc_general.upsert(eps, req.get("endpoint") or {})
+                    cc_general.save(ENDPOINTS_FILE, eps)
+                    SEATS_CACHE["cat"] = None
+                    print(f"seats: address {str((req.get('endpoint') or {}).get('name'))[:24]} saved", flush=True)
+                elif route.endswith("/remove"):
+                    eps = cc_general.remove(eps, str(req.get("name") or ""))
+                    cc_general.save(ENDPOINTS_FILE, eps)
+                    SEATS_CACHE["cat"] = None
+                else:
+                    hit = cc_general.find(eps, str(req.get("model") or ""))
+                    if not hit:
+                        self._send(404, {"ok": False, "error": "no such address or model"})
+                        return
+                    no = cc_general.probe(hit[0], hit[1])
+                    self._send(200, {"ok": no is None, "line": no or f"{hit[0]['name']} answers with {hit[1]}."})
+                    return
+            except cc_general.Bad as e:
+                self._send(400, {"ok": False, "error": str(e)})
+                return
+            self._send(200, {"ok": True, "endpoints": cc_general.public(eps)})
+            return
         if route == "/seats/hold":
             want = str(req.get("thread", "")).strip()
             seat_w = req.get("seat")
@@ -8459,8 +8727,17 @@ class Handler(BaseHTTPRequestHandler):
         parent = str(req.get("parent") or "").strip()[:120] or None
         if parent and not (req.get("new") is True and any(x.get("brain") == parent for x in _threads_load())):
             parent = None
+        held = {}   # SEATS-2: a new thread's effort and plan, chosen before it existed
+        if req.get("new") is True and isinstance(req.get("effort"), dict):
+            try:
+                for sw, lv in req["effort"].items():
+                    cc_commands.hold_effort(held, str(sw), str(lv))
+            except ValueError:
+                held = {}
+        if req.get("new") is True and req.get("plan") is True:
+            held["plan"] = True
         status, payload = _turn(message, thread=str(req.get("thread") or "").strip() or None, new=req.get("new") is True, on_run=on_run, queue=req.get("queue") is True, reasoner=seat,
-                                parent=parent, label=str(req.get("label") or "")[:120] if parent else "", model=tmodel)
+                                parent=parent, label=str(req.get("label") or "")[:120] if parent else "", model=tmodel, held=held or None)
         if status >= 300:
             SENT.forget((str(req.get("thread") or "").strip(), message))
         if status != 200 or not stream:

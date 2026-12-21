@@ -22,7 +22,7 @@ import re
 from pathlib import Path
 
 SEAT_ORDER = ("claude", "codex", "local")
-SEAT_LABEL = {"claude": "Claude", "codex": "Codex", "local": "Open model"}
+SEAT_LABEL = {"claude": "Claude", "codex": "Codex", "local": "Any model"}
 # The Claude CLI resolves these aliases to the newest model of the family (CC_MODEL=fable runs claude-fable-5-2 on
 # hbar, measured 2026-12-21). A full id ("claude-opus-5-5") is passed through as it is.
 CLAUDE_MODELS = (("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))
@@ -31,7 +31,7 @@ CODEX_MAX = 6                       # the Codex CLI's own list ("visibility": "l
 SEAT_WORDS = {
     "claude": "claude", "anthropic": "claude",
     "codex": "codex", "openai": "codex", "chatgpt": "codex", "gpt": "codex",
-    "open": "local", "open-model": "local", "local": "local", "private": "local", "ollama": "local", "self-hosted": "local",
+    "open": "local", "open-model": "local", "any": "local", "any-model": "local", "local": "local", "private": "local", "ollama": "local", "self-hosted": "local",
 }
 CLAUDE_ID = re.compile(r"^claude-[a-z0-9][a-z0-9.\-]{1,60}(\[[a-z0-9]{1,8}\])?$")
 MODEL_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\-\[\]]{0,79}$")   # what may reach a command line as a model name
@@ -121,7 +121,7 @@ def catalog(*, claude_in: bool, claude_default: str, codex: dict, codex_list: li
     models = [_m(m, m, default=(m == ldef)) for m in lm]
     if ldef and ldef not in installed:
         models.insert(0, _m(ldef, ldef, default=True, usable=not lm))   # listed by the endpoint or not known: shown faded
-    seat = {"seat": "local", "label": "Open model", "usable": configured and lc.get("reachable") is not False,
+    seat = {"seat": "local", "label": "Any model", "usable": configured and lc.get("reachable") is not False,
             "mode": lc.get("mode") or "read-only", "default_model": ldef, "models": models,
             "host": lc.get("host"), "engine": lc.get("engine")}
     if not configured:

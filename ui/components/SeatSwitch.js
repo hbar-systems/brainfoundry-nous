@@ -13,7 +13,7 @@ import { useEffect, useState } from 'react'
 
 const C = { ink: 'var(--text)', dim: 'var(--muted)', gold: 'var(--accent)', card: 'var(--surface2)', line: 'var(--border)', bg: 'var(--surface)' }
 const mono = { fontFamily: 'var(--font-mono, monospace)' }
-export const SEAT_WORD = { claude: 'Claude', codex: 'Codex', local: 'Open model' }
+export const SEAT_WORD = { claude: 'Claude', codex: 'Codex', local: 'Any model' }
 
 // The pill's words: the seat, then the model's label from the catalog (or the seat's default model when none is held).
 export function seatLabel(seat, model, cat) {
@@ -44,7 +44,7 @@ function ModelChip({ on, off, onClick, title, children }) {
 const DOT = { claude: C.gold, codex: '#8fb3c9', local: '#9fbf8f' }
 export function SeatPill({ seat, model, cat, open, onToggle, onSeat, small }) {
   const seats = (cat && cat.seats) || [{ seat: 'claude', usable: true }, { seat: 'codex', usable: true }, { seat: 'local', usable: false }]
-  const short = { claude: 'Claude', codex: 'Codex', local: 'Open' }
+  const short = { claude: 'Claude', codex: 'Codex', local: 'Any' }
   const seg = (s, i) => {
     const here = s.seat === seat
     if (small && !here) return null

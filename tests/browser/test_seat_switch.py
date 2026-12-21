@@ -216,7 +216,7 @@ def test_three_switches_one_action_each(harness, width):
         _type(page, "/model open")
         board = page.locator("[data-seatboard]")
         board.wait_for(timeout=3000)
-        assert "Open model cannot answer here yet: no open model is set for this brain." in board.inner_text()
+        assert "Any model cannot answer here yet: no open model is set for this brain." in board.inner_text()
         assert board.locator("[data-seat]").first.get_attribute("data-seat") == "local"
         assert "set-env.sh CC_PRIVATE" in board.locator("[data-seat=local] [data-step]").inner_text()
         assert row.locator("[data-seatpill]").inner_text().startswith("Claude · Opus")
