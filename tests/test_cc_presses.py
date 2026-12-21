@@ -200,7 +200,8 @@ def test_page_names_carry_no_content():
 
 def test_press_points_are_wired_and_disclosed():
     cc = (ROOT / "ui" / "pages" / "cc.js").read_text()
-    assert "press('slash', slashName(text, SLASH)" in cc
+    # SEATS-2: the command word is checked against the seat's whole "/" list (console, seat commands, skills); still the word only
+    assert "press('slash', slashName(text, [...SLASH, ...cmds.items])" in cc
     assert "press('choice', choiceName(c, i)" in cc
     assert "press('pane', routeName(paneRoute)" in cc
     assert "press('nav', routeName(" in (ROOT / "ui" / "components" / "Nav.js").read_text()
