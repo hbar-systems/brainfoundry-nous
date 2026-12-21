@@ -1,8 +1,8 @@
 {
   "dialect": "brain-apps-pack/v1",
   "name": "base",
-  "version": "0.3.0",
-  "description": "The base shelf every BrainFoundry instance ships with (2026-10-22): thread-consolidator, daybook, mirror, and five everyday tools built on one design kit: toolbox, clip, today, people, weekly-review; since 2026-11-10 week (shipped in this repo, brain-apps/shipped/week). Always installed; other packs may require it.",
+  "version": "0.4.0",
+  "description": "The base shelf every BrainFoundry instance ships with (2026-10-22): thread-consolidator, daybook, mirror, and five everyday tools built on one design kit: toolbox, clip, today, people, weekly-review; since 2026-11-10 week (shipped in this repo, brain-apps/shipped/week); since 2026-12-21 recall (brain-apps/shipped/recall). Always installed; other packs may require it.",
   "requires": [],
   "apps": [
     {
@@ -56,6 +56,10 @@
     {
       "id": "week",
       "shipped": "week"
+    },
+    {
+      "id": "recall",
+      "shipped": "recall"
     }
   ],
   "tools": [],

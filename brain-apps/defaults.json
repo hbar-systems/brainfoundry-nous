@@ -45,6 +45,10 @@
     {
       "id": "week",
       "shipped": "week"
+    },
+    {
+      "id": "recall",
+      "shipped": "recall"
     }
   ]
 }

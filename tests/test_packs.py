@@ -69,9 +69,12 @@ def test_shipped_base_pack_is_valid_and_is_the_base_shelf():
     apps._validate_pack(base, "base")  # raises on schema failure
     base_ids = [a["id"] for a in base["apps"]]
     # 2026-11-10: week, shipped in this repo (brain-apps/shipped/week), installed by copy.
+    # 2026-12-21: recall (guess-then-source figures, SOCIO-KIT-1), shipped, on every fresh brain.
     assert base_ids == ["thread-consolidator", "daybook", "mirror",
-                        "toolbox", "clip", "today", "people", "weekly-review", "week"]
-    assert base["apps"][-1] == {"id": "week", "shipped": "week"}
+                        "toolbox", "clip", "today", "people", "weekly-review", "week", "recall"]
+    assert base["apps"][-2] == {"id": "week", "shipped": "week"}
+    assert base["apps"][-1] == {"id": "recall", "shipped": "recall"}
+    apps._validate_pack(json.load(open(os.path.join(ROOT, "brain-apps", "packs", "sociology-kit.json"))), "sociology-kit")
     defaults = json.load(open(os.path.join(ROOT, "brain-apps", "defaults.json")))
     assert [a["id"] for a in defaults["apps"]] == base_ids
 
