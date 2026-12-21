@@ -26,6 +26,7 @@ SEAT_LABEL = {"claude": "Claude", "codex": "Codex", "local": "Open model"}
 # The Claude CLI resolves these aliases to the newest model of the family (CC_MODEL=fable runs claude-fable-5-2 on
 # hbar, measured 2026-12-21). A full id ("claude-opus-5-5") is passed through as it is.
 CLAUDE_MODELS = (("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"))
+TOP_CLAUDE = "fable"                # EFFICIENCY-2: the top model, one press from the composer when another one answers
 CODEX_MAX = 6                       # the Codex CLI's own list ("visibility": "list"), its first six by priority
 # The words that name a seat rather than a model
 SEAT_WORDS = {
@@ -97,7 +98,7 @@ def catalog(*, claude_in: bool, claude_default: str, codex: dict, codex_list: li
     cm = [_m(a, n, default=(norm(claude_default) == a)) for a, n in CLAUDE_MODELS]
     if claude_default and not any(m["default"] for m in cm):
         cm.insert(0, _m(claude_default, claude_default, default=True))
-    seats.append({"seat": "claude", "label": "Claude", "usable": bool(claude_in),
+    seats.append({"seat": "claude", "label": "Claude", "usable": bool(claude_in), "top": TOP_CLAUDE,
                   "mode": "gated", "default_model": claude_default or "",
                   **({} if claude_in else {"why": "not signed in", **STEP_CLAUDE}), "models": cm})
     # Codex
@@ -221,6 +222,23 @@ def match(q: str, cat: dict, current_seat: str = "claude") -> dict:
     if not near:
         near = [label(s["seat"], "", cat) for s in cat.get("seats", []) if s.get("usable")]
     return {"pick": None, "nearest": near, "line": f"No model called {raw!r} here. Nearest: {', '.join(near)}."}
+
+
+def with_default(cat: dict, seat: str, model: str) -> dict:
+    """A copy of the catalog where `seat` defaults to `model` (EFFICIENCY-2: a thread not started yet shows the model
+    it will start on). Unknown models are listed first, as the catalog does for CC_MODEL."""
+    out = dict(cat)
+    seats = []
+    for s in cat.get("seats") or []:
+        if s.get("seat") == seat and model:
+            s = dict(s, default_model=model, new_model=model)
+            ms = [dict(m, default=(norm(model) == m.get("id"))) for m in s.get("models") or []]
+            if not any(m["default"] for m in ms):
+                ms.insert(0, _m(model, model, default=True))
+            s["models"] = ms
+        seats.append(s)
+    out["seats"] = seats
+    return out
 
 
 def model_pick(requested, entry: dict | None, seat: str) -> str:

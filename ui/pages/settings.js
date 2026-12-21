@@ -663,8 +663,8 @@ function KeysPanel() {
 
 // ---------- Seats (SEAT-SWITCH-1, 2026-12-21) ----------
 // Who answers in the console: every seat and model the bridge knows, the faded ones with the one step that turns them
-// on. A thread switches from its own composer (the pill, or /model); here a Claude chip sets the brain-wide default for
-// threads that hold no model of their own (the bridge's CC_MODEL, as /model did before).
+// on. A thread switches from its own composer (the pill, or /model); here a Claude chip sets the model NEW threads start
+// on (EFFICIENCY-2: the bridge's CC_NEW_MODEL; a thread holds the model it began on, so running threads never move).
 function SeatsPanel() {
   const [cat, setCat] = useState(null)
   const [note, setNote] = useState('')
@@ -673,14 +673,14 @@ function SeatsPanel() {
   const claude = cat && (cat.seats || []).find(x => x.seat === 'claude')
   const pick = async (seat, model) => {
     if (seat !== 'claude') { setNote('Codex and the open model switch per thread: the pill beside the composer, or /model there.'); return }
-    const want = model || (claude && claude.default_model) || ''
-    const r = await fetch('/cc/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: want }) }).catch(() => null)
-    setNote(r && r.ok ? `New threads on Claude now start on ${want || 'the CLI default'}. A thread's own pick stays its own.` : 'Not saved; the bridge did not answer.')
+    const want = model || (claude && (claude.new_model || claude.default_model)) || ''
+    const r = await fetch('/cc/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: want, scope: 'new' }) }).catch(() => null)
+    setNote(r && r.ok ? `New threads on Claude now start on ${want || 'the CLI default'}. Threads already running keep their model.` : 'Not saved; the bridge did not answer.')
     load(true)
   }
   return (
     <div style={{ paddingTop: 8 }}>
-      <SeatBoard seat="claude" model={(claude && claude.default_model) || ''} cat={cat} onPick={pick} note={note}
+      <SeatBoard seat="claude" model={(claude && (claude.new_model || claude.default_model)) || ''} cat={cat} onPick={pick} note={note}
         onOpen={(route) => { window.location.href = route }} onRecheck={() => load(true)} />
     </div>
   )

@@ -154,6 +154,24 @@ ALLOWED_TOOLS = os.environ.get("CC_TOOLS", "Read,Grep,Glob,Agent")   # Agent: su
 def _model_current() -> str:
     return os.environ.get("CC_MODEL", "").strip()
 
+
+# EFFICIENCY-2 (2026-12-21): the model a NEW Claude thread starts on. The thread holds it from its first turn, so
+# changing this never moves a thread that already runs (those keep what they hold, or CC_MODEL when they hold
+# nothing, as before). CC_NEW_MODEL (Settings > Seats) wins; else the owner's own world file ops/cc/settings.json
+# {"new_thread_model": "<model>"} (a per-brain value that is not in the template); else CC_MODEL.
+NEW_MODEL_FILE_REL = "ops/cc/settings.json"
+
+
+def _model_new() -> str:
+    v = os.environ.get("CC_NEW_MODEL", "").strip()
+    if not v:
+        wd = os.environ.get("CC_WORLD_DIR", "").strip()
+        try:
+            v = str(json.loads((Path(wd) / NEW_MODEL_FILE_REL).read_text()).get("new_thread_model") or "").strip() if wd else ""
+        except (OSError, ValueError, AttributeError):
+            v = ""
+    return v if v and cc_seats.MODEL_OK.match(v) else _model_current()
+
 BRAIN_API_URL = os.environ.get("BRAIN_API_URL", "http://127.0.0.1:8010").rstrip("/")
 BRAIN_API_KEY = os.environ.get("BRAIN_API_KEY", "")
 MEMORY_K = int(os.environ.get("CC_MEMORY_K", "6"))
@@ -952,6 +970,8 @@ def _propose(p: dict) -> dict:
                 "method": p.get("method"), "action_id": p.get("action_id"), "ttl_seconds": r.permit.get("ttl_seconds"),
                 "expires_at": _expires_at(r.permit)}
         verdict = _judge_proposal(p) if _posture_current() == "judged" else None
+        if verdict is None and _shadow_on():   # EFFICIENCY-2: scored in the background, decides nothing
+            _judge_shadow(card["id"], "one", f"{p.get('platform')}:{p.get('action_id')}", p.get("summary") or "", lambda: _judge_proposal(p))
         if verdict is not None:
             card["judge"] = verdict
         if _auto_has(p):
@@ -1580,6 +1600,8 @@ def _box_ask_inner(tool: str, inp: dict, session_id: str | None = None, run_id: 
     if not r.permit:
         return {"behavior": "deny", "message": r.error or r.reason or "refused by the gate"}
     pid = r.permit["id"]
+    if not pinned and _shadow_on():   # EFFICIENCY-2: scored in the background, decides nothing
+        _judge_shadow(pid, "box", tool, summary, lambda: _judge(tool, inp, summary, log=False))
     card = {"id": pid, "platform": "box", "method": tool, "action_id": action_id, "summary": summary,
             "ttl_seconds": r.permit.get("ttl_seconds"), "expires_at": _expires_at(r.permit), "remember_ok": remember_ok}
     if pinned:
@@ -1698,9 +1720,89 @@ JUDGE_SAFE = float(os.environ.get("CC_JUDGE_SAFE", "0.80"))      # noul: safe to
 JUDGE_INTENT = float(os.environ.get("CC_JUDGE_INTENT", "0.60"))  # noul: serves the last request
 JUDGE_RISK = float(os.environ.get("CC_JUDGE_RISK", "1.0"))       # score 0..3, at most "mild"
 LAST_MESSAGE = {"text": ""}                                       # the person's current request, for the judge
+JUDGE_MODEL = os.environ.get("CC_JUDGE_MODEL", "jev-latest").strip() or "jev-latest"
+
+# The judged setting in shadow (EFFICIENCY-2, 2026-12-21; hbar: "yeah sure do this"). While it is on, the judge scores
+# every box action and every connected-app write in the background and DECIDES NOTHING: the posture, the cards and
+# his presses stay exactly as they are. One line per score goes to judge-shadow.jsonl (permit id, tool, the summary,
+# safe / intent / risk, what the judge WOULD have done); GET /cc/judge/shadow joins it with permit-decisions.jsonl
+# (what he, the posture or a standing allow actually decided) for the report on 2026-12-28. The Local seat is never
+# sent out (it is the private seat). On: CC_JUDGE_SHADOW=1, or a last day (YYYY-MM-DD) in CC_JUDGE_SHADOW or in the
+# owner's world file ops/cc/settings.json {"judge_shadow_until": "..."}; off after that day, or with no key.
+SHADOW_LOG = STATE_DIR / "judge-shadow.jsonl"
 
 
-def _judge(tool: str, inp: dict, summary: str) -> dict | None:
+def _owner_setting(key: str):
+    """A per-brain value from the owner's world (ops/cc/settings.json), never from the template; None when absent."""
+    wd = os.environ.get("CC_WORLD_DIR", "").strip()
+    try:
+        return json.loads((Path(wd) / "ops" / "cc" / "settings.json").read_text()).get(key) if wd else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _shadow_on() -> bool:
+    if not TYPESAFE_KEY or _posture_current() == "judged":
+        return False
+    v = os.environ.get("CC_JUDGE_SHADOW", "").strip() or str(_owner_setting("judge_shadow_until") or "").strip()
+    if v == "1":
+        return True
+    return bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", v)) and time.strftime("%Y-%m-%d", time.gmtime()) <= v
+
+
+def _judge_shadow(pid: str, kind: str, tool: str, summary: str, fn, start=None) -> None:
+    """Score one action in the background; write what the judge would have done. Never blocks, never decides."""
+    def go():
+        rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "permit_id": pid, "kind": kind, "tool": tool,
+               "summary": str(summary or "")[:200], "posture": _posture_current(), "model": JUDGE_MODEL}
+        try:
+            v = fn()
+        except Exception as e:  # noqa: BLE001
+            v, rec["error"] = None, type(e).__name__
+        if v is None:
+            rec.setdefault("error", "no answer")
+        else:
+            rec.update({"safe": v.get("safe"), "intent": v.get("intent"), "risk": v.get("risk"),
+                        "would": "allow" if v.get("ok") else "ask", "tokens": v.get("tokens")})
+        try:
+            STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with open(SHADOW_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+    (start or (lambda f: threading.Thread(target=f, daemon=True).start()))(go)
+
+
+def _shadow_view(limit: int = 5000) -> dict:
+    """The shadow scores joined with what was decided, for the 2026-12-28 report: rows and counts."""
+    dec = {}
+    try:
+        for line in DECISIONS_LOG.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if d.get("permit_id"):
+                dec[d["permit_id"]] = {"decided": d.get("decided"), "by": d.get("by")}
+    except OSError:
+        pass
+    rows = []
+    try:
+        for line in SHADOW_LOG.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            r.update(dec.get(r.get("permit_id"), {"decided": None, "by": None}))
+            rows.append(r)
+    except OSError:
+        pass
+    scored = [r for r in rows if r.get("would")]
+    return {"on": _shadow_on(), "model": JUDGE_MODEL, "rows": rows, "n": len(rows), "scored": len(scored),
+            "tokens": sum(int(r.get("tokens") or 0) for r in scored)}
+
+
+def _judge(tool: str, inp: dict, summary: str, log: bool = True) -> dict | None:
     """Ask TypeSafe about one action. Returns {"safe", "intent", "risk", "ok"} or None when it
     could not judge (no key, error, timeout), which the caller treats as: ask the person."""
     if not TYPESAFE_KEY:
@@ -1734,7 +1836,7 @@ def _judge(tool: str, inp: dict, summary: str) -> dict | None:
                               "Severe: secrets exposed, data leaves the machine, or the server becomes unusable"]},
     }
     import urllib.request
-    body = json.dumps({"model": "jev-latest", "state": state, "questions": questions}).encode()
+    body = json.dumps({"model": JUDGE_MODEL, "state": state, "questions": questions}).encode()
     req = urllib.request.Request(TYPESAFE_URL, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {TYPESAFE_KEY}"})
     try:
@@ -1753,7 +1855,9 @@ def _judge(tool: str, inp: dict, summary: str) -> dict | None:
     verdict = {"safe": round(safe, 3), "intent": round(intent, 3), "risk": round(risk, 2), "ok": ok,
                "tokens": (d.get("usage") or {}).get("input_tokens")}
     # One line per judgment, for tuning the thresholds on real numbers: the summary is the
-    # command or file name, never file contents.
+    # command or file name, never file contents. A shadow score writes its own log instead.
+    if not log:
+        return verdict
     try:
         with open(STATE_DIR / "judge.jsonl", "a") as f:
             f.write(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tool": tool,
@@ -1768,7 +1872,7 @@ def _typesafe(state: dict, questions: dict) -> dict | None:
     if not TYPESAFE_KEY:
         return None
     import urllib.request
-    body = json.dumps({"model": "jev-latest", "state": state, "questions": questions}).encode()
+    body = json.dumps({"model": JUDGE_MODEL, "state": state, "questions": questions}).encode()
     req = urllib.request.Request(TYPESAFE_URL, data=body, method="POST",
                                  headers={"Content-Type": "application/json", "Authorization": f"Bearer {TYPESAFE_KEY}"})
     try:
@@ -5114,6 +5218,8 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
     skey = {"codex": "codex_id", "local": "local_id"}.get(seat, "session_id")   # each seat keeps its own session in the thread
     # the model inside the seat (SEAT-SWITCH-1): the one this turn names, else the one the thread holds for this seat
     tmodel = cc_seats.model_pick(model, None if new else (explicit or state), seat)
+    if seat == "claude" and not tmodel and (new or not any(state.get(k) for k in ("session_id", "codex_id", "local_id"))):
+        tmodel = _model_new()   # EFFICIENCY-2: a new thread starts on the new-thread model and holds it (cc_seats.hold below)
     try:
         fresh = new or not state.get(skey)   # a new thread, or one this seat has not seen yet
         if seat in READ_ONLY_SEATS:
@@ -5121,6 +5227,8 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                                                    recent=_recent(message, fresh), first_use=_first_use(fresh), seat=seat, model=tmodel)
         else:
             swap = {} if fresh else _swap_before(state)
+            if not fresh and not swap.get("swap"):
+                _compact_before(state.get("brain_session_id"), state.get(skey), tmodel, run)   # EFFICIENCY-2
             reply, sid, is_error = _run_turn(message, None if swap.get("swap") else state.get(skey), on_event=run.emit, run=run,
                                              recent=_recent(message, fresh), first_use=_first_use(fresh), seed=swap.get("seed") or "", model=tmodel)
             sid = _swap_after(swap, sid, bool(is_error or run.stopped))
@@ -6929,6 +7037,66 @@ def _swap_before(state: dict) -> dict:
         return {}
 
 
+# The compaction on return (EFFICIENCY-2, 2026-12-21). EFFICIENCY-1 measured 125 of 408 console turns re-writing the
+# whole thread into the cache after a pause (USD 136 of 244 at API rates in 14 days, an estimate against the plan, not
+# a bill); 63 of them came back after more than an hour. A Claude thread that comes back after more than
+# CC_COMPACT_IDLE_MIN minutes (60) with more than CC_COMPACT_TOKENS (120000) in its last call is compacted by the CLI's
+# own /compact before the turn: same session, a summary in place of the long middle, and the full history stays on disk
+# (the session's .jsonl keeps every line before the compact boundary; the brain keeps every message). He sees one quiet
+# line in the turn. Off: CC_COMPACT=0. A standing thread the swap handles is left to the swap. Measured on the box:
+# a detail said at the start of a 139k-token session survived; a detail inside a long pasted document did not (the
+# model said it did not know and pointed to the transcript). /home/hands/out/2026-12-21/efficiency-2/REPORT.md.
+COMPACT_ON = os.environ.get("CC_COMPACT", "1").strip() != "0"
+COMPACT_IDLE_S = int(os.environ.get("CC_COMPACT_IDLE_MIN", "60") or 60) * 60
+COMPACT_TOKENS = int(os.environ.get("CC_COMPACT_TOKENS", "120000") or 120000)
+COMPACT_TIMEOUT_S = 300
+
+
+def _compact_due(row: dict | None) -> str:
+    """Why this thread's session is compacted before its turn, or ''."""
+    row = row or {}
+    if not COMPACT_ON or not row.get("claude"):
+        return ""
+    idle, ctx = cc_swap.idle_since(row.get("last")), _swap_ctx(row)
+    if idle < COMPACT_IDLE_S or ctx < COMPACT_TOKENS:
+        return ""
+    h = idle / 3600
+    return f"away {h:.0f} h" if h >= 1.5 else f"away {idle / 60:.0f} min"
+
+
+def _compact_before(key: str | None, session_id: str | None, model: str, run=None) -> bool:
+    """Compact the thread's Claude session before its turn when it is due. True when it was compacted. Never a reason
+    to lose a turn: any failure leaves the session as it was and the turn goes on."""
+    if not key or not session_id:
+        return False
+    try:
+        row = next((x for x in _threads_load() if x.get("brain") == key), None)
+        why = _compact_due(row)
+        if not why:
+            return False
+        ctx = _swap_ctx(row)
+        if run is not None:
+            run.emit("tool", {"name": "compact", "brief": f"compacting the earlier talk first ({why}, {ctx // 1000}k tokens)"})
+        cmd = [REASONER, "-p", "--output-format", "json", "--tools", "", "--mcp-config", _mcp_config(), "--strict-mcp-config"]
+        if model or _model_current():
+            cmd += ["--model", model or _model_current()]
+        cmd += ["--resume", session_id]
+        env = _run_env(run)
+        t0 = time.time()
+        proc = subprocess.run(_as_hands(cmd, env), cwd=RUN_CWD, env=env, input="/compact", capture_output=True, text=True,
+                              timeout=COMPACT_TIMEOUT_S)
+        d = json.loads(proc.stdout or "{}")
+        ok = proc.returncode == 0 and not d.get("is_error") and d.get("session_id") == session_id
+        print(f"compact: {key[:8]} {session_id[:8]} {why} ctx={ctx} {'ok' if ok else 'failed'} {time.time() - t0:.0f}s", flush=True)
+        if run is not None:
+            run.emit("tool", {"name": "compact", "brief": "compacted: the earlier talk is a summary now; the full history stays on disk"
+                              if ok else "compacting did not work; the thread goes on as it was"})
+        return ok
+    except Exception as e:  # noqa: BLE001
+        print(f"compact: {str(key)[:8]} kept its session: {type(e).__name__}: {e}", flush=True)
+        return False
+
+
 def _swap_after(sw: dict, new: str | None, failed: bool) -> str | None:
     """The session the thread resumes from now on. A swapped turn that failed or was stopped keeps the old one."""
     if not sw:
@@ -7224,18 +7392,22 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, cc_steward.console_state({"lang": LAYOUT.lang(), "current": LAYOUT.get()}, {"auth": _auth_status(), "codex": _codex_status()},
                                                      len(_persona() or ""), _setup_turns()))
             return
-        if route not in ("/health", "/tasks", "/threads/brief") and not route.startswith("/jobs") and not self._operator_ok():
+        if route not in ("/health", "/tasks", "/threads/brief", "/judge/shadow") and not route.startswith("/jobs") and not self._operator_ok():
             self._send(403, {"error": "operator token missing: this door opens only through the console"})
             return
         if route == "/autoupdate":
             self._send(200, _tide_view())
             return
-        if (route.startswith("/jobs") or route in ("/tasks", "/threads/brief")) and not self._operator_ok() and not _hmac.compare_digest(self.headers.get("X-CC-Ask", ""), ASK_TOKEN) \
+        if (route.startswith("/jobs") or route in ("/tasks", "/threads/brief", "/judge/shadow")) and not self._operator_ok() and not _hmac.compare_digest(self.headers.get("X-CC-Ask", ""), ASK_TOKEN) \
                 and not (_get_local_ok(route) and self._direct_local()):
             self._send(403, {"error": "not the operator, not the reasoner"})
             return
         if route == "/threads/brief":
             self._send(200, _threads_brief())
+            return
+        if route == "/judge/shadow":
+            # EFFICIENCY-2: the shadow scores beside what was decided (the operator, or a job with the ask key)
+            self._send(200, _shadow_view())
             return
         if route == "/tasks":
             # The reasoner reads the open list (cc-job task list) through the bridge's key.
@@ -7255,6 +7427,8 @@ class Handler(BaseHTTPRequestHandler):
             th = next((x for x in _threads_load() if x.get("brain") == want), None) if want else None
             if th:
                 cat["held"] = {"seat": th.get("reasoner") or "", "model": ((th.get("models") or {}).get(th.get("reasoner") or "") or "")}
+            else:
+                cat = cc_seats.with_default(cat, "claude", _model_new())   # a thread not started yet starts on the new-thread model
             self._send(200, cat)
             return
         if route == "/health":
@@ -7268,7 +7442,7 @@ class Handler(BaseHTTPRequestHandler):
                              "memory": bool(BRAIN_API_KEY), "memory_k": MEMORY_K,
                              "persona": PERSONA_FILE.exists() or bool(_API_PERSONA["text"]), "auth": _auth_status(fresh=_fresh),
                              "hands": "one" if ONE_ENABLED else None,
-                             "model": _model_current() or None,
+                             "model": _model_current() or None, "new_model": _model_new() or None,
                              "box": BOX_ENABLED and GATE is not None,
                              "posture": _posture_current() if (BOX_ENABLED and GATE is not None) else None,
                              "judge": bool(TYPESAFE_KEY), "restart": _restart_status(),
@@ -8090,6 +8264,19 @@ class Handler(BaseHTTPRequestHandler):
             m = str(req.get("model", "")).strip()
             if len(m) > 80 or any(c in m for c in " \n\t\"'"):
                 self._send(400, {"ok": False, "error": "not a model name"})
+                return
+            if req.get("scope") == "new":
+                # EFFICIENCY-2: Settings > Seats sets the model NEW threads start on; running threads keep theirs
+                if m and not cc_seats.MODEL_OK.match(m):
+                    self._send(400, {"ok": False, "error": "not a model name"})
+                    return
+                if m:
+                    _env_file_set("CC_NEW_MODEL", m); os.environ["CC_NEW_MODEL"] = m
+                else:
+                    _env_file_unset("CC_NEW_MODEL"); os.environ.pop("CC_NEW_MODEL", None)
+                SEATS_CACHE["cat"] = None
+                print(f"new threads start on {_model_new() or 'default'}", flush=True)
+                self._send(200, {"ok": True, "new_model": _model_new() or None})
                 return
             if m:
                 _env_file_set("CC_MODEL", m); os.environ["CC_MODEL"] = m

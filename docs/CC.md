@@ -538,6 +538,29 @@ A standing thread of `/systems` can run for weeks; the reasoner session under it
 - The record: `~/.cc-bridge/swaps.tsv` (at, system, thread, old, new, ctx, event, why; events swap, failed, back, release); `GET /cc/board` carries `swaps` (per day) and the board shows it.
 - The size mark: each standing thread's tile and pane head on `/systems` shows what its last call carried (green under 150k, amber to 400k, red above), whether or not the swap is on.
 
+## Fewer tokens for the same work (EFFICIENCY-2, 2026-12-21)
+
+Three settings, each off or neutral in the template:
+
+- **The model new threads start on.** A new Claude thread starts on `CC_NEW_MODEL` (Settings > Seats sets it), else
+  on the owner's world file `ops/cc/settings.json` `{"new_thread_model": "..."}`, else on `CC_MODEL`. It holds that
+  model from its first turn, so changing the setting never moves a thread that already runs. On Claude, the composer
+  row has one more word: the top model (Fable) when another one answers, and back to the new-thread model when Fable
+  does. One press switches this thread (`/model fable` does the same).
+- **Compaction on return.** A Claude thread that comes back after more than `CC_COMPACT_IDLE_MIN` (60) minutes with
+  more than `CC_COMPACT_TOKENS` (120000) tokens in its last call is compacted with the CLI's own `/compact` (no tools,
+  the same session) before it answers. The turn shows two quiet lines ("compacting the earlier talk first ...",
+  "compacted ..."). The session's .jsonl keeps every line before the compact boundary and the brain keeps every
+  message, so nothing is deleted. What can be lost from the model's view: small facts inside long pasted documents
+  and tool outputs; what was said in the talk itself survives (measured 2026-12-21). Off: `CC_COMPACT=0`. A standing
+  thread that the thread swap handles is left to the swap.
+- **The judge in shadow.** With a TypeSafe key and `CC_JUDGE_SHADOW=1` (or a last day, `YYYY-MM-DD`, there or as
+  `judge_shadow_until` in the owner's `ops/cc/settings.json`), every box action and connected-app write is also scored
+  by the judge in the background. It decides nothing. The scores go to `~/.cc-bridge/judge-shadow.jsonl`, and
+  `GET /cc/judge/shadow` (the operator, or a job with the ask key) returns them beside what was actually decided
+  (permit-decisions.jsonl). The Local seat is never sent out. `CC_JUDGE_MODEL` names the judge model (default
+  `jev-latest`).
+
 ## Cards are a log, and talk in place (INLINE-1, 2026-11-23)
 
 ### Cards survive a reload

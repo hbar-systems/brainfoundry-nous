@@ -42,7 +42,21 @@ function ModelChip({ on, off, onClick, title, children }) {
 // thread holds for that seat, else the seat's default). A seat that cannot answer is faded; its press opens the list,
 // where its one enabling step is. `small` (a narrow pane): the current seat alone.
 const DOT = { claude: C.gold, codex: '#8fb3c9', local: '#9fbf8f' }
-export function SeatPill({ seat, model, cat, open, onToggle, onSeat, small }) {
+// EFFICIENCY-2 (2026-12-21): on Claude, one more word beside the seat switches the thread between the top model (Fable)
+// and the model new threads start on, in ONE press: "Fable" when another model answers, the new-thread model's name
+// when Fable does. Not in a narrow pane (the list has it).
+export function quickModel(seat, model, cat) {
+  const s = ((cat && cat.seats) || []).find(x => x.seat === 'claude')
+  if (seat !== 'claude' || !s || !s.usable || !s.top) return null
+  const now = model || s.default_model || ''
+  const back = s.new_model || 'opus'
+  const id = now === s.top ? (back === s.top ? null : back) : s.top
+  if (!id) return null
+  const m = (s.models || []).find(x => x.id === id)
+  return { id, label: m ? m.label : id }
+}
+
+export function SeatPill({ seat, model, cat, open, onToggle, onSeat, onModel, small }) {
   const seats = (cat && cat.seats) || [{ seat: 'claude', usable: true }, { seat: 'codex', usable: true }, { seat: 'local', usable: false }]
   const short = { claude: 'Claude', codex: 'Codex', local: 'Open' }
   const seg = (s, i) => {
@@ -67,9 +81,19 @@ export function SeatPill({ seat, model, cat, open, onToggle, onSeat, small }) {
         style={{ ...base, color: C.dim, opacity: s.usable ? 1 : 0.45 }}>{short[s.seat] || s.seat}</a>
     )
   }
+  const q = !small && onModel ? quickModel(seat, model, cat) : null
+  const quick = q ? (
+    <a key="quick" role="button" data-seg="quick" data-model={q.id} onClick={() => onModel('claude', q.id)}
+      title={`answer this thread on ${q.label} from the next message (one press; /model ${q.id} does the same)`}
+      style={{ ...mono, fontSize: '12px', padding: '5px 10px', cursor: 'pointer', whiteSpace: 'nowrap', userSelect: 'none', color: C.dim,
+               display: 'inline-flex', alignItems: 'center', borderLeft: `1px solid ${C.line}` }}>{q.label}</a>
+  ) : null
+  const segs = seats.map(seg)
+  const at = seats.findIndex(s => s.seat === seat)
+  if (quick && at >= 0) segs.splice(at + 1, 0, quick)
   return (
     <span data-seatrow="1" data-nopick="1" style={{ display: 'inline-flex', alignItems: 'stretch', border: `1px solid ${open ? C.gold : C.line}`, borderRadius: '14px', overflow: 'hidden' }}>
-      {seats.map(seg)}
+      {segs}
     </span>
   )
 }
@@ -132,7 +156,7 @@ export function useSeatSwitch({ seat, model, thread, onPick, onOpen, small, open
   useEffect(() => { loadSeats(thread).then(d => d && setCat(d)) }, [thread])
   useEffect(() => { if (open) loadSeats(thread).then(d => d && setCat(d)); else setFocus(null) }, [open, thread])
   return { pill: <SeatPill seat={seat} model={model} cat={cat} open={open} onToggle={(f) => { setFocus(f || null); setOpen(f ? true : !open) }} small={small}
-                         onSeat={(s) => { onPick(s, undefined); setOpen(false) }} />,
+                         onSeat={(s) => { onPick(s, undefined); setOpen(false) }} onModel={(s, m) => { onPick(s, m); setOpen(false) }} />,
            board: open ? <SeatBoard seat={seat} model={model} cat={cat} note={note} foot={foot} focus={focus} onClose={() => setOpen(false)}
                               onPick={(s, m) => { onPick(s, m); setOpen(false) }} onOpen={onOpen}
                               onRecheck={() => fetch('/cc/seats?fresh=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => d && setCat(d)).catch(() => {})} /> : null,
