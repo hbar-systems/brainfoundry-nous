@@ -248,3 +248,33 @@ def test_box_permit_starts_a_shadow_score_and_the_posture_still_decides(monkeypa
     # the shadow call sits after the permit exists and before every decision of the function
     assert src.index('pid = r.permit["id"]') < i < src.index('if not pinned and ((remember_ok and _auto_has(args)) or same_turn):')
     assert "log=False" in src[i:i + 200]
+
+
+def test_shadow_door_opens_for_the_operator_or_the_ask_key_only(monkeypatch, tmp_path):
+    # EFFICIENCY-2B: /judge/shadow has its own door ahead of the page guard, so the guard stays as main pins it
+    import threading
+    import urllib.error
+    import urllib.request
+    m = _load(monkeypatch, tmp_path, CC_OPERATOR_TOKEN="tok")
+    monkeypatch.setattr(m, "OPERATOR_TOKEN", "tok")
+    monkeypatch.setattr(m, "ASK_TOKEN", "ask")
+    monkeypatch.setattr(m, "_shadow_view", lambda: {"rows": [], "scored": 0})
+    srv = m.ThreadingHTTPServer(("127.0.0.1", 0), m.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(headers):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/cc/judge/shadow", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+    try:
+        assert get({}) == 403                                 # no token: closed, even from this box
+        assert get({"X-CC-Ask": "wrong"}) == 403
+        assert get({"X-CC-Operator": "tok"}) == 200
+        assert get({"X-CC-Ask": "ask"}) == 200
+    finally:
+        srv.shutdown()
+    src = (ROOT / "scripts" / "cc" / "cc-bridge.py").read_text()
+    assert src.index('if route == "/judge/shadow":') < src.index('if route not in ("/health", "/tasks", "/threads/brief")')

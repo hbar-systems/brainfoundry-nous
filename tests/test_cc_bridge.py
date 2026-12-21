@@ -1638,7 +1638,7 @@ def test_console_offers_the_local_seat(monkeypatch, tmp_path):
     assert "const SEATS = ['claude', 'codex', 'local']" in src
     assert "SEATS.includes(s) ? s : 'claude'" in src
     assert "useSeatSwitch({ seat, model: seatModel" in src and "{seatSw.pill}" in src
-    assert "local: 'Open'" in sw and "onSeat(s.seat)" in sw and "s.step" in sw
+    assert "local: 'Any'" in sw and "onSeat(s.seat)" in sw and "s.step" in sw
     assert "/seat claude|codex|local" in src
 
 

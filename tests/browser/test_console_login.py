@@ -120,6 +120,7 @@ FAKE = {
         "/cc/health": {"ok": True, "auth": {"loggedIn": True}, "runs": [], "brain_session_id": None, "cards_waiting": 0},
         "/cc/seats": {"seats": [{"seat": "claude", "label": "Claude", "usable": True, "mode": "gated", "default_model": "",
                                  "models": [{"id": "opus", "label": "Opus", "default": False, "usable": True}]}]},   # SEAT-SWITCH-1
+        "/cc/commands": {"seat": "claude", "items": [{"c": "/new", "d": "start a new thread", "kind": "console", "seats": ["claude"]}], "rest": []},   # SEATS-2
         "/cc/permits": {"pending": [], "auto": []},
         "/cc/threads": {"threads": []},
         "/cc/agents": {"agents": []},
