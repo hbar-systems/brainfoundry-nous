@@ -1,0 +1,1477 @@
+<!DOCTYPE html>
+<!--
+  Science (kit) — a brain-app for BrainFoundry brains.
+  General copy of the Science Experiment app (2026-05-20), stripped for any
+  member on 2026-12-10 (SOCIO-KIT-1): no owner names, no site publication flow, no keys.
+  Clean paper, sans, mono-pill metadata, border-only cards; follows the
+  console skin when the host sends one (meta.theme / bf.theme).
+
+  Two modes:
+   - Log  five-field schema (hypothesis, prediction, method, result,
+          critique). Optional "Tighten" rewrites for falsifiability,
+          shown side-by-side per field. Save writes one episodic
+          memory entry tagged open / closed by completion.
+          v0.3.0 (2026-10-25): "Check" asks the brain to referee the
+          entry against the five-field standard (rubric.js) and shows
+          a checklist. Templates (templates.json) start a draft from a
+          worked example of the kit's field.
+   - Mine the experiments saved in this brain (memory.search).
+   - Ask  grounded chat over your experiment corpus. Keep-this
+          captures notable brain answers.
+   - Settings  publishing (OFF by default; when on, a ready entry is
+          written only to the desk folder the member sets, files.save)
+          and the tilt slot (field, links, corpus folder; tilt.json in
+          the bundle, overridden by kit/tilt.json on the member's desk).
+
+  index.html + rubric.js + templates.json + tilt.json. No dependencies,
+  no CDN, no build. Opened standalone the app shows a "no brain attached"
+  message; no local proposals are fabricated.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Science Experiment</title>
+<style>
+  :root {
+    /* Gray scale, white paper; skin() maps the console's tokens over it. */
+    --bg:           #fafafa;
+    --paper:        #ffffff;
+    --paper-2:      #f9fafb;   /* gray-50 */
+    --paper-3:      #f3f4f6;   /* gray-100 */
+    --paper-4:      #e5e7eb;   /* gray-200 */
+    --ink-dark:     #111827;   /* gray-900 */
+    --ink:          #1f2937;   /* gray-800 */
+    --ink-med:      #374151;   /* gray-700 */
+    --ink-dim:      #4b5563;   /* gray-600 */
+    --ink-soft:     #6b7280;   /* gray-500 */
+    --ink-faint:    #9ca3af;   /* gray-400 */
+    --ink-faintest: #d1d5db;   /* gray-300 */
+    --line:         #e5e7eb;   /* gray-200 */
+    --line-soft:    #f3f4f6;   /* gray-100 */
+    --line-strong:  #9ca3af;   /* gray-400, for focus/active */
+
+    /* Accent — correction-blue, restrained. Used only in tighten panel. */
+    --blue-bg:      #eff6ff;
+    --blue-border:  #c5d4f3;
+    --blue-text:    #1e3a8a;
+    --blue-accent:  #2c4670;
+
+    /* Status pills */
+    --amber-bg:     #fef3c7;
+    --amber-border: #fde68a;
+    --amber-text:   #92400e;
+    --green-bg:     #d1fae5;
+    --green-border: #a7f3d0;
+    --green-text:   #065f46;
+
+    /* Notice / err */
+    --notice-bg:     #fffbeb;
+    --notice-border: #fde68a;
+    --notice-text:   #78350f;
+    --err-bg:        #fef2f2;
+    --err-border:    #fecaca;
+    --err-text:      #991b1b;
+
+    --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, 'Helvetica Neue', 'Arial', sans-serif;
+    --mono: 'Courier New', 'Courier', ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.6;
+    color: var(--ink-dark);
+    background: var(--bg);
+    -webkit-font-smoothing: antialiased;
+    min-height: 100%;
+  }
+  #frame {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 3rem 1.5rem 4rem;
+  }
+
+  header {
+    margin-bottom: 3rem;
+  }
+  header h1 {
+    font-size: 2rem;
+    font-weight: 700;
+    color: var(--ink-dark);
+    letter-spacing: -0.02em;
+    margin-bottom: 0.85rem;
+  }
+  header .subtitle {
+    font-size: 1.05rem;
+    color: var(--ink-med);
+    line-height: 1.55;
+    margin-bottom: 0.85rem;
+    max-width: 56ch;
+  }
+  header .hint {
+    font-size: 0.85rem;
+    color: var(--ink-soft);
+    line-height: 1.5;
+  }
+
+  /* Mode tabs — heavier than poker's, sans, no uppercase */
+  nav.modes {
+    display: flex;
+    gap: 1.75rem;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 2.5rem;
+  }
+  nav.modes button {
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    padding: 0.5rem 0 0.75rem;
+    font-family: var(--sans);
+    font-size: 0.95rem;
+    font-weight: 500;
+    color: var(--ink-soft);
+    cursor: pointer;
+    transition: color 0.12s ease, border-color 0.12s ease;
+  }
+  nav.modes button:hover { color: var(--ink); }
+  nav.modes button.active {
+    color: var(--ink-dark);
+    border-bottom-color: var(--ink-dark);
+  }
+
+  /* Section title h3 */
+  h2, h3 {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--ink-dark);
+    margin-bottom: 0.45rem;
+  }
+
+  /* Inputs */
+  textarea, input[type="text"], input[type="date"], select {
+    width: 100%;
+    background: var(--paper);
+    color: var(--ink-dark);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    font-family: var(--sans);
+    font-size: 0.94rem;
+    padding: 0.55rem 0.75rem;
+    outline: none;
+    line-height: 1.55;
+    transition: border-color 0.12s ease;
+  }
+  textarea {
+    resize: vertical;
+    min-height: 110px;
+    line-height: 1.6;
+  }
+  textarea:focus, input:focus, select:focus { border-color: var(--line-strong); }
+
+  /* Field labels — numbered, lab-notebook feel */
+  label {
+    display: block;
+    font-size: 0.85rem;
+    font-weight: 500;
+    color: var(--ink-dark);
+    margin-bottom: 0.4rem;
+    line-height: 1.4;
+  }
+  label .num {
+    font-family: var(--mono);
+    font-size: 0.78em;
+    color: var(--ink-faint);
+    margin-right: 0.55em;
+    letter-spacing: 0.02em;
+  }
+  label .hint {
+    display: block;
+    font-weight: 400;
+    font-size: 0.78rem;
+    color: var(--ink-soft);
+    margin-top: 0.15rem;
+    font-style: normal;
+  }
+
+  .field { margin-bottom: 1.5rem; }
+  .row {
+    display: flex;
+    gap: 0.7rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .row .spacer { flex: 1; }
+
+  /* Buttons — flat, gray-100 surface, no uppercase */
+  button.cta {
+    background: var(--paper-3);
+    color: var(--ink-dark);
+    border: 1px solid var(--paper-4);
+    font-family: var(--sans);
+    font-size: 0.88rem;
+    font-weight: 500;
+    padding: 0.5rem 1.1rem;
+    cursor: pointer;
+    border-radius: 4px;
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  button.cta:hover:not(:disabled) {
+    background: var(--paper-4);
+    border-color: var(--ink-faint);
+  }
+  button.cta:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.cta.small { padding: 0.35rem 0.8rem; font-size: 0.8rem; }
+  button.cta.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--ink-soft);
+  }
+  button.cta.ghost:hover:not(:disabled) {
+    background: var(--paper-3);
+    border-color: var(--paper-4);
+    color: var(--ink-dark);
+  }
+
+  /* Panels */
+  .panel {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 1rem 1.15rem;
+    margin-top: 1rem;
+  }
+  .panel.tight {
+    background: var(--blue-bg);
+    border-color: var(--blue-border);
+  }
+  .panel.tight h3 { color: var(--blue-text); }
+  .panel.tight p { color: var(--blue-text); }
+  .panel.warn {
+    background: var(--err-bg);
+    border-color: var(--err-border);
+  }
+  .panel.warn h3 { color: var(--err-text); }
+  .panel.warn p { color: var(--err-text); }
+  .panel p {
+    font-size: 0.88rem;
+    color: var(--ink-dim);
+    line-height: 1.6;
+  }
+  .panel .acts { margin-top: 0.9rem; display: flex; gap: 0.55rem; }
+
+  .pulse {
+    text-align: center;
+    color: var(--ink-soft);
+    margin-top: 2.5rem;
+    font-size: 0.95rem;
+    font-style: italic;
+    letter-spacing: 0.02em;
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+
+  /* Tightened side-by-side display */
+  .tighten-pair {
+    padding: 0.8rem 0;
+    border-top: 1px solid var(--blue-border);
+  }
+  .tighten-pair:first-of-type { border-top: 0; padding-top: 0.55rem; }
+  .tighten-pair .tplab {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--blue-accent);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    margin-bottom: 0.4rem;
+  }
+  .tighten-pair .torig {
+    font-family: var(--sans);
+    font-size: 0.88rem;
+    color: var(--ink-soft);
+    white-space: pre-wrap;
+    padding: 0.25rem 0;
+    border-left: 2px solid var(--paper-4);
+    padding-left: 0.65rem;
+  }
+  .tighten-pair .tnew {
+    font-family: var(--sans);
+    font-size: 0.88rem;
+    color: var(--ink-dark);
+    white-space: pre-wrap;
+    padding: 0.25rem 0;
+    border-left: 2px solid var(--blue-accent);
+    padding-left: 0.65rem;
+  }
+  .tighten-pair .arrow {
+    color: var(--blue-accent);
+    text-align: center;
+    font-size: 0.85rem;
+    padding: 0.25rem 0;
+  }
+
+  /* Status pill — mono, gray fill */
+  .status-tag {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    padding: 0.15rem 0.55rem;
+    border-radius: 3px;
+    background: var(--paper-3);
+    color: var(--ink-med);
+    letter-spacing: 0.04em;
+  }
+  .status-tag.open {
+    background: var(--amber-bg);
+    color: var(--amber-text);
+  }
+  .status-tag.closed {
+    background: var(--green-bg);
+    color: var(--green-text);
+  }
+
+  .status-tag.ready {
+    background: var(--green-bg);
+    color: var(--green-text);
+  }
+  .status-tag.proposed {
+    background: var(--blue-bg);
+    color: var(--blue-text);
+  }
+
+  /* Checklist — the five-field standard, one row per criterion */
+  .checklist { list-style: none; padding: 0; margin: 0.6rem 0 0; }
+  .checklist li {
+    display: grid;
+    grid-template-columns: 1.4rem 1fr;
+    gap: 0.5rem;
+    padding: 0.45rem 0;
+    border-top: 1px solid var(--line-soft);
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }
+  .checklist li:first-child { border-top: 0; }
+  .checklist .mark { font-family: var(--mono); font-weight: 600; }
+  .checklist .pass .mark { color: var(--green-text); }
+  .checklist .fail .mark { color: var(--err-text); }
+  .checklist .lab { font-weight: 500; color: var(--ink); }
+  .checklist .note { color: var(--ink-dim); display: block; }
+
+  /* Chat — Ask uses this */
+  .chat { display: flex; flex-direction: column; gap: 0.85rem; }
+  .chat .msg {
+    padding: 0.85rem 1.05rem;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    border-radius: 4px;
+    font-size: 0.94rem;
+  }
+  .chat .msg.you {
+    background: var(--paper-2);
+  }
+  .chat .msg .who {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--ink-faint);
+    letter-spacing: 0.06em;
+    margin-bottom: 0.4rem;
+  }
+  .chat .msg .body {
+    white-space: pre-wrap;
+    color: var(--ink-dark);
+    line-height: 1.65;
+  }
+  .chat .msg .srcs {
+    margin-top: 0.6rem;
+    font-size: 0.78rem;
+    color: var(--ink-faint);
+    font-family: var(--mono);
+  }
+  .chat-input {
+    display: flex;
+    gap: 0.55rem;
+    margin-top: 1.15rem;
+    align-items: flex-end;
+  }
+  .chat-input textarea { min-height: 4rem; }
+  .msg .keep-bar {
+    margin-top: 0.6rem;
+    display: flex;
+    gap: 0.55rem;
+    align-items: center;
+  }
+  .msg .keep-bar button {
+    background: transparent;
+    border: 1px solid var(--paper-4);
+    color: var(--ink-soft);
+    font-family: var(--sans);
+    font-size: 0.78rem;
+    font-weight: 500;
+    padding: 0.25rem 0.7rem;
+    cursor: pointer;
+    border-radius: 3px;
+    transition: color 0.12s ease, border-color 0.12s ease;
+  }
+  .msg .keep-bar button:hover:not(:disabled) {
+    color: var(--ink-dark);
+    border-color: var(--ink-faint);
+  }
+  .msg .keep-bar button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .msg .keep-bar .kept {
+    font-size: 0.78rem;
+    color: var(--green-text);
+    font-style: italic;
+  }
+
+  .keep-card {
+    margin-top: 0.6rem;
+    padding: 0.95rem 1.05rem;
+    background: var(--notice-bg);
+    border: 1px solid var(--notice-border);
+    border-radius: 4px;
+  }
+  .keep-card label {
+    margin-top: 0.7rem;
+    color: var(--notice-text);
+  }
+  .keep-card label:first-child { margin-top: 0; }
+  .keep-card .row { margin-top: 1rem; }
+  .keep-card input, .keep-card textarea, .keep-card select {
+    background: var(--paper);
+    border-color: var(--notice-border);
+  }
+  .keep-card input:focus, .keep-card textarea:focus, .keep-card select:focus {
+    border-color: var(--notice-text);
+  }
+
+  .mode-tag {
+    text-align: center;
+    margin-top: 2.5rem;
+    font-family: var(--mono);
+    font-size: 0.74rem;
+    color: var(--ink-faint);
+    letter-spacing: 0.04em;
+  }
+  .version-pin {
+    text-align: center;
+    margin-top: 0.5rem;
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--ink-faint);
+    letter-spacing: 0.03em;
+  }
+
+  @media (max-width: 600px) {
+    body { font-size: 15px; }
+    #frame { padding: 2rem 1.1rem 3rem; }
+    header h1 { font-size: 1.6rem; }
+    nav.modes { gap: 1.1rem; }
+  }
+
+  /* kit additions (SOCIO-KIT-1): templates, chips, settings, mine */
+  .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0.6rem 0 0.2rem; }
+  .chip { font-family: var(--mono); font-size: 0.78rem; padding: 0.45rem 0.8rem; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--ink); cursor: pointer; }
+  .chip:hover { border-color: var(--line-strong); }
+  .chip.on { background: var(--ink-dark); color: var(--paper); border-color: var(--ink-dark); }
+  .panel.templates { margin-bottom: 1.6rem; }
+  dl.tilt { margin: 0.9rem 0; }
+  .set-lab { display: block; margin-top: 1rem; font-size: 0.85rem; color: var(--ink-soft); }
+  .set-note { font-size: 0.82rem; color: var(--ink-soft); }
+  #destInput { width: 100%; margin-top: 0.4rem; }
+  dl.tilt { display: grid; grid-template-columns: max-content 1fr; gap: 0.4rem 1.2rem; font-size: 0.9rem; }
+  dl.tilt dt { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.06em; }
+  dl.tilt dd { margin: 0; word-break: break-word; }
+  .mine-item h3 { margin: 0 0 0 0.6rem; }
+  .mine-meta { font-family: var(--mono); font-size: 0.75rem; color: var(--ink-soft); margin: 0.3rem 0; }
+  .mine-body { white-space: pre-wrap; font-size: 0.82rem; color: var(--ink-med); max-height: 14rem; overflow: auto; margin: 0; }
+</style>
+</head>
+<body>
+<div id="frame">
+  <header>
+    <h1>Science</h1>
+    <p class="subtitle">The five-field schema (hypothesis, prediction, method, result, critique), saved into your own brain.</p>
+    <p class="hint" id="fieldHint">Brain-app · science kit.</p>
+  </header>
+
+  <nav class="modes">
+    <button data-mode="log" class="active">Log</button>
+    <button data-mode="mine">Mine</button>
+    <button data-mode="ask">Ask</button>
+    <button data-mode="settings">Settings</button>
+  </nav>
+
+  <div id="stage"></div>
+  <div id="modeTag" class="mode-tag"></div>
+  <div class="version-pin">science-kit · v0.1.0</div>
+</div>
+
+<script src="./rubric.js"></script>
+<script>
+"use strict";
+
+/* ----------------------------------------------------------------------
+   Bridge — postMessage to the host brain shell. Standalone resolves
+   every call with { ok: false, error: "standalone" } so the UI can show
+   a "no brain attached" state instead of fabricating.
+---------------------------------------------------------------------- */
+const Bridge = (() => {
+  const standalone = (window.parent === window);
+  const pending = new Map();
+  let seq = 0;
+  window.addEventListener("message", (e) => {
+    const m = e.data;
+    if (m && m.type === "bf.theme" && m.payload) skin(m.payload);
+    if (!m || m.type !== "reply" || !pending.has(m.request_id)) return;
+    pending.get(m.request_id).resolve(m);
+    pending.delete(m.request_id);
+  });
+  function call(type, payload, timeoutMs) {
+    if (standalone) return Promise.resolve({ ok: false, error: { code: "standalone" } });
+    const request_id = "sk-" + (++seq) + "-" + Date.now();
+    return new Promise((resolve) => {
+      pending.set(request_id, { resolve });
+      window.parent.postMessage({ type, payload, request_id }, "*");
+      setTimeout(() => {
+        if (pending.has(request_id)) {
+          pending.delete(request_id);
+          resolve({ ok: false, error: { code: "timeout" } });
+        }
+      }, timeoutMs || 180000);
+    });
+  }
+  return { standalone, call };
+})();
+
+/* ---------------------------------------------------------------------- */
+const stage = document.getElementById("stage");
+const modeTag = document.getElementById("modeTag");
+const modeButtons = document.querySelectorAll("nav.modes button");
+
+const LAYERS = ["episodic", "semantic", "procedural"];
+const KINDS_KEEP = ["insight", "note", "snippet", "belief-update"];
+
+const FIELDS = [
+  { key: "hypothesis", label: "Hypothesis", hint: "the claim this experiment tests" },
+  { key: "prediction", label: "Prediction", hint: "falsifiable — with a number and a deadline" },
+  { key: "method",     label: "Method",     hint: "the procedure / gates that execute the experiment" },
+  { key: "result",     label: "Result",     hint: "what actually happened — fill on completion" },
+  { key: "critique",   label: "Critique",   hint: "where the prediction was wrong, what the method missed" },
+];
+
+const state = {
+  mode: "log",
+  log: {
+    title: "",
+    hypothesis: "", prediction: "", method: "", result: "", critique: "",
+    tightened: null,
+    busy: false,
+    saved: false,
+    check: null,          // last Rubric.parse result, or { ok:false, error } on failure
+    checkedOn: null,      // snapshot of the fields the check judged; any edit invalidates it
+    published: false,
+  },
+  ask: { history: [], busy: false },
+  mine: { busy: false, items: null, error: null },
+};
+
+function emptyLog() {
+  return { title: "", hypothesis: "", prediction: "", method: "", result: "", critique: "",
+    tightened: null, busy: false, saved: false, check: null, checkedOn: null, published: false };
+}
+function fieldsSnapshot() {
+  const l = state.log;
+  return JSON.stringify({ title: l.title.trim(), hypothesis: l.hypothesis.trim(), prediction: l.prediction.trim(),
+    method: l.method.trim(), result: l.result.trim(), critique: l.critique.trim() });
+}
+function checkIsCurrent() {
+  return !!(state.log.check && state.log.check.ready && state.log.checkedOn === fieldsSnapshot());
+}
+
+function show(node) { stage.innerHTML = ""; stage.appendChild(node); }
+function el(tag, cls, html) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (html != null) n.innerHTML = html;
+  return n;
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+function todayIso() {
+  const d = new Date();
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+function bridgeErrorMessage(code) {
+  if (code === "standalone") return "No brain is attached. Install this app into a BrainFoundry brain to use it.";
+  if (code === "timeout") return "Your brain didn't answer in time.";
+  return "Your brain returned an error (" + code + ").";
+}
+function deriveTitle(text) {
+  const first = String(text || "").trim().split(/\n/)[0] || "";
+  return first.length > 90 ? first.slice(0, 87) + "…" : first;
+}
+function logStatus() {
+  const l = state.log;
+  if (l.result.trim() && l.critique.trim()) return "closed";
+  if (l.hypothesis.trim() && l.prediction.trim() && l.method.trim()) return "open";
+  return "draft";
+}
+
+/* ----------------------------------------------------------------------
+   Mode switcher
+---------------------------------------------------------------------- */
+modeButtons.forEach((b) => {
+  b.onclick = () => {
+    state.mode = b.dataset.mode;
+    modeButtons.forEach((x) => x.classList.toggle("active", x === b));
+    render();
+  };
+});
+
+function render() {
+  if (state.mode === "log") viewLog();
+  else if (state.mode === "mine") viewMine();
+  else if (state.mode === "settings") viewSettings();
+  else viewAsk();
+}
+
+/* ----------------------------------------------------------------------
+   LOG — five-field form + tighten + save.
+---------------------------------------------------------------------- */
+function viewLog() {
+  const status = logStatus();
+  modeTag.textContent = Bridge.standalone
+    ? "standalone · no brain attached"
+    : "log · " + status + (status === "draft" ? " — hypothesis + prediction + method to be open" : "");
+
+  const v = el("div");
+
+  if (state.log.saved || state.log.published) {
+    const ok = el("div", "panel tight");
+    if (state.log.published) {
+      ok.appendChild(el("h3", null, "Published to your folder"));
+      ok.appendChild(el("p", null, "One file on your Files desk: <code>" +
+        escapeHtml(String(state.log.published).split("/").slice(-2).join("/")) + "</code>. Nothing else left the brain; where it goes from there is yours to decide."));
+    } else {
+      ok.appendChild(el("h3", null, "Experiment saved"));
+      ok.appendChild(el("p", null, "One entry written to your brain. Tagged " + status + "."));
+    }
+    const acts = el("div", "acts");
+    const again = el("button", "cta", "Log another");
+    again.onclick = () => {
+      state.log = emptyLog();
+      render();
+    };
+    acts.appendChild(again);
+    ok.appendChild(acts);
+    v.appendChild(ok);
+    show(v);
+    return;
+  }
+
+  const tpl = templatesView();
+  if (tpl) v.appendChild(tpl);
+
+  const titleField = el("div", "field");
+  titleField.appendChild(el("label", null, "<span class='num'>00</span>Title<span class='hint'>short, scan-friendly</span>"));
+  const ti = document.createElement("input");
+  ti.type = "text"; ti.placeholder = "e.g. Trust in local news is higher in small towns than in large cities";
+  ti.value = state.log.title;
+  ti.addEventListener("input", () => { state.log.title = ti.value; update(); });
+  titleField.appendChild(ti);
+  v.appendChild(titleField);
+
+  // numbered five fields
+  for (let idx = 0; idx < FIELDS.length; idx++) {
+    const f = FIELDS[idx];
+    const num = String(idx + 1).padStart(2, "0");
+    const wrap = el("div", "field");
+    const lab = el("label", null,
+      "<span class='num'>" + num + "</span>" + f.label +
+      "<span class='hint'>" + f.hint + "</span>");
+    wrap.appendChild(lab);
+    const ta = document.createElement("textarea");
+    ta.value = state.log[f.key];
+    ta.placeholder = f.label + "…";
+    ta.addEventListener("input", () => {
+      state.log[f.key] = ta.value;
+      if (state.log.tightened) { state.log.tightened = null; render(); return; }
+      update();
+    });
+    wrap.appendChild(ta);
+    v.appendChild(wrap);
+  }
+
+  // tightened side panel
+  if (state.log.tightened) {
+    const t = el("div", "panel tight");
+    t.appendChild(el("h3", null, "Tightened draft"));
+    t.appendChild(el("p", null,
+      "Side-by-side per field. Each row shows your draft (above) and your brain's tightened version (below)."));
+
+    const allFields = ["title"].concat(FIELDS.map((f) => f.key));
+    const labels = { title: "Title", hypothesis: "Hypothesis", prediction: "Prediction", method: "Method", result: "Result", critique: "Critique" };
+
+    for (const k of allFields) {
+      const orig = (k === "title" ? state.log.title : state.log[k]).trim();
+      const tight = (state.log.tightened[k] || "").trim();
+      if (!orig && !tight) continue;
+      const pair = el("div", "tighten-pair");
+      pair.appendChild(el("div", "tplab", labels[k]));
+      pair.appendChild(el("div", "torig", escapeHtml(orig || "(empty)")));
+      if (tight && tight !== orig) {
+        pair.appendChild(el("div", "arrow", "↓"));
+        pair.appendChild(el("div", "tnew", escapeHtml(tight)));
+      } else {
+        pair.appendChild(el("div", "arrow", "(unchanged)"));
+      }
+      t.appendChild(pair);
+    }
+
+    const acts = el("div", "acts");
+    const useTight = el("button", "cta small", "Replace draft with tightened");
+    const dismiss = el("button", "cta ghost small", "Dismiss");
+    useTight.onclick = () => {
+      const tt = state.log.tightened;
+      if (tt) {
+        if (typeof tt.title === "string") state.log.title = tt.title;
+        for (const f of FIELDS) if (typeof tt[f.key] === "string") state.log[f.key] = tt[f.key];
+      }
+      state.log.tightened = null;
+      render();
+    };
+    dismiss.onclick = () => { state.log.tightened = null; render(); };
+    acts.appendChild(useTight); acts.appendChild(dismiss);
+    t.appendChild(acts);
+    v.appendChild(t);
+  }
+
+  // checklist panel (result of the last Check)
+  if (state.log.check) {
+    const c = state.log.check;
+    const stale = c.ready && state.log.checkedOn !== fieldsSnapshot();
+    const pnl = el("div", "panel " + (c.ok ? (c.ready ? "tight" : "") : "warn"));
+    if (!c.ok) {
+      pnl.appendChild(el("h3", null, "Check failed"));
+      pnl.appendChild(el("p", null, escapeHtml(c.message || "Your brain returned something I couldn't read as a verdict.")));
+    } else {
+      pnl.appendChild(el("h3", null, c.ready ? "Ready: meets the five-field standard" : "Not ready: " + c.missing.length + " of 5 missing"));
+      pnl.appendChild(el("p", null, c.ready
+        ? (stale ? "You edited the entry after this check. Check again before publishing."
+            : (settings.publish && settings.destination ? "Publish writes it as one file to your folder " + escapeHtml(settings.destination) + "/." : "Saved in your brain. Publishing is off (Settings)."))
+        : "Fix what is listed, then Check again. The brain judged only what is written; it invents nothing."));
+      const ul = el("ul", "checklist");
+      for (const k of c.checks) {
+        const li = el("li", k.pass ? "pass" : "fail");
+        li.appendChild(el("span", "mark", k.pass ? "+" : "-"));
+        const body = el("span", null);
+        body.appendChild(el("span", "lab", escapeHtml(k.label)));
+        if (k.note) body.appendChild(el("span", "note", escapeHtml(k.note)));
+        li.appendChild(body);
+        ul.appendChild(li);
+      }
+      pnl.appendChild(ul);
+    }
+    v.appendChild(pnl);
+  }
+
+  // action row
+  const row = el("div", "row");
+  const tag = el("span", "status-tag " + (status === "draft" ? "" : status), status);
+  row.appendChild(tag);
+  row.appendChild(el("div", "spacer"));
+  const tightBtn = el("button", "cta ghost small", "Tighten with brain");
+  const checkBtn = el("button", "cta ghost small", "Check");
+  const saveBtn = el("button", "cta", "Save");
+  const pubBtn = el("button", "cta", "Publish");
+  pubBtn.title = "Enabled when publishing is on, a destination is set, and the last Check says ready";
+  row.appendChild(tightBtn); row.appendChild(checkBtn); row.appendChild(saveBtn);
+  if (settings.publish) row.appendChild(pubBtn);
+  v.appendChild(row);
+
+  if (Bridge.standalone) {
+    const w = el("div", "panel warn");
+    w.appendChild(el("h3", null, "No brain attached"));
+    w.appendChild(el("p", null, "This app talks to a brain through the host shell. Install it into a BrainFoundry brain to use it. Standalone, nothing is proposed and nothing is saved."));
+    v.appendChild(w);
+  }
+
+  function update() {
+    const s = logStatus();
+    tag.textContent = s;
+    tag.className = "status-tag " + (s === "draft" ? "" : s);
+    saveBtn.disabled = Bridge.standalone || s === "draft" || state.log.busy;
+    const anyFilled = state.log.title.trim() || FIELDS.some((f) => state.log[f.key].trim());
+    tightBtn.disabled = Bridge.standalone || !anyFilled || state.log.busy;
+    checkBtn.disabled = Bridge.standalone || !anyFilled || state.log.busy;
+    pubBtn.disabled = Bridge.standalone || state.log.busy || !checkIsCurrent() || !settings.publish || !destinationOk(settings.destination);
+    tag.textContent = checkIsCurrent() ? "ready" : s;
+    tag.className = "status-tag " + (checkIsCurrent() ? "ready" : (s === "draft" ? "" : s));
+  }
+  update();
+
+  checkBtn.onclick = async () => {
+    state.log.busy = true; update();
+    checkBtn.textContent = "Checking…";
+    const r = await checkEntry();
+    state.log.busy = false;
+    state.log.check = r;
+    state.log.checkedOn = r.ready ? fieldsSnapshot() : null;
+    render();
+  };
+
+  pubBtn.onclick = async () => {
+    if (!checkIsCurrent()) return;
+    state.log.busy = true; update();
+    pubBtn.textContent = "Publishing…";
+    const r = await publishEntry();
+    state.log.busy = false;
+    if (r.ok) {
+      state.log.published = r.slug;
+      render();
+    } else {
+      pubBtn.textContent = "Publish";
+      const w = el("div", "panel warn");
+      w.appendChild(el("h3", null, "Publish failed"));
+      w.appendChild(el("p", null, escapeHtml(r.message)));
+      v.appendChild(w);
+      update();
+    }
+  };
+
+  tightBtn.onclick = async () => {
+    state.log.busy = true; update();
+    tightBtn.textContent = "Tightening…";
+    const r = await tightenDraft();
+    state.log.busy = false;
+    tightBtn.textContent = "Tighten with brain";
+    if (!r.ok) {
+      const w = el("div", "panel warn");
+      w.appendChild(el("h3", null, "Tighten failed"));
+      w.appendChild(el("p", null, escapeHtml(r.message)));
+      v.appendChild(w);
+      update();
+      return;
+    }
+    state.log.tightened = r.tightened;
+    render();
+  };
+
+  saveBtn.onclick = async () => {
+    if (logStatus() === "draft") return;
+    saveBtn.disabled = true; tightBtn.disabled = true;
+    saveBtn.textContent = "Saving…";
+    const r = await saveExperiment();
+    if (r.ok) {
+      state.log.saved = true;
+      render();
+    } else {
+      saveBtn.textContent = "Save";
+      const w = el("div", "panel warn");
+      w.appendChild(el("h3", null, "Save failed"));
+      w.appendChild(el("p", null, escapeHtml(r.message)));
+      v.appendChild(w);
+      update();
+    }
+  };
+
+  show(v);
+  setTimeout(() => ti.focus(), 40);
+}
+
+async function tightenDraft() {
+  const system =
+    "You are this person's brain. They have drafted an experiment in the 5-field schema: hypothesis, prediction, method, result, critique. Tighten the draft for falsifiability and clarity. Keep the operator's intent and voice. Do not add new content; sharpen what is there.\n\n" +
+    "Per-field guidance:\n" +
+    "- Hypothesis: is the claim testable? If it reads as a wish or a goal, rewrite as a claim about what would be true.\n" +
+    "- Prediction: does it have a NUMBER and a DEADLINE? If missing, leave the field as-is and DO NOT invent numbers or dates — tightening is sharpening, not fabrication.\n" +
+    "- Method: replace vague verbs with concrete substeps. Keep the operator's structure (bullets, checkboxes) if present.\n" +
+    "- Result: keep nearly verbatim — only fix typos and reading flow. Never tighten an observation.\n" +
+    "- Critique: surface the belief update explicitly. What was wrong, what did the method miss?\n" +
+    "- Title: <= 90 chars, scan-friendly. If empty, derive from hypothesis. Do not invent a title that overshoots the actual claim.\n\n" +
+    "OUTPUT: strict JSON object, no prose, no preface, no code fences. Exactly:\n" +
+    "  { \"title\": string, \"hypothesis\": string, \"prediction\": string, \"method\": string, \"result\": string, \"critique\": string }\n" +
+    "Fields that were empty in input MUST be empty in output (\"\"). Do not fabricate.";
+
+  const l = state.log;
+  const userMsg = JSON.stringify({
+    title: l.title, hypothesis: l.hypothesis, prediction: l.prediction,
+    method: l.method, result: l.result, critique: l.critique,
+  }, null, 2) + "\n\nReturn the tightened JSON object now.";
+
+  const res = await Bridge.call("llm.complete", {
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: userMsg },
+    ],
+  }, 120000);
+  if (!res || !res.ok) {
+    const code = (res && res.error && res.error.code) || "unknown";
+    return { ok: false, message: bridgeErrorMessage(code) };
+  }
+  const raw = (res.result && res.result.text) || "";
+  const parsed = parseTightenedJson(raw);
+  if (!parsed.ok) {
+    return { ok: false, message: "Your brain returned something I couldn't parse as JSON. First 200 chars: " + (raw.slice(0, 200) || "(empty)") };
+  }
+  return { ok: true, tightened: parsed.obj };
+}
+
+function parseTightenedJson(raw) {
+  if (!raw) return { ok: false };
+  let s = raw.trim();
+  const fence = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```\s*$/i);
+  if (fence) s = fence[1].trim();
+  const i = s.indexOf("{"), j = s.lastIndexOf("}");
+  if (i >= 0 && j > i) s = s.slice(i, j + 1);
+  try {
+    const obj = JSON.parse(s);
+    if (!obj || typeof obj !== "object") return { ok: false };
+    return { ok: true, obj };
+  } catch (e) { return { ok: false }; }
+}
+
+/* ----------------------------------------------------------------------
+   CHECK — the brain referees the entry against the five-field standard.
+   Fixed rubric text, Rubric.RUBRIC_PROMPT in rubric.js; strict JSON back,
+   Rubric.parse decides ready / missing. Empty fields are refused before
+   the brain is asked. The result is shown, never stored, until Publish.
+---------------------------------------------------------------------- */
+function currentFields() {
+  const l = state.log;
+  return { hypothesis: l.hypothesis.trim(), prediction: l.prediction.trim(), method: l.method.trim(),
+    result: l.result.trim(), critique: l.critique.trim() };
+}
+
+async function checkEntry() {
+  const fields = currentFields();
+  const pre = Rubric.precheck(fields);
+  if (pre.length) {
+    const checks = Rubric.CRITERIA.map((c) => {
+      const miss = pre.find((m) => m.key === c.key);
+      return { key: c.key, label: c.label, pass: !miss, note: miss ? miss.note : (c.key === "result" || fields[c.key] ? "filled; not judged yet" : "") };
+    });
+    // Unfilled fields fail without asking the brain; filled ones are not judged until all five are there.
+    for (const k of checks) if (k.pass) { k.pass = false; k.note = "fill every field first; the brain judges the whole entry"; }
+    return { ok: true, ready: false, checks, missing: checks.filter((k) => !k.pass) };
+  }
+  const title = state.log.title.trim() || deriveTitle(fields.hypothesis);
+  const userMsg = "Title: " + title + "\n\n" + JSON.stringify(fields, null, 2) + "\n\nReturn the verdict JSON now.";
+  const res = await Bridge.call("llm.complete", {
+    messages: [
+      { role: "system", content: Rubric.RUBRIC_PROMPT },
+      { role: "user", content: userMsg },
+    ],
+  }, 120000);
+  if (!res || !res.ok) {
+    const code = (res && res.error && res.error.code) || "unknown";
+    return { ok: false, ready: false, checks: [], missing: [], message: bridgeErrorMessage(code) };
+  }
+  const raw = (res.result && res.result.text) || "";
+  const parsed = Rubric.parse(raw, fields);
+  if (!parsed.ok) {
+    parsed.message = "Your brain returned something I couldn't read as a verdict. First 200 chars: " + (raw.slice(0, 200) || "(empty)");
+  }
+  parsed.model = (res.result && res.result.model) || null;
+  parsed.checkedAt = new Date().toISOString();
+  return parsed;
+}
+
+/* ----------------------------------------------------------------------
+   KIT — the general part and the per-person tilt (SOCIO-KIT-1, 2026-12-10).
+   templates.json (in this bundle): worked examples for the kit's field.
+   tilt.json (in this bundle): the empty tilt slot { field, links, corpus_folder }.
+   kit/tilt.json on the member's own Files desk, when present, fills it
+   (files.read). Nothing here fetches a link: links are shown, never read.
+---------------------------------------------------------------------- */
+let KIT = { field: "", templates: [] };
+let tilt = { field: "", links: [], corpus_folder: "" };
+const SETTINGS_KEY = "science-kit:settings";
+let settings = loadSettings();
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "null");
+    if (s && typeof s === "object") return { publish: s.publish === true, destination: String(s.destination || "") };
+  } catch (e) { /* first run */ }
+  return { publish: false, destination: "" };   // publishing is OFF until the member turns it on
+}
+function saveSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e) { /* store refused */ }
+}
+function destinationOk(d) { return /^[a-z0-9][a-z0-9-]{0,40}$/.test(String(d || "")); }
+
+function cleanTilt(t) {
+  const out = { field: "", links: [], corpus_folder: "" };
+  if (!t || typeof t !== "object") return out;
+  if (typeof t.field === "string") out.field = t.field.trim().slice(0, 60);
+  if (Array.isArray(t.links)) out.links = t.links.filter((x) => typeof x === "string" && /^https?:\/\//i.test(x)).slice(0, 20);
+  if (typeof t.corpus_folder === "string") out.corpus_folder = t.corpus_folder.trim().slice(0, 120);
+  return out;
+}
+function mergeTilt(base, over) {
+  const o = cleanTilt(over);
+  return { field: o.field || base.field, links: o.links.length ? o.links : base.links,
+    corpus_folder: o.corpus_folder || base.corpus_folder };
+}
+
+function skin(t) {
+  // The console sends its skin as CSS custom properties: { tokens: { "--bg", "--surface", "--text", "--muted", "--border", "--font-body", ... } }.
+  const k = (t && t.tokens) || {}, r = document.documentElement.style;
+  const g = (a, b) => k[a] || k[b] || "";
+  const bg = g("--bg"), surf = g("--surface") || bg, ink = g("--text"), dim = g("--muted", "--text-dim"), line = g("--border");
+  if (bg) r.setProperty("--bg", bg);
+  if (surf) { r.setProperty("--paper", surf); r.setProperty("--paper-2", surf); r.setProperty("--paper-3", g("--surface2") || surf); }
+  if (ink) { r.setProperty("--ink", ink); r.setProperty("--ink-dark", ink); r.setProperty("--ink-med", ink); }
+  if (dim) { r.setProperty("--ink-soft", dim); r.setProperty("--ink-dim", dim); r.setProperty("--ink-faint", dim); }
+  if (line) { r.setProperty("--line", line); r.setProperty("--line-soft", line); }
+  // the accent panels (tightened / ready / published) follow the skin instead of staying light blue
+  if (surf) { r.setProperty("--blue-bg", g("--surface2") || surf); }
+  if (line) { r.setProperty("--blue-border", g("--accent") || line); }
+  if (ink) { r.setProperty("--blue-text", ink); r.setProperty("--blue-accent", ink); }
+  for (const n of ["err", "notice"]) {
+    if (surf) r.setProperty("--" + n + "-bg", g("--surface2") || surf);
+    if (line) r.setProperty("--" + n + "-border", line);
+    if (ink) r.setProperty("--" + n + "-text", ink);
+  }
+  if (k["--font-body"]) document.body.style.fontFamily = k["--font-body"];
+}
+
+async function getOwn(path) {
+  try { const r = await fetch(path); if (!r.ok) return null; return await r.json(); } catch (e) { return null; }
+}
+
+async function boot() {
+  render();
+  const [tpl, bundled] = await Promise.all([getOwn("./templates.json"), getOwn("./tilt.json")]);
+  if (tpl && Array.isArray(tpl.templates)) KIT = { field: String(tpl.field || ""), templates: tpl.templates };
+  tilt = mergeTilt(tilt, bundled);
+  if (!Bridge.standalone) {
+    Bridge.call("meta.theme", {}, 3000).then((r) => { if (r && r.ok) skin(r.result); });
+    const r = await Bridge.call("files.read", { name: "kit/tilt.json" }, 8000);
+    if (r && r.ok && r.result && typeof r.result.text === "string") {
+      try { tilt = mergeTilt(tilt, JSON.parse(r.result.text)); } catch (e) { /* a bad file leaves the slot as it was */ }
+    }
+  }
+  const f = tilt.field || KIT.field;
+  document.getElementById("fieldHint").textContent = "Brain-app · science kit" + (f ? " · " + f : "") + ".";
+  render();
+}
+
+function templatesView() {
+  if (!KIT.templates.length) return null;
+  const l = state.log;
+  const empty = !l.title.trim() && !FIELDS.some((f) => l[f.key].trim());
+  if (!empty) return null;
+  const p = el("div", "panel templates");
+  p.appendChild(el("h3", null, "Start from a template" + (KIT.field ? " (" + escapeHtml(KIT.field) + ")" : "")));
+  p.appendChild(el("p", null, "Worked examples of the five fields. Pick one, then make it yours: change the place, the numbers, the deadline."));
+  const row = el("div", "chips");
+  for (const t of KIT.templates) {
+    const c = el("button", "chip", escapeHtml(t.label || t.title || "template"));
+    c.title = t.kind ? t.kind + " · " + (t.title || "") : (t.title || "");
+    c.onclick = () => {
+      state.log.title = String(t.title || "");
+      for (const f of FIELDS) state.log[f.key] = String((t.fields && t.fields[f.key]) || "");
+      state.log.check = null; state.log.checkedOn = null;
+      render();
+    };
+    row.appendChild(c);
+  }
+  p.appendChild(row);
+  return p;
+}
+
+/* MINE — the experiments this app saved, read back from the brain (memory.search). */
+async function loadMine() {
+  state.mine.busy = true; state.mine.error = null; render();
+  const r = await Bridge.call("memory.search", { query: "experiment hypothesis prediction method", limit: 20 }, 30000);
+  state.mine.busy = false;
+  if (!r || !r.ok) {
+    state.mine.error = bridgeErrorMessage((r && r.error && r.error.code) || "unknown");
+    state.mine.items = [];
+  } else {
+    const seen = new Set();
+    state.mine.items = ((r.result && r.result.results) || [])
+      .filter((x) => x && x.metadata && x.metadata.app === "science-kit" && x.metadata.kind === "experiment")
+      .filter((x) => { const k = x.document_name || x.metadata.title; if (seen.has(k)) return false; seen.add(k); return true; });
+  }
+  render();
+}
+
+function viewMine() {
+  modeTag.textContent = Bridge.standalone ? "standalone · no brain attached" : "mine · read back from your brain";
+  const v = el("div");
+  if (Bridge.standalone) {
+    const w = el("div", "panel warn");
+    w.appendChild(el("h3", null, "No brain attached"));
+    w.appendChild(el("p", null, "Install this app into a BrainFoundry brain to see your saved experiments."));
+    v.appendChild(w); show(v); return;
+  }
+  if (state.mine.items === null && !state.mine.busy) { loadMine(); return; }
+  const head = el("div", "row");
+  head.appendChild(el("span", "status-tag", state.mine.busy ? "reading…" : (state.mine.items || []).length + " saved"));
+  head.appendChild(el("div", "spacer"));
+  const again = el("button", "cta ghost small", "Read again");
+  again.disabled = state.mine.busy;
+  again.onclick = () => loadMine();
+  head.appendChild(again);
+  v.appendChild(head);
+  if (state.mine.error) {
+    const w = el("div", "panel warn"); w.appendChild(el("h3", null, "Could not read")); w.appendChild(el("p", null, escapeHtml(state.mine.error))); v.appendChild(w);
+  } else if (!state.mine.busy && !(state.mine.items || []).length) {
+    const p = el("div", "panel"); p.appendChild(el("h3", null, "Nothing saved yet")); p.appendChild(el("p", null, "Save an experiment in Log; it shows here.")); v.appendChild(p);
+  }
+  for (const x of state.mine.items || []) {
+    const m = x.metadata || {};
+    const card = el("div", "panel mine-item");
+    const top = el("div", "row");
+    top.appendChild(el("span", "status-tag " + (m.status || ""), escapeHtml(m.status || "saved")));
+    top.appendChild(el("h3", null, escapeHtml(m.title || x.document_name || "untitled")));
+    card.appendChild(top);
+    card.appendChild(el("p", "mine-meta", escapeHtml([m.field, (m.logged || "").slice(0, 10)].filter(Boolean).join(" · "))));
+    const body = el("pre", "mine-body"); body.textContent = String(x.content || "").slice(0, 1200);
+    card.appendChild(body);
+    v.appendChild(card);
+  }
+  show(v);
+}
+
+/* SETTINGS — publishing (off by default) and the tilt slot. */
+function viewSettings() {
+  modeTag.textContent = "settings · stored in this app, in your brain";
+  const v = el("div");
+
+  const pub = el("div", "panel");
+  pub.appendChild(el("h3", null, "Publishing"));
+  pub.appendChild(el("p", null, "Off by default. Saved experiments stay in your brain. Turn this on and a checked, ready entry can be written as one file to your own Files desk under a name you choose. Nothing is sent anywhere else; where it goes from there is yours to decide."));
+  const sw = el("div", "chips");
+  const on = el("button", "chip" + (settings.publish ? " on" : ""), "On");
+  const off = el("button", "chip" + (settings.publish ? "" : " on"), "Off");
+  sw.appendChild(off); sw.appendChild(on);
+  pub.appendChild(sw);
+  const lab = el("label", "set-lab", "Destination name (lowercase letters, digits, dashes), e.g. <code>my-papers</code>");
+  pub.appendChild(lab);
+  const di = document.createElement("input");
+  di.type = "text"; di.value = settings.destination; di.placeholder = "my-papers"; di.id = "destInput";
+  pub.appendChild(di);
+  const note = el("p", "set-note", "");
+  pub.appendChild(note);
+  function sync() {
+    const ok = destinationOk(di.value.trim());
+    note.textContent = settings.publish
+      ? (ok ? "Publishing is on. Files land on your desk as " + di.value.trim() + "--<title>.md." : "Publishing is on but needs a destination name before Publish works.")
+      : "Publishing is off.";
+  }
+  on.onclick = () => { settings.publish = true; settings.destination = di.value.trim(); saveSettings(); render(); };
+  off.onclick = () => { settings.publish = false; saveSettings(); render(); };
+  di.addEventListener("input", () => { if (destinationOk(di.value.trim()) || !di.value.trim()) { settings.destination = di.value.trim(); saveSettings(); } sync(); });
+  sync();
+  v.appendChild(pub);
+
+  const t = el("div", "panel");
+  t.appendChild(el("h3", null, "Your tilt"));
+  t.appendChild(el("p", null, "The part of this kit that is yours: your field, your public links and the folder of your own work. It is read from <code>kit/tilt.json</code> on your Files desk; empty until filled."));
+  const dl = el("dl", "tilt");
+  const rows = [
+    ["Field", tilt.field || (KIT.field ? KIT.field + " (kit default)" : "empty")],
+    ["Links", tilt.links.length ? tilt.links.map(escapeHtml).join("<br>") : "empty"],
+    ["Corpus folder", tilt.corpus_folder || "empty"],
+  ];
+  for (const [k, val] of rows) { dl.appendChild(el("dt", null, k)); dl.appendChild(el("dd", null, k === "Links" ? val : escapeHtml(val))); }
+  t.appendChild(dl);
+  t.appendChild(el("p", "set-note", "Links are listed, never fetched by this app."));
+  v.appendChild(t);
+  show(v);
+}
+
+function askSystem() {
+  const f = tilt.field || KIT.field;
+  return "You are this person's brain, answering about their experiments (five-field schema: hypothesis, prediction, method, result, critique)" +
+    (f ? " in " + f : "") + ". Answer only from their own saved experiments and corpus; say plainly when the corpus does not hold the answer." +
+    (tilt.corpus_folder ? " Their own published work is filed under " + tilt.corpus_folder + "; prefer it when relevant." : "");
+}
+
+/* PUBLISH — only when the member turned publishing on and set a destination.
+   One files.save to their own Files desk: <destination>--<slug>.md. */
+async function publishEntry() {
+  if (!settings.publish || !destinationOk(settings.destination)) return { ok: false, message: "publishing is off, or no destination is set (Settings)" };
+  const l = state.log;
+  const fields = currentFields();
+  const title = l.title.trim() || deriveTitle(fields.hypothesis);
+  const date = todayIso();
+  const slug = Rubric.slugify(title);
+  const lines = ["# " + title, "", "Date: " + date, "Checked: five-field standard, ready", ""];
+  for (const f of FIELDS) { lines.push("## " + f.label); lines.push(fields[f.key]); lines.push(""); }
+  const text = lines.join("\n").trimEnd() + "\n";
+  const res = await Bridge.call("files.save", { name: settings.destination + "--" + slug + ".md", text }, 30000);
+  if (res && res.ok) return { ok: true, slug: (res.result && res.result.path) || (settings.destination + "--" + slug + ".md") };
+  const code = (res && res.error && res.error.code) || "unknown";
+  return { ok: false, message:
+    code === "timeout" ? "your brain didn't answer in time"
+    : code === "standalone" ? "no brain attached"
+    : code === "no_files_door" ? "this brain has no Files desk to publish to"
+    : "couldn't write the file (" + code + ")" };
+}
+
+async function saveExperiment() {
+  const l = state.log;
+  const status = logStatus();
+  const lines = [];
+  const title = (l.title.trim() || deriveTitle(l.hypothesis));
+  if (title) lines.push("# " + title);
+  lines.push("**Status:** " + status);
+  lines.push("");
+  for (const f of FIELDS) {
+    const v = (l[f.key] || "").trim();
+    if (!v) continue;
+    lines.push("## " + f.label);
+    lines.push(v);
+    lines.push("");
+  }
+  const content = lines.join("\n").trimEnd() + "\n";
+  const metadata = {
+    kind: "experiment",
+    app: "science-kit",
+    field: tilt.field || KIT.field,
+    status,
+    title,
+    logged: new Date().toISOString(),
+  };
+  const res = await Bridge.call("memory.write", {
+    layer: "episodic", content, source: "science-kit", metadata,
+  }, 30000);
+  if (res && res.ok) return { ok: true };
+  const code = (res && res.error && res.error.code) || "unknown";
+  return { ok: false, message:
+    code === "timeout" ? "your brain didn't answer in time"
+    : code === "standalone" ? "no brain attached"
+    : "couldn't save (" + code + ")" };
+}
+
+/* ----------------------------------------------------------------------
+   ASK — grounded chat over the experiment corpus.
+---------------------------------------------------------------------- */
+function viewAsk() {
+  modeTag.textContent = Bridge.standalone
+    ? "standalone · no brain attached"
+    : "ask · grounded in your experiment corpus";
+
+  const v = el("div");
+
+  const chat = el("div", "chat");
+  for (const m of state.ask.history) chat.appendChild(renderMsg(m));
+  if (state.ask.history.length === 0) {
+    const p = el("div", "panel");
+    p.appendChild(el("h3", null, "Ask your brain about your experiments"));
+    p.appendChild(el("p", null,
+      "Examples: \"what experiments are still open?\", \"which predictions did I miss in March?\", \"which of my survey results contradict each other?\". The brain answers from your saved experiments plus the rest of your corpus."));
+    v.appendChild(p);
+  }
+  v.appendChild(chat);
+
+  const inputWrap = el("div", "chat-input");
+  const ta = document.createElement("textarea");
+  ta.placeholder = "Ask — cmd/ctrl + enter to send.";
+  ta.style.flex = "1";
+  inputWrap.appendChild(ta);
+  const btn = el("button", "cta", "Send");
+  btn.disabled = true;
+  inputWrap.appendChild(btn);
+  v.appendChild(inputWrap);
+
+  if (Bridge.standalone) {
+    const w = el("div", "panel warn");
+    w.appendChild(el("h3", null, "No brain attached"));
+    w.appendChild(el("p", null, "Install this app into a BrainFoundry brain to use it."));
+    v.appendChild(w);
+  }
+
+  function update() { btn.disabled = !ta.value.trim() || Bridge.standalone || state.ask.busy; }
+  ta.addEventListener("input", update);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); btn.click(); }
+  });
+  update();
+
+  btn.onclick = async () => {
+    const q = ta.value.trim();
+    if (!q) return;
+    state.ask.history.push({ who: "you", body: q });
+    ta.value = ""; state.ask.busy = true; update();
+    chat.appendChild(renderMsg(state.ask.history[state.ask.history.length - 1]));
+
+    const thinking = { who: "brain", body: "thinking…", thinking: true };
+    state.ask.history.push(thinking);
+    const thinkingEl = renderMsg(thinking);
+    chat.appendChild(thinkingEl);
+
+    const messages = [{ role: "system", content: askSystem() }].concat(state.ask.history
+      .filter((m) => !m.thinking)
+      .map((m) => ({ role: m.who === "you" ? "user" : "assistant", content: m.body })));
+
+    const res = await Bridge.call("llm.complete", { messages }, 180000);
+    state.ask.history.pop();
+    thinkingEl.remove();
+
+    if (!res || !res.ok) {
+      const code = (res && res.error && res.error.code) || "unknown";
+      const msg = { who: "brain", body: bridgeErrorMessage(code), err: true };
+      state.ask.history.push(msg);
+      chat.appendChild(renderMsg(msg));
+    } else {
+      const r = res.result || {};
+      const msg = {
+        who: "brain",
+        body: r.text || "(empty reply)",
+        sources: Array.isArray(r.sources) ? r.sources : [],
+        model: r.model || null,
+        origin: "ask",
+      };
+      state.ask.history.push(msg);
+      chat.appendChild(renderMsg(msg));
+    }
+    state.ask.busy = false; update();
+    setTimeout(() => ta.focus(), 30);
+  };
+
+  show(v);
+  setTimeout(() => ta.focus(), 40);
+}
+
+function renderMsg(m) {
+  const n = el("div", "msg " + (m.who === "you" ? "you" : ""));
+  n.appendChild(el("div", "who", m.who === "you" ? "you" : "your brain"));
+  const body = el("div", "body");
+  body.textContent = m.body;
+  if (m.err) body.style.color = "var(--err-text)";
+  if (m.thinking) body.style.fontStyle = "italic";
+  n.appendChild(body);
+  if (m.sources && m.sources.length) {
+    const s = el("div", "srcs");
+    s.textContent = "sources: " + m.sources.map((x) =>
+      typeof x === "string" ? x : (x.document_name || x.title || "?")).join(" · ");
+    n.appendChild(s);
+  }
+  if (m.who === "brain" && !m.thinking && !m.err && m.body) {
+    const bar = el("div", "keep-bar");
+    const btn = document.createElement("button");
+    btn.textContent = "Keep this";
+    btn.disabled = Bridge.standalone;
+    const status = el("span", "kept", "");
+    bar.appendChild(btn); bar.appendChild(status);
+    n.appendChild(bar);
+    btn.onclick = () => {
+      if (n.querySelector(".keep-card")) return;
+      btn.disabled = true;
+      const card = keepCard({
+        seed_title: deriveTitle(m.body),
+        seed_content: m.body,
+        sources: m.sources || [],
+        origin: m.origin || "ask",
+      }, {
+        onClose: () => { card.remove(); btn.disabled = Bridge.standalone; },
+        onSaved: () => { status.textContent = "kept in your brain"; card.remove(); btn.remove(); },
+      });
+      n.appendChild(card);
+    };
+  }
+  return n;
+}
+
+/* A row of chips in place of a native select: one value, one press. */
+function chipPick(options, selected) {
+  const node = el("div", "chips");
+  const pick = { value: selected, disabled: false, node };
+  const btns = options.map((o) => {
+    const b = el("button", "chip" + (o === selected ? " on" : ""), escapeHtml(o));
+    b.onclick = () => { if (pick.disabled) return; pick.value = o; btns.forEach((x) => x.classList.toggle("on", x === b)); };
+    node.appendChild(b); return b;
+  });
+  Object.defineProperty(pick, "disabledAll", { set(v) { pick.disabled = v; btns.forEach((x) => { x.disabled = v; }); } });
+  return pick;
+}
+
+function keepCard(seed, hooks) {
+  const card = el("div", "keep-card");
+
+  card.appendChild(el("label", null, "Layer"));
+  const layerSel = chipPick(LAYERS, "semantic");
+  card.appendChild(layerSel.node);
+
+  card.appendChild(el("label", null, "Kind"));
+  const kindSel = chipPick(KINDS_KEEP, "insight");
+  card.appendChild(kindSel.node);
+
+  card.appendChild(el("label", null, "Title"));
+  const ti = document.createElement("input");
+  ti.type = "text"; ti.value = seed.seed_title || "";
+  card.appendChild(ti);
+
+  card.appendChild(el("label", null, "Content (markdown allowed)"));
+  const co = document.createElement("textarea");
+  co.value = seed.seed_content || "";
+  co.style.minHeight = "160px";
+  card.appendChild(co);
+
+  const row = el("div", "row");
+  const status = el("div", "");
+  status.style.flex = "1"; status.style.fontSize = "0.82rem";
+  status.style.color = "var(--notice-text)"; status.style.fontStyle = "italic";
+  row.appendChild(status);
+  const cancel = el("button", "cta ghost small", "Cancel");
+  const save = el("button", "cta small", "Keep");
+  row.appendChild(cancel); row.appendChild(save);
+  card.appendChild(row);
+
+  cancel.onclick = () => hooks.onClose && hooks.onClose();
+  save.onclick = async () => {
+    save.disabled = true; cancel.disabled = true;
+    layerSel.disabledAll = true; kindSel.disabledAll = true; ti.disabled = true; co.disabled = true;
+    status.style.color = "var(--notice-text)"; status.textContent = "writing to your brain…";
+
+    const content = ti.value.trim()
+      ? ("# " + ti.value.trim() + "\n\n" + (co.value || ""))
+      : (co.value || "");
+    const metadata = {
+      kind: kindSel.value,
+      app: "science-kit",
+      mode: "keep",
+      origin: seed.origin || "ask",
+      title: ti.value,
+      created: new Date().toISOString(),
+    };
+    if (Array.isArray(seed.sources) && seed.sources.length) {
+      metadata.sources = seed.sources.map((x) =>
+        typeof x === "string" ? x : (x.document_name || x.title || "?"));
+    }
+    const res = await Bridge.call("memory.write", {
+      layer: layerSel.value, content, source: "science-kit", metadata,
+    }, 30000);
+    if (res && res.ok) {
+      hooks.onSaved && hooks.onSaved();
+    } else {
+      const code = (res && res.error && res.error.code) || "unknown";
+      status.style.color = "var(--err-text)";
+      status.textContent =
+        code === "timeout" ? "your brain didn't answer in time"
+        : code === "standalone" ? "no brain attached"
+        : "couldn't save (" + code + ")";
+      save.disabled = false; cancel.disabled = false;
+      layerSel.disabledAll = false; kindSel.disabledAll = false; ti.disabled = false; co.disabled = false;
+    }
+  };
+  return card;
+}
+
+/* ---- boot ---- */
+boot();
+</script>
+</body>
+</html>

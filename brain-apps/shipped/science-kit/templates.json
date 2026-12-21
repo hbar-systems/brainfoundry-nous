@@ -1,0 +1,66 @@
+{
+  "field": "sociology",
+  "note": "Worked examples for the five-field schema in sociology, written from general method (survey, field observation, comparative and content work). Every number below is a prediction to be tested, not a finding. No person's material is in this file.",
+  "templates": [
+    {
+      "label": "Survey",
+      "kind": "survey",
+      "title": "Trust in local news is higher in small towns than in large cities",
+      "fields": {
+        "hypothesis": "People in towns under 50,000 inhabitants report more trust in their local news outlets than people in cities over 500,000. Refuted if the difference in mean trust is under 0.3 points on a 1-5 scale, or reversed.",
+        "prediction": "Mean trust (1-5 Likert, 'How much do you trust your local news?') will be at least 0.3 points higher in the small-town sample than in the large-city sample, judged when 400 completed responses per group are in, by [date].",
+        "method": "1. One-question block plus age, gender, education, town size, main news source.\n2. Sample: quota sample, 400 per group, matched on age and gender bands.\n3. Fielding: online panel or street intercept, same wording and order in both groups.\n4. Analysis: difference in means with a 95% confidence interval; a regression with education and age as controls.\n5. Pre-register the threshold (0.3) and the exclusion rules before fielding.",
+        "result": "",
+        "critique": ""
+      }
+    },
+    {
+      "label": "Field observation",
+      "kind": "field",
+      "title": "Strangers keep more distance on benches in the evening than at midday",
+      "fields": {
+        "hypothesis": "In a public park, people who do not know each other leave more empty seats between them on shared benches after 18:00 than between 11:00 and 14:00. Refuted if the share of 'adjacent' seating is the same or higher in the evening.",
+        "prediction": "The share of stranger pairs sitting directly next to each other will be at least 10 percentage points lower in evening observation windows than in midday windows, over 10 observation days, judged by [date].",
+        "method": "1. Choose 3 benches of the same length in one park; mark seat positions 1-4.\n2. Observation windows: 12:00-12:30 and 19:00-19:30, 10 weekdays.\n3. Code each new arrival: alone/with company, seat taken, distance in seats to the nearest stranger.\n4. Two observers code the same 2 days to measure agreement (Cohen's kappa, keep only if at least 0.7).\n5. No photographs, no identifying notes; record only positions and times.",
+        "result": "",
+        "critique": ""
+      }
+    },
+    {
+      "label": "Comparative",
+      "kind": "comparative",
+      "title": "Countries with higher income inequality report lower generalised trust",
+      "fields": {
+        "hypothesis": "Across countries, a higher Gini coefficient goes with a lower share of people saying 'most people can be trusted'. Refuted if the correlation is above -0.3 or flips sign once GDP per head is controlled.",
+        "prediction": "Across at least 30 countries, the correlation between Gini and the generalised-trust share will be -0.4 or stronger, and stay below -0.3 with GDP per head as a control, judged by [date].",
+        "method": "1. Data: a public cross-national values survey wave for trust; a public inequality database for Gini, same year (+/- 2).\n2. Inclusion: every country with both values; list exclusions and why.\n3. Analysis: Pearson and Spearman correlation; OLS with log GDP per head.\n4. Robustness: drop one region at a time; report the range.\n5. Save the merged table with sources and access dates.",
+        "result": "",
+        "critique": ""
+      }
+    },
+    {
+      "label": "Content analysis",
+      "kind": "content",
+      "title": "Front pages name official sources more often than ordinary people",
+      "fields": {
+        "hypothesis": "On national newspaper front pages, quoted sources are more often officials (government, police, companies) than ordinary citizens. Refuted if citizens make up 40% or more of quoted sources.",
+        "prediction": "Officials will be at least 60% of all quoted sources on front pages over four sampled weeks, judged by [date].",
+        "method": "1. Sample: 2 national papers, constructed weeks (one Monday, one Tuesday ... across 4 months).\n2. Unit: each named or described quoted source in a front-page story.\n3. Codebook: official / expert / citizen / other, with examples for each.\n4. Two coders on 20% of the sample; Krippendorff's alpha at least 0.7.\n5. Report shares with counts, per paper and pooled.",
+        "result": "",
+        "critique": ""
+      }
+    },
+    {
+      "label": "Recall check",
+      "kind": "teaching",
+      "title": "Students recall a statistic better when they guess before seeing it",
+      "fields": {
+        "hypothesis": "Students who guess a figure before it is shown recall it more accurately a week later than students who are simply shown it. Refuted if the guess-first group's error is not lower.",
+        "prediction": "One week later, the median recall error will be at least 20% smaller in the guess-first group than in the shown-only group, over two class groups of at least 25 each, judged by [date].",
+        "method": "1. 10 figures from the course readings, each with its source.\n2. Group A guesses each figure, then sees it; group B sees it directly. Same time on task.\n3. One week later, both groups write each figure from memory.\n4. Error = |answer - true| / true; compare medians; Mann-Whitney test.\n5. Swap the groups for the next 10 figures to control for group ability.",
+        "result": "",
+        "critique": ""
+      }
+    }
+  ]
+}
