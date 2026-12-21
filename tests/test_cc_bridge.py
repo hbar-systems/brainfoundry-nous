@@ -1631,12 +1631,14 @@ def test_direct_local_get_reads_jobs_and_tasks(monkeypatch, tmp_path):
 
 
 def test_console_offers_the_local_seat(monkeypatch, tmp_path):
-    # the Local seat chip (2026-10-26): SeatLine gets health.local, /seat local and pickSeat accept it
+    # the Local seat chip (2026-10-26): /seat local and pickSeat accept it. SEAT-SWITCH-1 (2026-12-21): the chips left
+    # the tool line for the composer's seat row (ui/components/SeatSwitch.js), whose open-model segment is "Open"
     src = (ROOT / "ui" / "pages" / "cc.js").read_text()
+    sw = (ROOT / "ui" / "components" / "SeatSwitch.js").read_text()
     assert "const SEATS = ['claude', 'codex', 'local']" in src
     assert "SEATS.includes(s) ? s : 'claude'" in src
-    assert "local={health && health.local}" in src
-    assert "onPick('local')" in src and "local.line" in src
+    assert "useSeatSwitch({ seat, model: seatModel" in src and "{seatSw.pill}" in src
+    assert "local: 'Open'" in sw and "onSeat(s.seat)" in sw and "s.step" in sw
     assert "/seat claude|codex|local" in src
 
 

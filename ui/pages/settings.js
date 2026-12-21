@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { wake as wakePresses } from '../lib/presses'
 import { setConsoleTheme, setFont as setSkinFont } from '../lib/skin'
+import { SeatBoard, loadSeats } from '../components/SeatSwitch'
 
 const API = '/api/bf'
 
@@ -656,6 +657,31 @@ function KeysPanel() {
         )
       })}
       {err && <div style={{ color: '#d97777', fontSize: 12, marginTop: 10 }}>{err}</div>}
+    </div>
+  )
+}
+
+// ---------- Seats (SEAT-SWITCH-1, 2026-12-21) ----------
+// Who answers in the console: every seat and model the bridge knows, the faded ones with the one step that turns them
+// on. A thread switches from its own composer (the pill, or /model); here a Claude chip sets the brain-wide default for
+// threads that hold no model of their own (the bridge's CC_MODEL, as /model did before).
+function SeatsPanel() {
+  const [cat, setCat] = useState(null)
+  const [note, setNote] = useState('')
+  const load = (fresh) => (fresh ? fetch('/cc/seats?fresh=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null) : loadSeats()).then(d => setCat(d || { seats: [] }))
+  useEffect(() => { load(false) }, [])
+  const claude = cat && (cat.seats || []).find(x => x.seat === 'claude')
+  const pick = async (seat, model) => {
+    if (seat !== 'claude') { setNote('Codex and the open model switch per thread: the pill beside the composer, or /model there.'); return }
+    const want = model || (claude && claude.default_model) || ''
+    const r = await fetch('/cc/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: want }) }).catch(() => null)
+    setNote(r && r.ok ? `New threads on Claude now start on ${want || 'the CLI default'}. A thread's own pick stays its own.` : 'Not saved; the bridge did not answer.')
+    load(true)
+  }
+  return (
+    <div style={{ paddingTop: 8 }}>
+      <SeatBoard seat="claude" model={(claude && claude.default_model) || ''} cat={cat} onPick={pick} note={note}
+        onOpen={(route) => { window.location.href = route }} onRecheck={() => load(true)} />
     </div>
   )
 }
@@ -2119,6 +2145,10 @@ export default function Settings() {
 
       <Section title="Keys" subtitle="Bring your own — Anthropic, OpenAI, Gemini, and more.">
         <KeysPanel />
+      </Section>
+
+      <Section title="Seats" subtitle="Who answers in the console: Claude, Codex, an open model, and the model inside each.">
+        <SeatsPanel />
       </Section>
 
       <Section title="Models" subtitle="Local Ollama is free. Cloud providers unlock when keyed.">

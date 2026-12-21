@@ -272,8 +272,10 @@ def test_page_has_the_chatgpt_door_and_sends_the_seat():
     src = (ROOT / "ui" / "pages" / "cc.js").read_text()
     assert "Sign in with ChatGPT" in src and "'/claude/?arg=codex-login'" in src
     assert "Sign in with a Claude subscription" in src          # the Claude door stays beside it
-    assert "reasoner: seatRef.current" in src and "'/cc/codex/status?fresh=1'" in src
-    assert "Codex (read-only)" in src
+    assert "reasoner: seatRef.current" in src
+    # SEAT-SWITCH-1: the Codex recheck lives in the seat list (GET /cc/seats?fresh=1 reads the Codex status again)
+    sw = (ROOT / "ui" / "components" / "SeatSwitch.js").read_text()
+    assert "'/cc/seats?fresh=1'" in sw and "<select" not in sw
     # the seat is no dropdown; the one <select> is the pane page switcher (78c3284)
     assert src.count("<select") == 1 and "<select value={pane.route}" in src
 
