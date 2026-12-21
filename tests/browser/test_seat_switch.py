@@ -60,7 +60,7 @@ class SeatHarness(LineHarness):
                 "reasoners": ["claude", "codex", "local"]}
 
     def cat(self):
-        return cc_seats.catalog(claude_in=True, claude_default="fable", codex=CODEX, codex_list=CODEX_LIST, codex_default="",
+        return cc_seats.catalog(claude_in=True, claude_default="fable", codex=CODEX, codex_list=CODEX_LIST, codex_default="gpt-6.1-terra",
                                 local=LOCAL, local_list=[], ollama_here=HERE)
 
     def cc(self, method, path, body):
@@ -146,16 +146,18 @@ def test_three_switches_one_action_each(harness, width):
     with sync_playwright() as p:
         b, page, errors = _page(p, h, width)
         row = page.locator("[data-seatrow]")
-        assert row.locator("[data-seatpill]").inner_text().startswith("Claude · Fable")     # at rest: seat and model
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Claude Fable")     # at rest: seat and model
         assert page.locator("select").count() == 0
         _shot(page, f"after-0-rest-{width}.png")
 
-        # 1. main seat to Codex: one press
+        # 1. main seat to Codex: since SEATS-3 a press on the seat opens Codex's own list, one press on a model switches
         row.locator("[data-seg=codex]").click()
+        page.locator("[data-seatboard][data-focus=codex]").wait_for(timeout=3000)
+        page.locator("[data-seatboard] [data-modelrow='gpt-6.1-terra']").click()
         page.wait_for_timeout(400)
-        assert row.locator("[data-seatpill]").inner_text().startswith("Codex")
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Codex")
         holds = h.calls("POST", "/cc/seats/hold")
-        assert holds and holds[-1][3] == {"thread": T["chat"], "seat": "codex", "model": ""}
+        assert holds and holds[-1][3] == {"thread": T["chat"], "seat": "codex", "model": ""}   # the default row: the seat's default
         _type(page, "hello codex")
         sent = h.calls("POST", "/cc/chat")[-1][3]
         assert sent["reasoner"] == "codex" and sent["model"] == "" and sent["message"] == "hello codex"
@@ -172,7 +174,7 @@ def test_three_switches_one_action_each(harness, width):
         assert lo.get_attribute("data-usable") == "0"
         t = lo.inner_text()
         assert "printf 1 | bash scripts/cc/set-env.sh CC_PRIVATE && sudo systemctl restart cc-bridge" in t and "open /terminal" in t
-        assert row.locator("[data-seatpill]").inner_text().startswith("Codex")                # nothing switched
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Codex")                # nothing switched
         _shot(page, f"after-2-open-{width}.png")
         page.keyboard.press("Escape")
         page.wait_for_timeout(200)
@@ -180,7 +182,7 @@ def test_three_switches_one_action_each(harness, width):
 
         # 3. one model to another by typing: /model sol
         _type(page, "/model sol")
-        assert row.locator("[data-seatpill]").inner_text().startswith("Codex · GPT-6.1-Sol")
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Codex GPT-6.1-Sol")
         assert page.get_by_text("Now Codex · GPT-6.1-Sol, for this thread.").count() == 1
         assert h.calls("POST", "/cc/seats/hold")[-1][3] == {"thread": T["chat"], "seat": "codex", "model": "gpt-6.1-sol"}
         _shot(page, f"after-3-model-{width}.png")
@@ -194,12 +196,12 @@ def test_three_switches_one_action_each(harness, width):
         board.wait_for(timeout=3000)
         assert board.locator("[data-seat]").first.get_attribute("data-seat") == "claude"     # no seat pressed: the list's own order
         assert board.locator("[data-seat=claude] [data-seatchip]").count() == 4
-        assert board.locator("[data-seat=codex] [aria-pressed=true]").inner_text() == "GPT-6.1-Sol"
+        assert board.locator("[data-seat=codex] [aria-pressed=true]").get_attribute("data-modelrow") == "gpt-6.1-sol"
         _shot(page, f"after-4-list-{width}.png")
         board.locator("[data-seat=claude] [data-seatchip]", has_text="Opus").click()
         page.wait_for_timeout(300)
         assert page.locator("[data-seatboard]").count() == 0
-        assert row.locator("[data-seatpill]").inner_text().startswith("Claude · Opus")
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Claude Opus")
         assert h.calls("POST", "/cc/seats/hold")[-1][3] == {"thread": T["chat"], "seat": "claude", "model": "opus"}
 
         # an unknown name: the nearest, never silent, nothing switched
@@ -207,7 +209,7 @@ def test_three_switches_one_action_each(harness, width):
         board = page.locator("[data-seatboard]")
         board.wait_for(timeout=3000)
         assert "No model called 'gtp6' here. Nearest: Codex · GPT-6" in board.inner_text()
-        assert row.locator("[data-seatpill]").inner_text().startswith("Claude · Opus")
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Claude Opus")
         _shot(page, f"after-5-unknown-{width}.png")
 
         # /model open: the open-model seat cannot answer yet; the list opens with it first and its step, nothing switched
@@ -219,14 +221,18 @@ def test_three_switches_one_action_each(harness, width):
         assert "Any model cannot answer here yet: no open model is set for this brain." in board.inner_text()
         assert board.locator("[data-seat]").first.get_attribute("data-seat") == "local"
         assert "set-env.sh CC_PRIVATE" in board.locator("[data-seat=local] [data-step]").inner_text()
-        assert row.locator("[data-seatpill]").inner_text().startswith("Claude · Opus")
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Claude Opus")
 
-        # back to Codex with one press: the thread's Codex model comes back with it
+        # back to Codex: its list opens on the model this thread holds there; one press on it switches
         page.keyboard.press("Escape")
         page.wait_for_timeout(200)
+        assert "GPT-6.1-Sol" in row.locator("[data-seg=codex]").inner_text()          # at rest, the held model shows
         row.locator("[data-seg=codex]").click()
+        board = page.locator("[data-seatboard][data-focus=codex]")
+        board.wait_for(timeout=3000)
+        board.locator("[data-modelrow='gpt-6.1-sol']").click()
         page.wait_for_timeout(500)
-        assert row.locator("[data-seatpill]").inner_text().startswith("Codex · GPT-6.1-Sol")
+        assert row.locator("[data-seatpill]").inner_text().replace(" · ", " ").startswith("Codex GPT-6.1-Sol")
         if width < 600:
             sw = page.evaluate("document.documentElement.scrollWidth")
             assert sw <= width + 1, f"horizontal overflow at {width}: {sw}"

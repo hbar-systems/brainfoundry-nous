@@ -23,6 +23,18 @@ Every seat gives the console the same five things. A seat that cannot give one s
 
 The gate is the same for every seat. It is the boundary; a seat is what sits inside it.
 
+## Each seat's models (2026-12-21, SEATS-3)
+
+The row above the composer shows every seat with its model at rest: `Claude · Fable | Codex · GPT-6.1 Terra | Any · set up` (the model this thread holds on that seat, else the seat's default; a seat that cannot answer shows its missing step in a word). Pressing a seat opens that seat's own list; one press on a model switches seat and model together and holds them on the thread. The list is read from the seat itself (scripts/cc/cc_seats.py, GET /cc/seats):
+
+| seat | where the list comes from | the one line on each model |
+|---|---|---|
+| Claude | the Claude CLI's own price list in the hands' `~/.claude.json` (`additionalModelCostsCache`), read as the hands; only model ids and output prices leave that process. Each family alias (fable, opus, sonnet, haiku) runs the newest id of the family; the older ids sit under "older versions" | from the price rank among the newest of each family: the dearest is "strongest", the cheapest "fastest and cheapest", with the price ratio to the cheapest |
+| Codex | `codex debug models` run as the hands (the CLI's catalog for this account), else its cache `~/.codex/models_cache.json`; its "list" models in its own order. The model Codex runs unnamed is `model` in `~/.codex/config.toml`, else the first listed | the CLI's own description; a retirement date when the CLI gives one (past it, the model is faded) |
+| Any model | the endpoint's `GET /models`, the stack's Ollama, and the Settings addresses | the size in the name (3B: small and fast), and whether it runs on this box's processor |
+
+Both lists are cached 10 minutes; "recheck" in the list reads them again. A model the account refuses on a real turn (the CLIs' own words: Claude "There's an issue with the selected model (X)", Codex "The 'X' model is not supported when using Codex with a ChatGPT account") is remembered in the bridge's `model-refusals.json`, shown faded with that reason, and the thread goes back to the seat's default instead of holding it. A later turn that answers on it clears the mark. Nothing here touches the gate.
+
 ## Add any model (no code)
 
 Settings, **Seats**, **Any model: an address**:

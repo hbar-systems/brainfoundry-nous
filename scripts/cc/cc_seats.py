@@ -85,17 +85,177 @@ def endpoint_models(base: str, key: str = "", opener=None, timeout: float = 3) -
     return [str(m.get("id")) for m in (d.get("data") or []) if isinstance(m, dict) and m.get("id")]
 
 
-def _m(mid: str, label: str, default: bool = False, usable: bool = True) -> dict:
-    return {"id": mid, "label": label, "default": default, "usable": usable}
+def _m(mid: str, label: str, default: bool = False, usable: bool = True, line: str = "", **more) -> dict:
+    out = {"id": mid, "label": label, "default": default, "usable": usable}
+    if line:
+        out["line"] = line
+    out.update({k: v for k, v in more.items() if v not in (None, "", False)})
+    return out
 
 
-def catalog(*, claude_in: bool, claude_default: str, codex: dict, codex_list: list[tuple[str, str]], codex_default: str,
-            local: dict, local_list: list[str], ollama_here: list[str]) -> dict:
+# ---- SEATS-3 (2026-12-21): every seat's own models, read live from the seat, one line each ----
+# hbar 2026-12-21, verbatim, on the seat row "● Codex · GPT-6.1-Sol ▴ | Claude | Open.": "why does this have GPT six but
+# Claude doesn't have the model ... ChatGPT or Claude should be shown in a drop-down in the seat ... not just the seat
+# that you're changing in terms of claude or codez but the actual model is there too also thats offered by the closed
+# source companies".
+#
+# Claude: the CLI keeps the models it knows, with their price per million tokens, in its own ~/.claude.json
+# (additionalModelCostsCache, written by the CLI). The alias of each family runs the newest id of that family; the line
+# comes from the price rank among those newest (the dearest is the strongest, the cheapest the fastest).
+# Codex: `codex debug models` (the CLI's own catalog for this account), its "list" models, its own one-line descriptions.
+# A model the account refused on a real turn (the CLI's own words, see refusal()) is kept faded with that reason.
+CLAUDE_FAMILIES = ("fable", "opus", "sonnet", "haiku")
+TIER_LINES = ("strongest, for the hardest work; uses the plan fastest", "strong, for hard work",
+              "balanced, for everyday work", "fastest and cheapest, for simple tasks")
+FAMILY_LINE = dict(zip(CLAUDE_FAMILIES, TIER_LINES))   # when the CLI's price list cannot be read
+CLAUDE_ID_PARTS = re.compile(r"^claude-(fable|opus|sonnet|haiku)-(\d{1,2})(?:-(\d{1,2}))?(?:-(\d{8}))?$")
+
+
+def _claude_version(mid: str):
+    m = CLAUDE_ID_PARTS.match(mid or "")
+    if not m:
+        return None
+    return m.group(1), (int(m.group(2)), int(m.group(3) or 0))
+
+
+def claude_models(prices: dict | None) -> list[dict] | None:
+    """The Claude CLI's models from its own price list ({full id: output price per million tokens}): one entry per
+    family alias (newest id of the family, a line from its price rank) and every older id after them (older=True).
+    None when the list is empty or unreadable (the catalog then shows the four aliases with their fixed lines)."""
+    if not isinstance(prices, dict):
+        return None
+    fam: dict = {}
+    older = []
+    for mid, out in prices.items():
+        v = _claude_version(str(mid))
+        if not v or not MODEL_OK.match(str(mid)):
+            continue
+        fam.setdefault(v[0], []).append((v[1], str(mid), out if isinstance(out, (int, float)) else None))
+    if not fam:
+        return None
+    heads = []
+    for f in CLAUDE_FAMILIES:
+        if f not in fam:
+            continue
+        rows = sorted(fam[f], reverse=True)
+        (ver, mid, out), rest = rows[0], rows[1:]
+        heads.append({"alias": f, "id": mid, "version": f"{ver[0]}.{ver[1]}" if ver[1] else str(ver[0]), "out": out})
+        for (v2, m2, _o) in rest:
+            older.append({"id": m2, "label": f"{f.title()} {v2[0]}.{v2[1]}" if v2[1] else f"{f.title()} {v2[0]}", "family": f})
+    priced = sorted((h for h in heads if h["out"] is not None), key=lambda h: -h["out"])
+    n = len(priced)
+    for i, h in enumerate(priced):
+        h["line"] = TIER_LINES[0] if i == 0 else TIER_LINES[-1] if i == n - 1 else TIER_LINES[min(i, len(TIER_LINES) - 2)]
+        cheapest = priced[-1]["out"] or 0
+        if cheapest and h["out"] and i < n - 1:
+            h["line"] += f"; about {round(h['out'] / cheapest):,}x {priced[-1]['alias'].title()}'s price per token"
+    out = []
+    for h in heads:
+        out.append({"id": h["alias"], "label": h["alias"].title(), "full": h["id"], "version": h["version"],
+                    "line": h.get("line") or FAMILY_LINE.get(h["alias"], "")})
+    return out + [{**o, "older": True, "line": f"an older {o['family'].title()}"} for o in older]
+
+
+def codex_rows(rows, method: str = "", now: float | None = None) -> list[dict]:
+    """The Codex CLI's own catalog (`codex debug models` or ~/.codex/models_cache.json rows): its "list" models by its
+    priority, with its own one-line description. A model it says retires gets that date in its line; one past its date
+    is faded; one the CLI marks not usable through an API key is faded when Codex is signed in with a key."""
+    import time as _t
+    now = _t.time() if now is None else now
+    out = []
+    for m in sorted((r for r in rows or [] if isinstance(r, dict)), key=lambda r: r.get("priority") or 999):
+        slug = str(m.get("slug") or "")
+        if m.get("visibility") != "list" or not MODEL_OK.match(slug):
+            continue
+        line = str(m.get("description") or "").strip().rstrip(".")
+        usable, why = True, ""
+        up = m.get("upgrade") if isinstance(m.get("upgrade"), dict) else None
+        if up and up.get("retirement_at"):
+            day = str(up["retirement_at"])[:10]
+            try:
+                gone = _t.mktime(_t.strptime(day, "%Y-%m-%d")) <= now
+            except ValueError:
+                gone = False
+            if gone:
+                usable, why = False, f"retired on {day}" + (f"; use {up.get('model')}" if up.get("model") else "")
+            else:
+                line += f"; retires {day}" + (f", then {up.get('model')}" if up.get("model") else "")
+        if method == "api-key" and m.get("supported_in_api") is False:
+            usable, why = False, "only with a ChatGPT sign-in, not an API key"
+        out.append(_m(slug, str(m.get("display_name") or slug), usable=usable, line=line, why=why))
+    return out[:CODEX_MAX]
+
+
+def codex_rows_from(text_or_path) -> list:
+    """The raw rows from `codex debug models` output (JSON text) or the CLI's cache file; [] when unreadable."""
+    try:
+        d = json.loads(text_or_path) if isinstance(text_or_path, str) else json.loads(Path(text_or_path).read_text())
+    except (OSError, ValueError, TypeError):
+        return []
+    rows = d.get("models") if isinstance(d, dict) else d
+    return rows if isinstance(rows, list) else []
+
+
+def open_line(mid: str, here: bool = False) -> str:
+    """One line for an open model from its name: its size when the name carries one, and where it runs."""
+    m = re.search(r"(?<![a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z])", (mid or "").lower())
+    size = float(m.group(1)) if m else None
+    what = ("small and fast, for short simple answers" if size is not None and size <= 4 else
+            "mid-size, everyday answers" if size is not None and size <= 16 else
+            "large, stronger answers" if size is not None else "an open model")
+    if size is not None:
+        what = f"{m.group(1)}B: {what}"
+    return what + ("; runs on this box's processor" if here else "")
+
+
+# The CLIs' own words when an account cannot use a model (measured 2026-12-21 with a model that does not exist):
+#   Claude: "There's an issue with the selected model (X). It may not exist or you may not have access to it."
+#   Codex:  "The 'X' model is not supported when using Codex with a ChatGPT account." (code model_not_found)
+REFUSALS = (
+    ("claude", re.compile(r"issue with the selected model \(([^)\s]{1,80})\)"),
+     "this Claude account cannot use it (the CLI says it may not exist or the plan has no access)"),
+    ("codex", re.compile(r"'([^'\s]{1,80})' model is not supported when using Codex with a ChatGPT account"),
+     "this ChatGPT account cannot use it in Codex"),
+    ("codex", re.compile(r"model[_ ]not[_ ]found[^\n]{0,200}?'([^'\s]{1,80})'"), "this account cannot use it in Codex"),
+)
+
+
+def refusal(text: str, seat: str, model: str = "") -> str | None:
+    """The reason a turn's error says this seat refused the model, else None. The model named in the error must be
+    the one the turn ran (or the turn ran the seat's default and the error names it)."""
+    for s, rx, why in REFUSALS:
+        if s != seat:
+            continue
+        m = rx.search(text or "")
+        if m and (not model or m.group(1) == model):
+            return why
+    return None
+
+
+def fade(cat: dict, refused: dict) -> dict:
+    """Mark the models a real turn was refused on ({"seat:model": {"why": ...}}) faded with the reason."""
+    for s in cat.get("seats", []):
+        for m in s.get("models", []):
+            r = refused.get(f"{s['seat']}:{m['id']}") or (refused.get(f"{s['seat']}:{m['full']}") if m.get("full") else None)
+            if r:
+                m["usable"] = False
+                m["why"] = r.get("why") or "this account cannot use it"
+    return cat
+
+
+def catalog(*, claude_in: bool, claude_default: str, codex: dict, codex_list: list, codex_default: str,
+            local: dict, local_list: list[str], ollama_here: list[str], claude_list: list[dict] | None = None,
+            local_here: bool = False) -> dict:
     """Every seat with its models: usable or not, and for one that is not, the one step that would enable it and
     the route where that step is taken. `codex`/`local` are the bridge's own status dicts (/cc/health's)."""
     seats = []
     # Claude
-    cm = [_m(a, n, default=(norm(claude_default) == a)) for a, n in CLAUDE_MODELS]
+    if claude_list:
+        cd = norm(claude_default)
+        cm = [_m(r["id"], r["label"], default=(cd == r["id"] or (r.get("full") and cd == r["full"] and not r.get("older"))),
+                 line=r.get("line", ""), full=r.get("full"), version=r.get("version"), older=r.get("older")) for r in claude_list]
+    else:
+        cm = [_m(a, n, default=(norm(claude_default) == a), line=FAMILY_LINE.get(a, "")) for a, n in CLAUDE_MODELS]
     if claude_default and not any(m["default"] for m in cm):
         cm.insert(0, _m(claude_default, claude_default, default=True))
     seats.append({"seat": "claude", "label": "Claude", "usable": bool(claude_in), "top": TOP_CLAUDE,
@@ -104,7 +264,8 @@ def catalog(*, claude_in: bool, claude_default: str, codex: dict, codex_list: li
     # Codex
     cx = codex or {}
     usable = bool(cx.get("installed") and cx.get("signedIn"))
-    cxm = [_m(s, n, default=(s == codex_default)) for s, n in codex_list]
+    cxm = [dict(r, default=(r["id"] == codex_default)) if isinstance(r, dict) else _m(r[0], r[1], default=(r[0] == codex_default))
+           for r in codex_list]
     if codex_default and not any(m["default"] for m in cxm):
         cxm.insert(0, _m(codex_default, codex_default, default=True))
     seat = {"seat": "codex", "label": "Codex", "usable": usable, "mode": cx.get("mode") or "read-only",
@@ -119,7 +280,7 @@ def catalog(*, claude_in: bool, claude_default: str, codex: dict, codex_list: li
     lm = list(dict.fromkeys([m for m in local_list if MODEL_OK.match(m)]))
     ldef = lc.get("model") or ""
     installed = set(lm)
-    models = [_m(m, m, default=(m == ldef)) for m in lm]
+    models = [_m(m, m, default=(m == ldef), line=open_line(m, local_here)) for m in lm]
     if ldef and ldef not in installed:
         models.insert(0, _m(ldef, ldef, default=True, usable=not lm))   # listed by the endpoint or not known: shown faded
     seat = {"seat": "local", "label": "Any model", "usable": configured and lc.get("reachable") is not False,
@@ -131,7 +292,7 @@ def catalog(*, claude_in: bool, claude_default: str, codex: dict, codex_list: li
         seat["step"] = STEP_LOCAL_HERE.format(n=len(here), s="" if len(here) == 1 else "s") if here else STEP_LOCAL_NONE
         seat["route"] = "/terminal"
         if here:
-            seat["models"] = [_m(m, m, usable=False) for m in here]
+            seat["models"] = [_m(m, m, usable=False, line=open_line(m, True)) for m in here]
     elif lc.get("reachable") is False:
         seat["why"] = lc.get("reason") or lc.get("line") or "the endpoint is not answering"
         seat["step"] = "start the endpoint (" + (lc.get("host") or "its host") + "), then press recheck"
@@ -176,7 +337,7 @@ def match(q: str, cat: dict, current_seat: str = "claude") -> dict:
         if not ok:
             out.update({k: s[k] for k in ("why", "step", "route") if s.get(k)})
             if s.get("usable") and m is not None and not m.get("usable", True):
-                out["why"] = f"{model} is not installed at the endpoint"
+                out["why"] = m.get("why") or f"{model} is not installed at the endpoint"
         return {"pick": out}
 
     if n in ("", "default"):
