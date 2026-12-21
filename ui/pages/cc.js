@@ -2520,7 +2520,7 @@ function CC() {
     }
   }
   const lcSeat = health && health.local
-  const seatSw = useSeatSwitch({ seat, model: seatModel, thread: cur, onPick: pickSeat, small: !!paneMode && !paneBig,   // a focused pane shows every seat
+  const seatSw = useSeatSwitch({ seat, model: seatModel, models: (curThread && curThread.models) || {}, thread: cur, onPick: pickSeat, small: !!paneMode && !paneBig,   // a focused pane shows every seat
     open: seatOpen, setOpen: (o) => { setSeatOpen(o); if (!o) setSeatNote('') }, note: seatNote,
     onOpen: (route) => { setSeatOpen(false); openPane(route === CODEX_LOGIN.route ? CODEX_LOGIN : { route, title: route === '/terminal' ? 'Terminal' : route }) },
     // the way back to the sign-in screen from the private brain (SEAT-3): the choice is undone, nothing else

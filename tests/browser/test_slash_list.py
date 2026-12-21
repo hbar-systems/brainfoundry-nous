@@ -172,8 +172,9 @@ def test_slash_list(harness, width):
             _shot(page, f"slash-rest-{width}.png")
 
         # per seat: Codex has effort but not Claude's own commands or skills
-        if width > 600:
+        if width > 600:   # SEATS-3: a press on the seat opens its own list; one press on a model switches
             page.locator('[data-seg="codex"]').click()
+            page.locator("[data-seatboard][data-focus=codex] [data-modelrow]").first.click()
         else:
             _ss._type(page, "/model codex")
         page.wait_for_timeout(600)

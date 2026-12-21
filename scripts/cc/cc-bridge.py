@@ -4714,12 +4714,113 @@ def _seats_catalog(fresh: bool = False) -> dict:
         local_list = got or []
     else:
         here = cc_seats.endpoint_models(os.environ.get("CC_PRIVATE_URL") or cc_local.PRIVATE_URL) or []
+    cx = _codex_status(fresh=fresh)
+    codex_list = cc_seats.codex_rows(_codex_catalog_rows(fresh), method=str(cx.get("method") or ""))
     cat = cc_seats.catalog(claude_in=bool(_auth_status().get("loggedIn")), claude_default=_model_current(),
-                           codex=_codex_status(fresh=fresh), codex_list=cc_seats.codex_models(HANDS_HOME / ".codex" / "models_cache.json"),
-                           codex_default=CODEX_MODEL, local=local, local_list=local_list, ollama_here=here)
+                           codex=cx, codex_list=codex_list, codex_default=CODEX_MODEL or _codex_cli_default(codex_list),
+                           local=local, local_list=local_list, ollama_here=here,
+                           claude_list=cc_seats.claude_models(_claude_prices(fresh)), local_here=_local_is_here(lst["base"]))
     _seats_with_endpoints(cat, _endpoints())
+    cc_seats.fade(cat, _refused_load())
     SEATS_CACHE.update({"at": time.time(), "cat": cat})
     return cat
+
+
+# ---- SEATS-3 (2026-12-21): each seat's own model list, read live from the seat; refusals remembered ----
+SEAT_LISTS: dict = {"claude": (0.0, None), "codex": (0.0, None)}
+SEAT_LISTS_TTL = 600.0
+REFUSED_FILE = STATE_DIR / "model-refusals.json"    # {"seat:model": {"why", "at"}}: a real turn the account refused
+# Run as the hands (whose CLI it is): prints only {model id: output price} from the CLI's own ~/.claude.json, nothing
+# else of that file (it also holds the account's sign-in) leaves the hands' process.
+_CLAUDE_PRICES_PY = ("import json,os\n"
+                     "p=os.environ.get('CLAUDE_CONFIG_DIR') and os.path.join(os.environ['CLAUDE_CONFIG_DIR'],'.claude.json') or os.path.expanduser('~/.claude.json')\n"
+                     "try:\n d=json.load(open(p)).get('additionalModelCostsCache') or {}\nexcept Exception:\n d={}\n"
+                     "print(json.dumps({k:(v or {}).get('outputTokens') for k,v in d.items() if isinstance(v,dict)}))")
+
+
+def _claude_prices(fresh: bool = False) -> dict | None:
+    """{full model id: output USD per million tokens}, the Claude CLI's own list (cached 10 min); None unreadable."""
+    at, got = SEAT_LISTS["claude"]
+    if not fresh and got is not None and time.time() - at < SEAT_LISTS_TTL:
+        return got
+    try:
+        r = subprocess.run(_as_hands(["python3", "-c", _CLAUDE_PRICES_PY]), capture_output=True, text=True, timeout=6)
+        d = json.loads(r.stdout or "null") if r.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        d = None
+    d = d if isinstance(d, dict) and d else None
+    SEAT_LISTS["claude"] = (time.time(), d)
+    return d
+
+
+def _codex_catalog_rows(fresh: bool = False) -> list:
+    """The Codex CLI's catalog for this account: `codex debug models` run as the hands (cached 10 min), else the
+    CLI's own cache file ~/.codex/models_cache.json, else []."""
+    at, got = SEAT_LISTS["codex"]
+    if not fresh and got is not None and time.time() - at < SEAT_LISTS_TTL:
+        return got
+    rows: list = []
+    if Path(CODEX_BIN).exists():
+        try:
+            env = cc_codex.env(_hands_env())
+            r = subprocess.run(_as_hands([CODEX_BIN, "debug", "models"], env), capture_output=True, text=True, timeout=10, env=env)
+            rows = cc_seats.codex_rows_from(r.stdout) if r.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError):
+            rows = []
+    if not rows:
+        rows = cc_seats.codex_rows_from(HANDS_HOME / ".codex" / "models_cache.json")
+    SEAT_LISTS["codex"] = (time.time(), rows)
+    return rows
+
+
+def _codex_cli_default(listed: list) -> str:
+    """The model Codex runs when the console names none: `model` in the hands' ~/.codex/config.toml, else the first
+    model of its list (measured 2026-12-21: an unnamed turn ran gpt-6.1-terra, the first listed)."""
+    try:
+        for ln in (HANDS_HOME / ".codex" / "config.toml").read_text().splitlines():
+            m = re.match(r'^\s*model\s*=\s*"([^"]+)"', ln)
+            if m and cc_seats.MODEL_OK.match(m.group(1)):
+                return m.group(1)
+            if ln.strip().startswith("["):
+                break
+    except OSError:
+        pass
+    usable = [r for r in listed or [] if isinstance(r, dict) and r.get("usable", True)]
+    return usable[0]["id"] if usable else ""
+
+
+def _local_is_here(base: str) -> bool:
+    return bool(re.match(r"^https?://(127\.|localhost|\[::1\])", base or "")) or not base
+
+
+def _refused_load() -> dict:
+    try:
+        d = json.loads(REFUSED_FILE.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _refused_note(seat: str, model: str, reply: str, is_error: bool) -> str | None:
+    """After a turn: a refusal of this model by the account is remembered (the list shows it faded with the reason);
+    a turn that answered on it clears an old refusal. Returns the reason when this turn was refused."""
+    name = model or (CODEX_MODEL if seat == "codex" else _model_current() if seat == "claude" else "")
+    why = cc_seats.refusal(reply, seat, "") if is_error else None
+    d = _refused_load()
+    key = f"{seat}:{name}" if name else ""
+    if why and name:
+        d[key] = {"why": why, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    elif not is_error and key in d:
+        d.pop(key, None)
+    else:
+        return why
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        REFUSED_FILE.write_text(json.dumps(d, indent=1))
+    except OSError:
+        pass
+    SEATS_CACHE["cat"] = None
+    return why
 
 
 # ---- the general seat (SEATS-2, 2026-12-21; scripts/cc/cc_general.py, docs/seats.md) ----
@@ -5332,6 +5433,10 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
             state["ctx"] = 0 if swap.get("swap") and sid == swap["old"] else run.ctx   # a swap that failed measures nothing
             if META.get("window"):
                 state["window"] = META["window"]   # SEATS-2: the model's window, for "N% context" at rest
+        refused = _refused_note(seat, tmodel, reply, bool(is_error)) if seat in ("claude", "codex") else None
+        if refused and tmodel:   # SEATS-3: the thread goes back to the seat's default instead of holding a refused model
+            reply = (reply or "").rstrip() + f"\n\n{cc_seats.label(seat, tmodel)}: {refused}. This thread is back on {cc_seats.SEAT_LABEL.get(seat, seat)}'s default model; the list shows it faded."
+            tmodel = ""
         cc_seats.hold(state, seat, tmodel)   # state["reasoner"] = seat, and the model it ran (held for the thread)
         if sid:
             state[skey] = sid

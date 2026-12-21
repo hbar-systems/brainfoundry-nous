@@ -9,6 +9,13 @@
 // A seat that cannot answer yet (no sign-in, no endpoint) is faded, with the one step that would enable it and the place
 // it is taken (opened in the pane). `/model` alone opens the same list; `/model <name>` matches loosely on the bridge.
 // The gate is not here: each seat keeps the posture and the cards the bridge gives it, whichever model it runs.
+//
+// SEATS-3 (2026-12-21), hbar on the row "● Codex · GPT-6.1-Sol ▴ | Claude | Open": "why does this have GPT six but Claude
+// doesn't have the model ... not just the seat that you're changing ... but the actual model is there too". So every
+// seat shows its model at rest (the one this thread holds there, else the seat's default; a seat that cannot answer
+// shows its missing step in a word), and pressing a seat opens that seat's own list: each model the seat itself lists
+// (the Claude CLI's aliases and older ids, the Codex CLI's catalog, the address's models) with one line on what it is
+// for. One press on a model switches seat and model together. A model the account refused is faded with the reason.
 import { useEffect, useState } from 'react'
 
 const C = { ink: 'var(--text)', dim: 'var(--muted)', gold: 'var(--accent)', card: 'var(--surface2)', line: 'var(--border)', bg: 'var(--surface)' }
@@ -24,6 +31,33 @@ export function seatLabel(seat, model, cat) {
   return `${name} · ${id ? (m ? m.label : id) : 'default'}`
 }
 
+// At rest, a seat's words: 'Claude · Fable', 'Codex · GPT-6.1-Sol', 'Any · qwen3-30b', or its missing step ('Any · set up').
+const SHORT = { claude: 'Claude', codex: 'Codex', local: 'Any' }
+export function restLabel(s, held, tight) {
+  const name = SHORT[s.seat] || s.seat
+  const dot = tight ? ' ' : ' · '
+  if (!s.usable) return `${name}${dot}${s.why === 'not signed in' ? 'sign in' : s.why === 'not installed on this box' ? 'install' : 'set up'}`
+  const id = held || s.default_model || ''
+  const m = (s.models || []).find(x => x.id === id)
+  const lab = m ? m.label : id
+  return id ? `${name}${dot}${lab}` : `${name}${dot}default`
+}
+
+// a phone-wide window: the row at rest drops its separators and arrows so every seat's model still fits
+function useTight() {
+  const q = '(max-width: 560px)'
+  const [tight, setTight] = useState(() => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(q).matches)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined
+    const mq = window.matchMedia(q)
+    const on = () => setTight(mq.matches)
+    on()
+    mq.addEventListener ? mq.addEventListener('change', on) : mq.addListener(on)
+    return () => { mq.removeEventListener ? mq.removeEventListener('change', on) : mq.removeListener(on) }
+  }, [])
+  return tight
+}
+
 export function loadSeats(thread) {
   return fetch('/cc/seats' + (thread && !String(thread).startsWith('new') ? `?thread=${encodeURIComponent(thread)}` : ''), { cache: 'no-store' })
     .then(r => (r.ok ? r.json() : null)).catch(() => null)
@@ -37,73 +71,113 @@ function ModelChip({ on, off, onClick, title, children }) {
   )
 }
 
+// One model in a seat's list: its name (and version), the one line on what it is for, faded with the reason when this
+// account cannot use it. One press switches seat and model.
+function ModelRow({ m, on, onClick }) {
+  const off = m.usable === false
+  return (
+    <a role="button" data-modelrow={m.id} data-seatchip="1" aria-pressed={on ? 'true' : 'false'} aria-disabled={off ? 'true' : undefined}
+      onClick={off ? undefined : onClick} title={off ? `${m.label}: ${m.why || 'not usable here'}` : (m.full || m.id)}
+      style={{ display: 'flex', alignItems: 'baseline', gap: '10px', padding: '6px 10px', borderRadius: '10px', cursor: off ? 'default' : 'pointer',
+               border: `1px solid ${on ? C.gold : 'transparent'}`, backgroundColor: on ? C.card : 'transparent', opacity: off ? 0.45 : 1, minWidth: 0 }}>
+      <span style={{ ...mono, fontSize: '12.5px', color: on ? C.gold : C.ink, whiteSpace: 'nowrap', flex: '0 0 auto' }}>
+        {m.label}{m.version ? <span style={{ color: C.dim }}> {m.version}</span> : null}
+      </span>
+      <span style={{ fontSize: '12px', color: C.dim, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        {off ? (m.why || 'not usable here') : (m.line || '')}{m.default && !off ? ' · default' : ''}
+      </span>
+    </a>
+  )
+}
+
 // At rest (the composer row): the seats as one small segmented row. The seat answering now shows its model and opens
 // the model list on a press; every other seat is its name alone and switches this thread on ONE press (on the model the
 // thread holds for that seat, else the seat's default). A seat that cannot answer is faded; its press opens the list,
 // where its one enabling step is. `small` (a narrow pane): the current seat alone.
 const DOT = { claude: C.gold, codex: '#8fb3c9', local: '#9fbf8f' }
-export function SeatPill({ seat, model, cat, open, onToggle, onSeat, small }) {
-  const seats = (cat && cat.seats) || [{ seat: 'claude', usable: true }, { seat: 'codex', usable: true }, { seat: 'local', usable: false }]
-  const short = { claude: 'Claude', codex: 'Codex', local: 'Any' }
+export function SeatPill({ seat, model, models, cat, open, focus, onToggle, small }) {
+  const seats = (cat && cat.seats) || [{ seat: 'claude', usable: true, models: [] }, { seat: 'codex', usable: true, models: [] }, { seat: 'local', usable: false, models: [] }]
+  const tight = useTight() && !small
   const seg = (s, i) => {
     const here = s.seat === seat
     if (small && !here) return null
-    const base = { ...mono, fontSize: small ? '11px' : '12px', padding: small ? '3px 8px' : '5px 10px', cursor: 'pointer', whiteSpace: 'nowrap', userSelect: 'none',
-                   display: 'inline-flex', alignItems: 'center', gap: '6px', borderLeft: i && !small ? `1px solid ${C.line}` : 'none' }
-    if (here) {
-      return (
-        <a key={s.seat} role="button" data-seatpill="1" data-seg={s.seat} aria-expanded={open ? 'true' : 'false'} onClick={() => onToggle()}
-          title="answering this thread; press for its models and the other seats (or type /model)"
-          style={{ ...base, color: open ? C.gold : C.ink, maxWidth: small ? '150px' : '220px', overflow: 'hidden' }}>
-          <span style={{ width: '7px', height: '7px', borderRadius: '50%', flex: '0 0 auto', backgroundColor: DOT[s.seat] || C.gold }} />
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{seatLabel(seat, model, cat)}</span>
-          <span aria-hidden="true" style={{ fontSize: '9px', color: C.dim }}>{open ? '▾' : '▴'}</span>
-        </a>
-      )
-    }
+    const held = here ? model : ((models || {})[s.seat] || '')
+    const lit = open && (focus ? focus === s.seat : here)
+    const base = { ...mono, fontSize: small || tight ? '11px' : '12px', padding: small ? '3px 8px' : tight ? '5px 7px' : '5px 10px', cursor: 'pointer', whiteSpace: 'nowrap', userSelect: 'none',
+                   display: 'inline-flex', alignItems: 'center', gap: '6px', borderLeft: i && !small ? `1px solid ${C.line}` : 'none', minWidth: 0,
+                   overflow: 'hidden', flex: here ? '0 1 auto' : '0 2 auto' }
+    const words = restLabel(s, held, tight)
     return (
-      <a key={s.seat} role="button" data-seg={s.seat} data-usable={s.usable ? '1' : '0'} onClick={() => (s.usable ? onSeat(s.seat) : onToggle(s.seat))}
-        title={s.usable ? `switch this thread to ${SEAT_WORD[s.seat]}` : `${SEAT_WORD[s.seat]}: ${s.why || 'not set up'}; press for the one step that turns it on`}
-        style={{ ...base, color: C.dim, opacity: s.usable ? 1 : 0.45 }}>{short[s.seat] || s.seat}</a>
+      <a key={s.seat} role="button" data-seg={s.seat} data-usable={s.usable ? '1' : '0'} {...(here ? { 'data-seatpill': '1' } : {})}
+        aria-expanded={lit ? 'true' : 'false'} onClick={() => onToggle(s.seat)}
+        title={here ? `${words}: answering this thread; press for ${SEAT_WORD[s.seat]}'s models (or type /model)`
+          : s.usable ? `${words}: press for ${SEAT_WORD[s.seat]}'s models; one press on a model switches this thread`
+          : `${SEAT_WORD[s.seat]}: ${s.why || 'not set up'}; press for the one step that turns it on`}
+        style={{ ...base, color: lit ? C.gold : here ? C.ink : C.dim, opacity: s.usable ? 1 : 0.5, maxWidth: small ? '170px' : tight ? 'none' : here ? '230px' : '190px' }}>
+        {here ? <span style={{ width: '7px', height: '7px', borderRadius: '50%', flex: '0 0 auto', backgroundColor: DOT[s.seat] || C.gold }} /> : null}
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{words}</span>
+        {tight && !here ? null : <span aria-hidden="true" style={{ fontSize: '9px', color: C.dim, flex: '0 0 auto' }}>{lit ? '▾' : '▴'}</span>}
+      </a>
     )
   }
   return (
-    <span data-seatrow="1" data-nopick="1" style={{ display: 'inline-flex', alignItems: 'stretch', border: `1px solid ${open ? C.gold : C.line}`, borderRadius: '14px', overflow: 'hidden' }}>
+    <span data-seatrow="1" data-nopick="1" style={{ display: 'inline-flex', alignItems: 'stretch', border: `1px solid ${open ? C.gold : C.line}`, borderRadius: '14px', overflow: 'hidden', minWidth: 0, maxWidth: '100%' }}>
       {seats.map(seg)}
     </span>
   )
 }
 
 // The list (pressed). onPick(seat, model) switches; onOpen(route) opens the place of a step in the pane.
-export function SeatBoard({ seat, model, cat, onPick, onOpen, onClose, onRecheck, note, foot, focus }) {
+export function SeatBoard({ seat, model, cat, onPick, onOpen, onClose, onRecheck, note, foot, focus, onFocus }) {
   useEffect(() => {
     const k = (e) => { if (e.key === 'Escape') onClose && onClose() }
     window.addEventListener('keydown', k)
     return () => window.removeEventListener('keydown', k)
   }, [onClose])
-  // the seat that was pressed comes first, so its step is in view on a phone
-  const seats = (cat && cat.seats) ? [...cat.seats].sort((a, b) => (b.seat === focus) - (a.seat === focus)) : null
+  const [older, setOlder] = useState(false)
+  const all = (cat && cat.seats) || null
+  // pressed on one seat: that seat's own list (the others one press away at the top); /model alone: every seat
+  const seats = all ? (focus ? all.filter(s => s.seat === focus) : all) : null
   return (
-    <div data-seatboard="1" data-nopick="1" data-corner-obstacle="seatboard" style={{ border: `1px solid ${C.line}`, borderRadius: '12px', backgroundColor: C.bg, padding: '10px 12px', marginTop: '8px',
-                                     display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: 'min(360px, 50vh)', overflowY: 'auto' }}>
+    <div data-seatboard="1" data-focus={focus || ''} data-nopick="1" data-corner-obstacle="seatboard" style={{ border: `1px solid ${C.line}`, borderRadius: '12px', backgroundColor: C.bg, padding: '10px 12px', marginTop: '8px',
+                                     display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: 'min(420px, 55vh)', overflowY: 'auto' }}>
       {note ? <div role="status" style={{ ...mono, fontSize: '12px', color: C.ink }}>{note}</div> : null}
       {!seats ? <div style={{ ...mono, fontSize: '12px', color: C.dim }}>reading the seats…</div> : seats.map(s => {
         const here = s.seat === seat
         const held = here ? (model || s.default_model || '') : null
+        const main = s.models.filter(m => !m.older)
+        const old = s.models.filter(m => m.older)
         return (
-          <div key={s.seat} data-seat={s.seat} data-usable={s.usable ? '1' : '0'} style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap', opacity: s.usable ? 1 : 0.5 }}>
-              <span style={{ fontSize: '13px', color: here ? C.gold : C.ink }}>{s.label}</span>
-              <span style={{ ...mono, fontSize: '10px', color: C.dim, letterSpacing: '0.06em' }}>{s.mode === 'gated' ? 'writes pass your Allow' : s.mode === 'read-only' ? 'reads only' : s.mode}</span>
+          <div key={s.seat} data-seat={s.seat} data-usable={s.usable ? '1' : '0'} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '13px', color: here ? C.gold : C.ink, opacity: s.usable ? 1 : 0.5 }}>{s.label}</span>
+              <span style={{ ...mono, fontSize: '10px', color: C.dim, letterSpacing: '0.06em', opacity: s.usable ? 1 : 0.5 }}>{s.mode === 'gated' ? 'writes pass your Allow' : s.mode === 'read-only' ? 'reads only' : s.mode}</span>
+              {focus && all ? (
+                <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: '10px' }}>
+                  {all.filter(o => o.seat !== s.seat).map(o => (
+                    <a key={o.seat} data-seattab={o.seat} onClick={() => onFocus && onFocus(o.seat)} title={`${o.label}'s models`}
+                      style={{ ...mono, fontSize: '11px', color: C.dim, cursor: 'pointer', opacity: o.usable ? 1 : 0.5 }}>{o.label} ›</a>
+                  ))}
+                </span>
+              ) : null}
             </div>
             {s.usable ? (
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                {s.models.length === 0 ? (
-                  <ModelChip on={here} onClick={() => onPick(s.seat, '')} title={`${s.label} on its default model`}>default</ModelChip>
-                ) : s.models.map(m => (
-                  <ModelChip key={m.id} on={here && held === m.id} off={m.usable === false} onClick={() => onPick(s.seat, m.default ? '' : m.id)}
-                    title={m.usable === false ? `${m.id}: not installed at the endpoint` : `${s.label} · ${m.id}${m.default ? ' (this brain\'s default)' : ''}`}>{m.label}</ModelChip>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+                {main.length === 0 ? (
+                  <ModelRow m={{ id: '', label: 'default', line: `${s.label} on its own default model` }} on={here} onClick={() => onPick(s.seat, '')} />
+                ) : main.map(m => (
+                  <ModelRow key={m.id} m={m} on={here && held === m.id} onClick={() => onPick(s.seat, m.default ? '' : m.id)} />
                 ))}
+                {old.length ? (
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center', padding: '4px 10px 0' }}>
+                    <a data-older="1" onClick={() => setOlder(!older)} style={{ ...mono, fontSize: '11px', color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>
+                      {older ? 'fewer' : `${old.length} older versions`}</a>
+                    {older ? old.map(m => (
+                      <ModelChip key={m.id} on={here && held === m.id} off={m.usable === false} onClick={() => onPick(s.seat, m.id)}
+                        title={m.usable === false ? `${m.id}: ${m.why || 'not usable here'}` : m.id}>{m.label}</ModelChip>
+                    )) : null}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div style={{ ...mono, fontSize: '11px', color: C.dim, lineHeight: 1.5, wordBreak: 'break-word' }}>
@@ -123,7 +197,7 @@ export function SeatBoard({ seat, model, cat, onPick, onOpen, onClose, onRecheck
 
 // The pill and its list together, for a page that holds the choice itself (the console's thread): a hook that returns
 // { pill, board, cat } so the page puts the pill in its composer row and the list above it.
-export function useSeatSwitch({ seat, model, thread, onPick, onOpen, small, open: openProp, setOpen: setOpenProp, note, foot }) {
+export function useSeatSwitch({ seat, model, models, thread, onPick, onOpen, small, open: openProp, setOpen: setOpenProp, note, foot }) {
   const [openSelf, setOpenSelf] = useState(false)
   const open = openProp !== undefined ? openProp : openSelf
   const setOpen = setOpenProp || setOpenSelf
@@ -131,9 +205,13 @@ export function useSeatSwitch({ seat, model, thread, onPick, onOpen, small, open
   const [focus, setFocus] = useState(null)
   useEffect(() => { loadSeats(thread).then(d => d && setCat(d)) }, [thread])
   useEffect(() => { if (open) loadSeats(thread).then(d => d && setCat(d)); else setFocus(null) }, [open, thread])
-  return { pill: <SeatPill seat={seat} model={model} cat={cat} open={open} onToggle={(f) => { setFocus(f || null); setOpen(f ? true : !open) }} small={small}
-                         onSeat={(s) => { onPick(s, undefined); setOpen(false) }} />,
-           board: open ? <SeatBoard seat={seat} model={model} cat={cat} note={note} foot={foot} focus={focus} onClose={() => setOpen(false)}
+  // a press on a seat opens that seat's list; a second press on the same seat closes it
+  const toggle = (f) => {
+    if (open && (focus === f || (!focus && f === seat))) { setOpen(false); return }
+    setFocus(f || null); setOpen(true)
+  }
+  return { pill: <SeatPill seat={seat} model={model} models={models} cat={cat} open={open} focus={focus} onToggle={toggle} small={small} />,
+           board: open ? <SeatBoard seat={seat} model={model} cat={cat} note={note} foot={foot} focus={focus} onFocus={setFocus} onClose={() => setOpen(false)}
                               onPick={(s, m) => { onPick(s, m); setOpen(false) }} onOpen={onOpen}
                               onRecheck={() => fetch('/cc/seats?fresh=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => d && setCat(d)).catch(() => {})} /> : null,
            cat, setFocus }
