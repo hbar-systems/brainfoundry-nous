@@ -3512,7 +3512,7 @@ def _spoke_look(door=None) -> tuple[int, dict]:
 # pick-list), moving in (connect this computer, bring AI chats), the quiet home. Each step is done or skipped;
 # the state is the owner's, kept beside the layout, so a second browser does not start over.
 FIRST_RUN_FILE = STATE_DIR / "first-run.json"
-FIRST_RUN_STEPS = ("seat", "ways", "movein", "home")
+FIRST_RUN_STEPS = ("movein", "seat", "ways", "home")  # FIRST-RUN-2: moving in first
 
 
 def _first_run_get() -> dict:

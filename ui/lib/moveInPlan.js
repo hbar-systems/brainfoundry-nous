@@ -9,7 +9,8 @@ const { ruPlural } = require('./moveIn')
 // What the home first picks: every group the brain did not propose to leave.
 function defaultPicks(groups) {
   const out = {}
-  for (const g of Array.isArray(groups) ? groups : []) out[g.id] = g.proposal !== 'leave'
+  // FIRST-RUN-2: 'ask' groups (the AI tools' history, "How I work") are off until the person's yes
+  for (const g of Array.isArray(groups) ? groups : []) out[g.id] = g.proposal !== 'leave' && g.proposal !== 'ask'
   return out
 }
 
@@ -18,9 +19,12 @@ function pickTotals(groups, picks) {
   let n = 0, files = 0, bytes = 0, same = true
   for (const g of Array.isArray(groups) ? groups : []) {
     const on = !!(picks && picks[g.id])
-    if (on !== (g.proposal !== 'leave')) same = false
+    if (on !== (g.proposal !== 'leave' && g.proposal !== 'ask')) same = false
     if (!on) continue
-    n += 1; files += g.files || 0; bytes += g.bytes || 0
+    // FIRST-RUN-2: an index group travels as cards (names), not files
+    n += 1
+    if (g.kind === 'index') continue
+    files += g.files || 0; bytes += g.bytes || 0
   }
   return { groups: n, files, bytes, proposed: same }
 }
@@ -136,7 +140,7 @@ const continueHref = (name, lang) => `/?continue=${encodeURIComponent(String(nam
 const EN = {
   compTitle: 'Bring in this computer',
   compSub: 'You copy one line into your computer. It looks through your files and your cloud folders, names, sizes and dates only, and shows the list here. You say yes to what comes; only that is sent.',
-  compAgents: 'Your Codex and Claude Code history on this computer comes along too, each session as one conversation.',
+  compAgents: 'It also finds Claude Code, Codex and Cursor on this computer and shows them here. Each comes only if you switch it on.',
   compNever: 'Passwords, keys, mail and browser data are never sent. Nothing is installed and nothing stays running: when it is done, it is gone. Your brain cannot reach into the computer; the line only calls out to your brain.',
   compNoApp: 'There is no app to download, so the computer shows no warning about an unknown developer.',
   compRead: 'Read what this line runs',
@@ -152,8 +156,8 @@ const EN = {
   compOnce: (t) => `The line works once, until ${t}. Keep it to yourself. Keep the window open until it says Done.`,
   compWaiting: 'Waiting for your computer...',
   compPlan: (n, f, b) => `Your computer, in ${n} groups: ${f} files, ${b}. Proposed:`,
-  kind: { knowledge: 'into Knowledge', files: 'kept as files', leave: 'stays on the computer' },
-  why: { documents: 'documents', music: 'music', pictures: 'pictures', code: 'code, has its own git', old_downloads: 'downloads older than two years', many_pictures: 'many pictures, say yes to keep them', screenshots: 'screenshots', codex_history: 'your Codex history, one conversation per session', claude_code_history: 'your Claude Code history, one conversation per session' },
+  kind: { knowledge: 'into Knowledge', files: 'kept as files', leave: 'stays on the computer', index: 'stays on the computer, a card here', profile: 'How I work' },
+  why: { documents: 'documents', music: 'music', pictures: 'pictures', code: 'code, has its own git', old_downloads: 'downloads older than two years', many_pictures: 'many pictures, say yes to keep them', screenshots: 'screenshots', codex_history: 'your Codex history, one conversation per session', claude_code_history: 'your Claude Code history, one conversation per session', video: 'video', large: 'over 25 MB', how_i_work: 'your instructions to your AI tools' },
   files: (n) => `${n} file${n === 1 ? '' : 's'}`,
   showAll: (n) => `show all ${n}`,
   bringProposed: (f, b) => `Bring all proposed (${f} files, ${b})`,
@@ -197,7 +201,7 @@ const EN = {
 const RU = {
   compTitle: 'Перенести этот компьютер',
   compSub: 'Вы копируете одну строку в свой компьютер. Она просматривает ваши файлы и облачные папки, только названия, размеры и даты, и показывает список здесь. Вы говорите «да» тому, что перенести; отправляется только это.',
-  compAgents: 'История Codex и Claude Code на этом компьютере тоже переносится, каждая сессия одним разговором.',
+  compAgents: 'Ещё она находит на компьютере Claude Code, Codex и Cursor и показывает их здесь. Каждый переносится, только если вы его включите.',
   compNever: 'Пароли, ключи, почта и данные браузера не отправляются никогда. Ничего не устанавливается и ничего не остаётся работать: когда всё готово, её нет. Мозг не может зайти в компьютер; строка только сама обращается к мозгу.',
   compNoApp: 'Скачивать приложение не нужно, поэтому компьютер не предупреждает о неизвестном разработчике.',
   compRead: 'Прочитать, что делает эта строка',
@@ -213,8 +217,8 @@ const RU = {
   compOnce: (t) => `Строка работает один раз, до ${t}. Никому её не показывайте. Не закрывайте окно, пока не появится «Готово».`,
   compWaiting: 'Ждём ваш компьютер...',
   compPlan: (n, f, b) => `Ваш компьютер: ${n} ${ruPlural(n, ['группа', 'группы', 'групп'])}, ${f} ${ruPlural(f, ['файл', 'файла', 'файлов'])}, ${b}. Предложение:`,
-  kind: { knowledge: 'в Знания', files: 'хранить файлами', leave: 'остаётся на компьютере' },
-  why: { documents: 'документы', music: 'музыка', pictures: 'фотографии', code: 'код, у него свой git', old_downloads: 'загрузки старше двух лет', many_pictures: 'много фотографий, скажите «да», чтобы сохранить', screenshots: 'снимки экрана', codex_history: 'ваша история Codex, каждая сессия одним разговором', claude_code_history: 'ваша история Claude Code, каждая сессия одним разговором' },
+  kind: { knowledge: 'в Знания', files: 'хранить файлами', leave: 'остаётся на компьютере', index: 'остаётся на компьютере, здесь карточка', profile: 'Как я работаю' },
+  why: { documents: 'документы', music: 'музыка', pictures: 'фотографии', code: 'код, у него свой git', old_downloads: 'загрузки старше двух лет', many_pictures: 'много фотографий, скажите «да», чтобы сохранить', screenshots: 'снимки экрана', codex_history: 'ваша история Codex, каждая сессия одним разговором', claude_code_history: 'ваша история Claude Code, каждая сессия одним разговором', video: 'видео', large: 'больше 25 МБ', how_i_work: 'ваши инструкции для ИИ-инструментов' },
   files: (n) => `${n} ${ruPlural(n, ['файл', 'файла', 'файлов'])}`,
   showAll: (n) => `показать все ${n}`,
   bringProposed: (f, b) => `Перенести всё предложенное (${f} ${ruPlural(f, ['файл', 'файла', 'файлов'])}, ${b})`,

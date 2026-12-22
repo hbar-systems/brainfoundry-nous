@@ -78,6 +78,13 @@ def rules() -> dict:
         # the coding agents' history roots (MEMBERS-11): (label, "dir/dir" under the home, depth)
         "history": [(label, "/".join(parts), depth) for label, parts, depth in h.AGENT_HISTORY],
         "history_ext": h.HISTORY_EXT,
+        # FIRST-RUN-2: the index tier, the "How I work" allowlist and the AI tools' folders (sizes only)
+        "media": sorted(h.MEDIA),
+        "how": [(f"{h.HOW_LABEL}/{sub}", "/".join(parts), pattern, depth) for sub, parts, pattern, depth in h.HOW_I_WORK],
+        "how_max": h.HOW_MAX_BYTES,
+        "how_never": list(h.HOW_NEVER),
+        "apps": {sysname: [(key, rel) for key, where in h.APPS for rel in (where.get("*") or where.get(sysname) or [])]
+                 for sysname in ("darwin", "linux", "win32")},
     }
 
 
@@ -103,7 +110,7 @@ WORDS = {
         "CLOUDS": "Cloud folders: {0}.",
         "NOCLOUDS": "No cloud folders found.",
         "HISTORY": "Your Codex and Claude Code history on this computer comes along, each session as one conversation: {0}.",
-        "NEVER": "Never sent, only counted: {0} files (keys, passwords, hidden files, mail, browser data, video, archives, files too big).",
+        "NEVER": "Never sent, only counted: {0} files (keys, passwords, hidden files, mail, browser data, types the brain does not read).",
         "PRIVATE": "The computer kept these private, so they were not looked at: {0}. To include them, run the line again and press Allow when asked.",
         "LISTSENT": "The list is on your brain: {0} files in {1} groups.",
         "CHOOSE": "Now open your brain's home in the browser and choose what to bring. Keep this window open; it waits for you (Ctrl+C stops it).",
@@ -124,6 +131,9 @@ WORDS = {
         "REASON_gone": "no longer on this computer", "REASON_other": "other",
         "RETRYASK": "{0} of them can be sent again. Press Return here, or Send these again on your brain's home (waits 10 minutes).",
         "RETRYING": "Sending the {0} again.",
+        "APPS": "AI tools on this computer (sizes only, nothing read): {0}.",
+        "HOWFOUND": "Your instructions to your AI tools (CLAUDE.md, AGENTS.md, skills, Cursor rules): {0} files. They come only if you say yes, as one profile proposal.",
+        "INDEXED": "{0} large or media files stay on this computer; your brain keeps a card for each (name, size, date, hash).",
     },
     "ru": {
         "BADTOKEN": "Нужна строка с главной страницы вашего мозга, с ключом (imp_...). Сделайте там новую строку: «Перенести этот компьютер».",
@@ -139,7 +149,7 @@ WORDS = {
         "CLOUDS": "Облачные папки: {0}.",
         "NOCLOUDS": "Облачных папок нет.",
         "HISTORY": "История Codex и Claude Code на этом компьютере тоже переносится, каждая сессия одним разговором: {0}.",
-        "NEVER": "Не отправляются никогда, только считаются: {0} файлов (ключи, пароли, скрытые файлы, почта, данные браузера, видео, архивы, слишком большие).",
+        "NEVER": "Не отправляются никогда, только считаются: {0} файлов (ключи, пароли, скрытые файлы, почта, данные браузера, типы, которые мозг не читает).",
         "PRIVATE": "Компьютер закрыл эти папки, их не смотрели: {0}. Чтобы добавить их, запустите строку ещё раз и нажмите «Разрешить», когда спросят.",
         "LISTSENT": "Список у мозга: {0} файлов в {1} группах.",
         "CHOOSE": "Теперь откройте главную страницу мозга в браузере и выберите, что перенести. Не закрывайте это окно, оно ждёт (Ctrl+C остановит).",
@@ -160,6 +170,9 @@ WORDS = {
         "REASON_gone": "его уже нет на компьютере", "REASON_other": "другое",
         "RETRYASK": "{0} из них можно отправить ещё раз. Нажмите Return здесь или «Отправить ещё раз» на главной странице мозга (жду 10 минут).",
         "RETRYING": "Отправляю {0} ещё раз.",
+        "APPS": "ИИ-инструменты на этом компьютере (только размеры, ничего не читалось): {0}.",
+        "HOWFOUND": "Ваши инструкции для ИИ-инструментов (CLAUDE.md, AGENTS.md, навыки, правила Cursor): {0} файлов. Переносятся только с вашего «да», одним предложением для профиля.",
+        "INDEXED": "{0} больших или медиафайлов остаются на этом компьютере; мозг хранит карточку на каждый (имя, размер, дата, хэш).",
     },
 }
 
@@ -216,6 +229,9 @@ def render(kind: str, base: str, lang: str = "en") -> str:
             "DIR_SUFFIXES": " ".join(_sh_q(d) for d in r["dir_suffixes"]),
             "SECRET_RE": r["secret_re"].replace("'", "'\\''"),
             "HISTORY": " ".join(_sh_q(f"{label}|{sub}|{depth}") for label, sub, depth in r["history"]),
+            "HOW": " ".join(_sh_q(f"{label}|{sub}|{pat}|{depth}") for label, sub, pat, depth in r["how"]),
+            "APPS_DARWIN": " ".join(_sh_q(f"{k}|{rel}") for k, rel in r["apps"]["darwin"]),
+            "APPS_LINUX": " ".join(_sh_q(f"{k}|{rel}") for k, rel in r["apps"]["linux"]),
         }
     else:
         fill = {
@@ -225,10 +241,14 @@ def render(kind: str, base: str, lang: str = "en") -> str:
             "SKIP_FILES": ", ".join(_ps_q(p) for p in r["skip_files"]),
             "HISTORY": ", ".join(f"@{{ label = {_ps_q(label)}; sub = {_ps_q(sub.replace('/', chr(92)))}; depth = {depth} }}"
                                  for label, sub, depth in r["history"]),
+            "HOW": ", ".join(f"@{{ label = {_ps_q(label)}; sub = {_ps_q(sub.replace('/', chr(92)))}; pat = {_ps_q(pat)}; depth = {depth} }}"
+                             for label, sub, pat, depth in r["how"]),
+            "APPS": ", ".join(f"@{{ key = {_ps_q(k)}; sub = {_ps_q(rel.replace('/', chr(92)))} }}" for k, rel in r["apps"]["win32"]),
         }
     fill.update({"READABLE": " ".join(r["readable"]), "AUDIO": " ".join(r["audio"]), "IMAGES": " ".join(r["images"]),
                  "MAX_FILE": str(r["max_file"]), "MAX_AUDIO": str(r["max_audio"]), "MAX_ENTRIES": str(r["max_entries"]),
-                 "HISTORY_EXT": r["history_ext"]})
+                 "HISTORY_EXT": r["history_ext"], "MEDIA": " ".join(r["media"]), "HOW_MAX": str(r["how_max"]),
+                 "HOW_NEVER": " ".join(r["how_never"])})
     for k, v in fill.items():
         text = text.replace(f"@@{k}@@", v)
     left = re.findall(r"@@[A-Z_]+@@", text)

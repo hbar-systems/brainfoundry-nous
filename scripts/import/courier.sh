@@ -147,6 +147,33 @@ fetch_one() {  # fetch_one <id> <url>
   rm -rf "$work"
 }
 
+# FIRST-RUN-2: a file asked back from an index card. Sent only when its name is in $DIR/index.tsv (written
+# here by the "Bring in this computer" run the person pasted: name TAB path TAB size TAB mtime) and its size and
+# date are unchanged. Any other name is refused here: the brain cannot ask for a file the person did not list.
+file_one() {  # file_one <id> <size> <mtime> <name>
+  local id="$1" size="$2" mtime="$3" name="$4" row path z m code out
+  out="$(mktemp "$DIR/up.XXXXXX")" || return 0
+  row="$(awk -F '\t' -v n="$name" '$1 == n { print; exit }' "$DIR/index.tsv" 2>/dev/null)"
+  path="$(printf '%s' "$row" | cut -f2)"; z="$(printf '%s' "$row" | cut -f3)"; m="$(printf '%s' "$row" | cut -f4)"
+  if [ -z "$row" ] || [ "$z" != "$size" ] || [ "$m" != "$mtime" ]; then
+    api POST /music/courier/c/fail "$out" --form-string "id=$id" --form-string "error=not on this computer's own list (index.tsv), or the list does not match the card" >/dev/null
+    log "file $id refused: not in index.tsv as listed"; rm -f "$out"; return 0
+  fi
+  if [ ! -f "$path" ] || [ -L "$path" ]; then
+    api POST /music/courier/c/fail "$out" --form-string "id=$id" --form-string "error=not on this computer any more" >/dev/null
+    rm -f "$out"; return 0
+  fi
+  if stat --version >/dev/null 2>&1; then z="$(stat -c %s "$path")"; m="$(stat -c %Y "$path")"; else z="$(stat -f %z "$path")"; m="$(stat -f %m "$path")"; fi
+  if [ "$z" != "$size" ] || [ "$m" != "$mtime" ]; then
+    api POST /music/courier/c/fail "$out" --form-string "id=$id" --form-string "error=the file changed on this computer since its card was made" >/dev/null
+    rm -f "$out"; return 0
+  fi
+  local q="${path//\"/\\\"}"
+  code="$(api POST /music/courier/c/upload "$out" --max-time 7200 --form-string "id=$id" -F "file=@\"$q\"")"
+  log "file $id sent ($code)"
+  rm -f "$out"
+}
+
 once() {  # one poll; returns 9 when the brain says this courier is disconnected
   local out code line id url
   out="$(mktemp "$DIR/poll.XXXXXX")" || return 0
@@ -159,6 +186,11 @@ once() {  # one poll; returns 9 when the brain says this courier is disconnected
         id="$(printf '%s' "$line" | cut -f2)"; url="$(printf '%s' "$line" | cut -f3-)"
         rm -f "$out"
         case "$url" in http://*|https://*) fetch_one "$id" "$url" ;; esac
+        return 0 ;;
+      file$'\t'*)
+        id="$(printf '%s' "$line" | cut -f2)"
+        file_one "$id" "$(printf '%s' "$line" | cut -f3)" "$(printf '%s' "$line" | cut -f4)" "$(printf '%s' "$line" | cut -f5-)"
+        rm -f "$out"
         return 0 ;;
     esac
   fi

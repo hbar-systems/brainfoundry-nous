@@ -141,9 +141,12 @@ def test_choose_makes_the_first_pass_and_take_follows_it(tmp_path):
     t = st.choose(key, "proposed", caps)
     est = t["estimate"]
     assert est["first_files"] < 120 and est["big_files"] == 1 and est["big_now"] is False
-    paths = [p for p, _k in st.take(key)["paths"]]
+    taken = st.take(key)["paths"]
+    paths = [p for p, _k in taken]
     first = set(st.get(key)["first"])
-    assert set(paths[:len(first)]) == first and paths[-1] == "Books/big.pdf"
+    # FIRST-RUN-2: media stays on the computer as an index card, listed after everything that is sent
+    assert taken[-1] == ["Music/a.wav", "index"]
+    assert set(paths[:len(first)]) == first and paths[-2] == "Books/big.pdf"
     assert len(paths) == len(set(paths)) == 122
 
 
@@ -333,7 +336,8 @@ def test_agent_waits_lists_refused_and_sends_them_again(monkeypatch, server, tmp
     assert "your brain is busy reading; trying again in 1 s" in out
     assert "Not taken, by reason: brain busy 8." in out
     assert "Sending the 8 again." in out
-    assert "Done: 10 sent, 0 not taken." in out
+    assert "Done: 8 sent, 0 not taken." in out                              # FIRST-RUN-2: 3 media files stay as cards
+    assert "3 large or media files stay on this computer" in out
     assert gate.refusals == 16                                             # 8 files, 2 tries each, none charged
     assert len(server.proposals) == 8
     assert list(agent_tmp.iterdir()) == []

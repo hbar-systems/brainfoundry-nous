@@ -89,11 +89,12 @@ def test_survey_lists_names_only_and_never_secrets(tmp_path):
     assert names == sorted([
         "Desktop/todo.txt", "Documents/Lectures/one.pdf", "Documents/Lectures/two.docx", "Documents/plan.md",
         "Downloads/old.pdf", "Music/song.wav", "Pictures/beach.jpg", "notes.txt",
-        "iCloud Drive/Notes/idea.md", "Google Drive/Work/brief.txt", "Dropbox/shared/sheet.csv"])
+        "iCloud Drive/Notes/idea.md", "Google Drive/Work/brief.txt", "Dropbox/shared/sheet.csv",
+        "Downloads/film.mp4"])  # FIRST-RUN-2: a video is listed to stay on the computer (an index card)
     blob = json.dumps([rows, skipped])
     for never in ("passwords", "id_ed25519", ".env", "mbox", "keychain", "id_rsa", "Thunderbird", "prefs.js"):
         assert never not in blob, never
-    assert skipped["Documents: secret"] == 2 and skipped["Downloads: not readable by Knowledge"] == 1
+    assert skipped["Documents: secret"] == 2 and "Downloads: not readable by Knowledge" not in skipped
     assert all(len(r) == 3 and isinstance(r[1], int) for r in rows)  # path, size, mtime; no content
     assert places["iCloud Drive/Notes/idea.md"].read_text() == "an idea in icloud"
 
@@ -112,10 +113,11 @@ def test_plan_groups_and_proposals():
     rows += [[f"code/app/f{i}.py", 10, NOW] for i in range(200)]
     g = {x["id"]: x for x in ls.plan(_inv(rows), NOW)}
     assert g["documents-knowledge"]["files"] == 6 and g["documents-knowledge"]["proposal"] == "knowledge"
-    assert g["music-files"]["proposal"] == "files" and g["music-files"]["why"] == "music"
-    assert g["pictures-files"]["proposal"] == "files"
+    # FIRST-RUN-2: media stay on the computer as index cards (the brain keeps a card, fetches on press)
+    assert g["music-index"]["proposal"] == "index" and g["music-index"]["why"] == "music"
+    assert g["pictures-index"]["proposal"] == "index" and g["pictures-index"]["why"] == "pictures"
     assert g["downloads-knowledge"]["proposal"] == "leave" and g["downloads-knowledge"]["why"] == "old_downloads"
-    assert g["desktop-files"]["proposal"] == "leave" and g["desktop-files"]["why"] == "screenshots"
+    assert g["desktop-index"]["proposal"] == "leave" and g["desktop-index"]["why"] == "screenshots"
     assert g["code-knowledge"]["proposal"] == "leave" and g["code-knowledge"]["why"] == "code"
     pub = ls.public(list(g.values()))
     assert all("paths" not in x for x in pub) and pub[0]["sample"]
@@ -136,8 +138,9 @@ def test_validate_refuses_bad_paths_and_drops_unknown_types():
         _inv([["a/.ssh/x.txt", 1, NOW]])
     with pytest.raises(ValueError):
         ls.validate({"files": [["a.txt", "1", NOW]]})
-    inv = _inv([["a/film.mp4", 10, NOW], ["a/big.pdf", 26 * 1024 ** 2, NOW], ["a/ok.md", 3, NOW]])
-    assert [r[0] for r in inv["files"]] == ["a/ok.md"]
+    inv = _inv([["a/film.mp4", 10, NOW], ["a/big.pdf", 26 * 1024 ** 2, NOW], ["a/ok.md", 3, NOW], ["a/x.xyz", 9, NOW]])
+    # FIRST-RUN-2: a video and anything over 25 MB are index cards now; an unknown small type is still dropped
+    assert [r[0] for r in inv["files"]] == ["a/film.mp4", "a/big.pdf", "a/ok.md"]
 
 
 def test_choose_caps_and_take(tmp_path):
@@ -148,12 +151,18 @@ def test_choose_caps_and_take(tmp_path):
     caps = {"max_files": 10, "max_bytes": 1000, "files": 0, "bytes": 0}
     t = st.choose(key, "proposed", caps)
     # IMPORT-PACE-1: the choice also carries the first pass's estimate (tests/test_import_pace.py)
-    assert {k: t[k] for k in ("groups", "files", "bytes")} == {"groups": 2, "files": 2, "bytes": 110}
+    # FIRST-RUN-2: the music is an index card: it travels as a name, counted apart from what moves
+    assert {k: t[k] for k in ("groups", "files", "bytes", "index_files", "index_bytes")} == \
+        {"groups": 2, "files": 1, "bytes": 10, "index_files": 1, "index_bytes": 100}
     assert t["estimate"]["first_files"] == 1
     take = st.take(key)
-    assert sorted(take["paths"]) == [["Documents/x.md", "knowledge"], ["Music/a.wav", "files"]] and take["files"] == 2
+    assert sorted(take["paths"]) == [["Documents/x.md", "knowledge"], ["Music/a.wav", "index"]] and take["files"] == 1
+    # the person may still ask for a media group as files ("Bring the files")
+    t = st.choose(key, "proposed", caps, as_files=["music-index"])
+    assert t["files"] == 2 and t["bytes"] == 110 and t["index_files"] == 0
+    assert sorted(st.take(key)["paths"]) == [["Documents/x.md", "knowledge"], ["Music/a.wav", "files"]]
     with pytest.raises(ValueError, match="over this run's caps"):
-        st.choose(key, "proposed", {"max_files": 1, "max_bytes": 1000, "files": 0, "bytes": 0})
+        st.choose(key, "proposed", {"max_files": 0, "max_bytes": 1000, "files": 0, "bytes": 0})
     st.choose(key, ["nope", "downloads-knowledge"], caps)  # unknown ids are dropped
     assert st.take(key)["paths"] == [["Downloads/o.pdf", "knowledge"]]
     assert st.get("../../x") is None  # only a token hash names a survey
@@ -187,6 +196,10 @@ def server(monkeypatch, tmp_path):
     monkeypatch.setattr(m, "_LAPTOP_TOKENS", li.TokenStore(tmp_path / "tokens.json"))
     monkeypatch.setattr(m, "_LAPTOP_SURVEYS", ls.SurveyStore(tmp_path / "surveys"))
     monkeypatch.setattr(m, "_LAPTOP_AUDIO_DIR", tmp_path / "in")
+    monkeypatch.setattr(m, "_INDEX_CARDS", m._first_run.IndexCards(tmp_path / "index_cards.json"))
+    monkeypatch.setattr(m, "_HOW", m._first_run.HowStore(tmp_path / "how_i_work.json"))
+    monkeypatch.delenv("BRAIN_COURIER_DIR", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.setattr(m, "_issue_upload_permit", lambda a, r: {"permit_id": "permit-1", "permit_token": "t"})
     monkeypatch.setattr(m, "extract_text_from_pdf", lambda b: "pdf text " + b.decode())
     monkeypatch.setattr(m, "extract_text_from_docx", lambda b: "docx text")
@@ -249,13 +262,18 @@ def test_survey_end_to_end(server, tmp_path, monkeypatch):
     sent = sorted(x["path"] for x in r["sent"])
     assert "Downloads/old.pdf" not in sent           # proposed to leave, not chosen
     assert sent == sorted(["Desktop/todo.txt", "Documents/Lectures/one.pdf", "Documents/Lectures/two.docx",
-                           "Documents/plan.md", "Music/song.wav", "Pictures/beach.jpg", "notes.txt",
+                           "Documents/plan.md", "notes.txt",
                            "iCloud Drive/Notes/idea.md", "Google Drive/Work/brief.txt", "Dropbox/shared/sheet.csv"]), (sent, r["refused"])
     assert r["refused"] == []
-    kept = {x["path"]: x["kept_at"] for x in r["sent"] if x["kept_at"]}
-    assert set(kept) == {"Music/song.wav", "Pictures/beach.jpg"}  # kept as files, not remembered
-    media = list((tmp_path / "in").glob("*/import/media.tsv"))
-    assert media and "Pictures/beach.jpg" in media[0].read_text()
+    # FIRST-RUN-2: music, pictures and video stay on the computer; the brain keeps one card each
+    assert not [x for x in r["sent"] if x["kept_at"]]
+    cards = c.get("/index-cards").json()
+    assert sorted(x["name"] for x in cards["cards"]) == ["Downloads/film.mp4", "Music/song.wav", "Pictures/beach.jpg"]
+    import hashlib
+    assert {x["name"]: x["hash"] for x in cards["cards"]}["Music/song.wav"] == hashlib.sha256(b"RIFF").hexdigest()
+    cidx = (home / "Library/Application Support/BrainCourier/index.tsv") if sys.platform == "darwin" else (home / ".local/share/brain-courier/index.tsv")
+    assert sorted(l.split("\t")[0] for l in cidx.read_text().splitlines()) == ["Downloads/film.mp4", "Music/song.wav", "Pictures/beach.jpg"]
+    assert oct(cidx.stat().st_mode & 0o777) == "0o600"
     names = sorted(p["refs"]["filename"] for p in server.proposals)
     assert "laptop/iCloud Drive/Notes/idea.md" in names and len(names) == 8
     texts = " ".join(p.read_text() for p in (server.tmp / "proposal_texts").glob("*.txt"))

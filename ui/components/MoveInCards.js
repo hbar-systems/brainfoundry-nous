@@ -12,6 +12,7 @@ import { readingState, refusedState, bigTotals, fmtHours, defaultPicks, pickTota
 import { AI_EXPORTS } from '../lib/aiExports'
 import ConnectComputer from './ConnectComputer'
 import FetchOnComputer from './FetchOnComputer'
+import FirstLook from './FirstLook'
 
 const API = '/api/bf'
 const ls = {
@@ -43,7 +44,7 @@ function Pill({ tone, children }) {
 }
 
 // One card: a drop target with a heading, its state, a body and its buttons.
-function Card({ title, state, tone, onFiles, accept, multiple, busy, children, dropLabel }) {
+function Card({ title, state, tone, onFiles, accept, multiple, busy, children, dropLabel, id }) {
   const [over, setOver] = useState(false)
   const depth = useRef(0)
   const on = {
@@ -58,7 +59,7 @@ function Card({ title, state, tone, onFiles, accept, multiple, busy, children, d
     },
   }
   return (
-    <section className={`mi-card${over ? ' mi-over' : ''}${tone === 'done' ? ' mi-done' : ''}`} {...on} data-accept={accept}>
+    <section id={id} className={`mi-card${over ? ' mi-over' : ''}${tone === 'done' ? ' mi-done' : ''}`} {...on} data-accept={accept}>
       <div className="mi-head">
         <span className="mi-mark"><DropMark /></span>
         <h2 className="mi-title">{title}</h2>
@@ -177,7 +178,9 @@ function WholeComputer({ lang, W, P, busy, onFiles, docBusy, docLine, remember, 
     setAgain(r && r.ok ? 'asked' : { error: j.detail || W.failed })
     status()
   }
-  const shown = all ? groups : groups.slice(0, 10)
+  // FIRST-RUN-2: the AI tools' history and "How I work" are switched on the detect card (FirstLook), not here
+  const listed = groups.filter(g => g.proposal !== 'ask')
+  const shown = all ? listed : listed.slice(0, 10)
   const viaSpoke = !!(spoke && spoke.started)
   const label = step === 'pulled' ? P.pulled(pull.docs, pull.kept) : step === 'pulling' ? (viaSpoke ? P.pullingSpoke(pull.done, pull.total) : P.pulling(pull.done, pull.total))
     : step === 'plan' ? P.compPlan(groups.length, groups.reduce((s, g) => s + g.files, 0), fmtBytes(groups.reduce((s, g) => s + g.bytes, 0)))
@@ -208,6 +211,7 @@ function WholeComputer({ lang, W, P, busy, onFiles, docBusy, docLine, remember, 
         </div>
       )}
       {step === 'line' && !(mint && mint.token) && <p className="mi-sub">{P.compWaiting}</p>}
+      <FirstLook lang={lang} survey={survey} step={step} picks={picks} setPicks={setPicks} />
       {step === 'plan' && (
         <ul className="mi-groups">
           {shown.map(g => {
@@ -223,8 +227,8 @@ function WholeComputer({ lang, W, P, busy, onFiles, docBusy, docLine, remember, 
               </li>
             )
           })}
-          {groups.length > shown.length && (
-            <li><button type="button" className="mi-link" onClick={() => setAll(true)}>{P.showAll(groups.length)}</button></li>
+          {listed.length > shown.length && (
+            <li><button type="button" className="mi-link" onClick={() => setAll(true)}>{P.showAll(listed.length)}</button></li>
           )}
         </ul>
       )}
@@ -291,7 +295,7 @@ function AiChats({ lang, W, P, chat, chatBusy, approving, onFile, onPaste, remem
   const v = AI_EXPORTS.find(x => x.key === vendor) || AI_EXPORTS[0]
   const ap = approving && approving.which === 'chat'
   return (
-    <Card title={P.chatsTitle} state={chat.step === 'done' ? W.state.chatDone(chat.n, day(lang, chat.at)) : chat.step === 'pending' ? W.state.pending(chat.waitingYes) : chat.step === 'waiting' ? W.state.waiting(day(lang, chat.at)) : W.state.new}
+    <Card id="mi-chats" title={P.chatsTitle} state={chat.step === 'done' ? W.state.chatDone(chat.n, day(lang, chat.at)) : chat.step === 'pending' ? W.state.pending(chat.waitingYes) : chat.step === 'waiting' ? W.state.waiting(day(lang, chat.at)) : W.state.new}
       tone={chat.step === 'done' ? 'done' : chat.step === 'new' ? 'new' : 'wait'} onFiles={onFile} busy={!!(chatBusy && chatBusy.reading) || ap} dropLabel={W.dropHere}>
       {chat.step !== 'pending' && (
         <>

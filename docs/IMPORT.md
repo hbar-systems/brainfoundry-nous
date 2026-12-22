@@ -476,6 +476,57 @@ The console block opens five more exact paths straight to the api (no wildcard),
 - Real run: the api on 127.0.0.1 (uvicorn, temp runtime), the real line, the real `yt-dlp_linux_aarch64` downloaded and checked by the courier, then a direct MP3 (soundhelix.com, MP3 192 kbps from its header), SoundCloud (AAC 96 kbps m4a) and Bandcamp (MP3 128 kbps) landed in `music-inbox/` with cards, 5 to 7 s each. YouTube and YouTube Music from the box: "Sign in to confirm you're not a bot", reported as a failure, no browser to try: the reason this runs on the member's computer.
 - Not proven: a real Mac (LaunchAgent, Keychain prompt for Chrome cookies, the yt-dlp_macos first start), YouTube from a home address through the courier (hbar's 12-21 Mac measurement is the evidence), the console card in a real build (rendered from the real component with React 18 against a mocked api, desktop and phone, no errors).
 
+## First run 2: beat Codex's onboarding (FIRST-RUN-2, 2026-12-22)
+
+hbar 2026-12-22, on nine screenshots of the ChatGPT desktop app's onboarding: "THIS IS BASICALLY THE ONBOARDING BENCHMARK THAT WE MUST BEAT!" The bar (hbar.world `systems/brainfoundry/ops/2026-12-22_codex-onboarding-benchmark.md`): a real effect in 4 clicks or fewer, the rival tools found on disk, guesses stated with their source, every consent off, and one line on where the data goes. Code: `api/first_run.py`, the routes beside the survey in `api/main.py`, `ui/components/FirstLook.js` (words `ui/lib/firstLook.js`, en and ru; other languages fall back to en). Tests: `tests/test_first_run_2.py` (synthetic homes only).
+
+### The order
+
+The first run now starts with **Move in** (`ORDER` in `ui/lib/firstRun.js`, `FIRST_RUN_STEPS` in the bridge), then Sign in, Ways of working, Your home. The first effect needs no seat.
+
+Presses to the first effect: **Start** (1), **Copy** (2), then paste into Terminal and press Return. The map of their areas is on the home as soon as the list arrives: 0.6 s after the line started on the synthetic home of the test (55 files; a real Mac's walk of a full home took about 2 minutes in one member sitting, IMPORT-PACE-1). Then **Looks right** (3) and **Bring all** (4) on the tools, and the card's Bring button sends the choice (5). macOS may add up to four Allow prompts (Desktop, Documents, Downloads, iCloud Drive); Codex's count of 4 also had one Allow.
+
+### What the person sees when the list arrives (before any choice)
+
+1. **This is what I found of yours** (`first_map`): up to 7 areas guessed from the list alone, the person's own folders first (documents, notes, papers, code, data, then pictures, video, music), then at most two Claude Code projects. A container (Documents, Desktop, Pictures, Movies, a cloud root) is looked into one level deeper, so the guess is "Teaching", not "Documents". Each guess carries its source: "documents · from 41 files in Documents/Teaching", "chats · from 586 Claude Code sessions in teaching-tools". Each row has Yes or Not quite (Not quite renames it), and one Looks right covers all. `POST /documents/import-laptop/map {id|"all", verdict, name?}` keeps the verdicts on the survey. Nothing is moved or labelled by it; ORGANISE-1's map still makes the real labels after reading.
+2. **AI tools on this computer** (`detect`): Claude Code, Codex, Cursor, the Claude app and the ChatGPT app, each with the size found and the size the brain will keep. Each is off, and one **Bring all** says what it does. The line "Stays on your box. Nothing goes to a vendor." sits on the card.
+   - Claude Code and Codex: their history groups (MEMBERS-11) are now proposal `ask`: off until switched on, never in "proposed".
+   - Kept size: an estimate before anything arrives (`HISTORY_TEXT_SHARE` 0.10 of the session bytes: typed text and visible replies only). **Not measured on real sessions**: the brief forbids reading hbar's own `~/.claude`, and the test sessions are synthetic.
+   - The Claude and ChatGPT apps: their chats live on the vendors' servers, so the card says they come by the export and links the chats card (`#mi-chats`). Only the folder's size is read.
+   - Cursor: see below.
+3. **How I work** (one row on the same card, off): the instructions the person wrote for their tools, offered as one profile proposal.
+4. **Large things**: "146 large or media files (14 GB) stay on your computer", and the storage offer when it applies.
+
+### How I work
+
+The walkers list an allowlist of exact names, never a walk of the tool folders (`HOW_I_WORK` in `brain_import.py`, rendered into agent.sh and agent.ps1): `~/.claude/CLAUDE.md`, `~/.claude/skills/<name>/SKILL.md`, `~/.codex/AGENTS.md`, `~/.cursor/rules/*.mdc` and `*.md`, as `How I work/<tool>/...`; plus a `CLAUDE.md` or `AGENTS.md` inside a project folder of the home walk. A name with settings, config, mcp, auth, credential, token, secret or key in it is never listed, nor is anything over 256 KB; links are not followed (a skills folder linked from elsewhere is not read). `settings.json`, `config.toml`, `mcp.json`, `.mcp.json`, `auth.json` and `.credentials.json` are never listed by any walker and refused by the brain (`how_kind`, 415).
+
+When chosen, the files go to `POST /documents/import-laptop/file`, which keeps them in `<runtime>/how_i_work.json` (mode 600), never in Knowledge. `GET /how-i-work` shows the block; `POST /how-i-work/apply {id}` writes it between `<!-- how-i-work:begin -->` and `<!-- how-i-work:end -->` in the persona (text outside untouched; a changed proposal is refused 409); `POST /how-i-work/drop` leaves it out. A skill comes as one line (its name and description), not its body.
+
+### Cursor: not verified
+
+Cursor's documentation says only that chats are stored "locally in a SQLite database" (`state.vscdb` under Cursor's User folder); the tables and keys are not documented by Cursor, and its forum shows the layout changing between versions and the file reaching tens of GB. So the card shows Cursor with its size and the label **not verified**, its switch off and disabled, and nothing of its database is read or offered. Its rules (`.cursor/rules`) are documented and come with How I work.
+
+### Size tiers and the index cards
+
+The survey now lists video, audio and pictures of any size and any file over 25 MB (`survey_verdict`). The brain plans them as kind `index` (`is_index`): they stay on the computer. On the yes, the run sends one card per file to `POST /documents/import-laptop/index` (survey token; only paths of this run's chosen index groups are kept): name, size, date, and the hash: sha256 of the whole file up to 25 MB, above that `fp1:` + sha256 of the first and last 64 KB and the size (a full hash of 100 GB of video would read all of it). The brain keeps `<runtime>/index_cards.json` (mode 600; `GET /index-cards`).
+
+The same run writes the courier's own list on the computer, `index.tsv` in the courier folder (Mac `~/Library/Application Support/BrainCourier`, Linux `~/.local/share/brain-courier`, mode 600): name, path, size, date. That is the one file the run now leaves behind. A press on a card (`POST /index-cards/fetch`) queues a `file` request; the courier sends it only when the name is on its own list with the same size and date, else it reports why. The file lands in `<in>/fetched/<date>/` and its hash is checked against the card. So the brain cannot ask for a file the person did not list. Windows: cards are made, but there is no courier there yet.
+
+A media group can still come as files ("files" in the plan body, `as_files`), e.g. a Music folder for the music tools.
+
+### The storage offer
+
+`storage_offer`: shown when the inventory is larger than half the brain's free disk, or when the person presses "Keep large things while my laptop is off" (`POST /documents/import-laptop/storage`). Words only: one Storage Box per member, reachable only by their brain, which becomes their archive. No purchase flow and no prices: the card says to ask the person who runs the brain.
+
+### Not verified
+
+- A real Mac: the time to the first effect with a full home folder, the macOS prompts, BSD find with the new depth limits, and `index.tsv` beside a running courier.
+- The kept size of real Claude Code and Codex history (the 0.10 share is an estimate).
+- agent.ps1: checked statically only (no PowerShell on the box), like before.
+- The Claude and ChatGPT app folder names on a real Mac (`~/Library/Application Support/Claude`, `~/Library/Application Support/com.openai.chat`) are taken from their usual install places, not read on a Mac here.
+- The first-run words in sk, de, el and rue: the new card falls back to English.
+
 ## Your map: the move-in ends on the person's own areas (ORGANISE-1, 2026-11-26)
 
 hbar, at the end of a member's move-in (243 chats, 1,660 documents in): "is there no ... auto step that organizes users old laptop + AI into one coherent organized mental structure (anne.world folder, like hbar.world)? and when do i show the intro stuff!" The move-in ended on a count. Now it ends on a map, and the intro comes after it.

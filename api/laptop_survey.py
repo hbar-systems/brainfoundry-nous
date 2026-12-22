@@ -23,6 +23,7 @@ import threading
 import time
 from pathlib import Path, PurePosixPath
 
+from api import first_run as fr
 from api import import_pace as pace
 from api import laptop_import as li
 
@@ -77,7 +78,7 @@ HISTORY_WHY = {"Codex history": "codex_history", "Claude Code history": "claude_
 
 def _area(parts):
     """The first folder of a path, with the cloud root kept in front ("Google Drive/Work")."""
-    if parts and parts[0] in li.HISTORY_LABELS:
+    if parts and (parts[0] in li.HISTORY_LABELS or parts[0] == fr.HOW_LABEL):
         return parts[0]
     if len(parts) > 2 and parts[0] in CLOUD_ROOTS:
         return f"{parts[0]}/{parts[1]}"
@@ -90,6 +91,18 @@ def _kind(ext):
     if ext in FILE_EXT:
         return "files"
     return ""
+
+
+def file_kind(rel: str, size: int) -> str:
+    """knowledge (read into Knowledge; the history sessions too), profile ("How I work"), index (stays on the
+    computer, a card on the brain) or files (kept as files, only when the person asks for it per group)."""
+    if li.history_source(rel):
+        return "knowledge"
+    if rel.split("/", 1)[0] == fr.HOW_LABEL or fr.how_kind(rel, size):
+        return "profile"
+    if fr.is_index(rel, size):
+        return "index"
+    return _kind(li.extension(rel)) or "knowledge"
 
 
 def validate(inv: dict) -> dict:
@@ -113,7 +126,16 @@ def validate(inv: dict) -> dict:
             if li.history_source(rel) and 0 < size <= li.MAX_FILE_BYTES:
                 out.append((rel, size, int(mtime)))
             continue
-        if not _kind(ext) or size <= 0 or size > li.max_file_bytes(ext):
+        if rel.split("/", 1)[0] == fr.HOW_LABEL:  # FIRST-RUN-2: the instructions allowlist only
+            if fr.how_kind(rel, size):
+                out.append((rel, size, int(mtime)))
+            continue
+        if size <= 0:
+            continue
+        if fr.is_index(rel, size):  # FIRST-RUN-2: media and anything over 25 MB: an index card, never sent
+            out.append((rel, size, int(mtime)))
+            continue
+        if not _kind(ext) or size > li.max_file_bytes(ext):
             continue  # the helper should not have listed it; it is simply not offered
         out.append((rel, size, int(mtime)))
     skipped = {}
@@ -121,7 +143,7 @@ def validate(inv: dict) -> dict:
         if isinstance(k, str) and isinstance(v, int) and len(k) <= 200:
             skipped[k[:200]] = v
     roots = [x for x in (inv.get("roots") or []) if isinstance(x, str)][:40]
-    return {"files": out, "skipped": skipped, "roots": roots,
+    return {"files": out, "skipped": skipped, "roots": roots, "found": fr.clean_found(inv.get("found")),
             "helper": str(inv.get("version") or "")[:20], "os": str(inv.get("os") or "")[:20]}
 
 
@@ -143,7 +165,7 @@ def plan(inv: dict, now: float | None = None) -> list:
     count = {}
     for rel, _s, _m in files:
         parts = PurePosixPath(rel).parts
-        if _kind(li.extension(rel)) == "knowledge" and not li.history_source(rel):
+        if file_kind(rel, _s) == "knowledge" and not li.history_source(rel):
             a = _area(parts)
             count[a] = count.get(a, 0) + 1
     split_at = {a for a, n in count.items() if n > SPLIT_FILES}
@@ -151,8 +173,8 @@ def plan(inv: dict, now: float | None = None) -> list:
     for rel, size, mtime in files:
         parts = PurePosixPath(rel).parts
         ext = li.extension(rel)
-        kind = "knowledge" if li.history_source(rel) else _kind(ext)
-        key = _group_key(parts, kind, split_at if kind == "knowledge" else set())
+        kind = file_kind(rel, size)
+        key = (fr.HOW_LABEL, kind) if kind == "profile" else _group_key(parts, kind, split_at if kind == "knowledge" else set())
         g = groups.get(key)
         if g is None:
             g = groups[key] = {"folder": key[0], "kind": kind, "files": 0, "bytes": 0, "types": {},
@@ -169,9 +191,19 @@ def plan(inv: dict, now: float | None = None) -> list:
     for (folder, kind), g in groups.items():
         top = folder.split("/")[0].lower()
         audio = sum(n for e, n in g["types"].items() if e in li.AUDIO_EXT)
+        video = sum(n for e, n in g["types"].items() if e in fr.VIDEO_EXT)
+        pics = sum(n for e, n in g["types"].items() if e in li.IMAGE_EXT)
         proposal, why = kind, "documents" if kind == "knowledge" else ("music" if audio * 2 >= g["files"] else "pictures")
-        if folder in HISTORY_WHY:
+        if kind == "profile":
+            proposal, why = "ask", "how_i_work"       # FIRST-RUN-2: only on the person's yes
+        elif kind == "index":
+            why = ("music" if audio * 2 >= g["files"] else "video" if video * 2 >= g["files"]
+                   else "pictures" if pics * 2 >= g["files"] else "large")
+            if why == "pictures" and top in ("downloads", "desktop"):
+                proposal, why = "leave", "screenshots"
+        elif folder in HISTORY_WHY:
             why = HISTORY_WHY[folder]
+            proposal = "ask"                           # FIRST-RUN-2: the detect card, each off by default
         elif kind == "knowledge":
             if g["code"] * 10 >= g["files"] * 8 and g["files"] > CODE_LEAVE_FILES:
                 proposal, why = "leave", "code"
@@ -199,15 +231,36 @@ def plan(inv: dict, now: float | None = None) -> list:
         seen[g["id"]] = n + 1
         if n:
             g["id"] = f"{g['id']}-{n + 1}"
-    order = {"knowledge": 0, "files": 1, "leave": 2}
+    order = {"knowledge": 0, "files": 1, "index": 2, "ask": 3, "leave": 4}
     out.sort(key=lambda g: (order[g["proposal"]], -g["files"], g["folder"]))
     return out
 
 
-def totals(groups: list, ids) -> dict:
-    ids = set(ids)
+def as_files_bytes(g: dict) -> tuple:
+    """(files, bytes) of an index group that can come as files (media under the per-file caps)."""
+    meta = g.get("meta") or {}
+    ok = [p for p in g["paths"] if li.extension(p) in (li.AUDIO_EXT | li.IMAGE_EXT)
+          and 0 < (meta.get(p) or [0])[0] <= li.max_file_bytes(li.extension(p))]
+    return len(ok), sum((meta.get(p) or [0])[0] for p in ok)
+
+
+def totals(groups: list, ids, as_files=()) -> dict:
+    """files and bytes that travel; index cards (FIRST-RUN-2) travel as names only: counted apart."""
+    ids, as_files = set(ids), set(as_files or ())
     pick = [g for g in groups if g["id"] in ids]
-    return {"groups": len(pick), "files": sum(g["files"] for g in pick), "bytes": sum(g["bytes"] for g in pick)}
+    files = bytes_ = idx_files = idx_bytes = 0
+    for g in pick:
+        if g["kind"] != "index":
+            files += g["files"]
+            bytes_ += g["bytes"]
+        elif g["id"] in as_files:
+            f, b = as_files_bytes(g)
+            files += f
+            bytes_ += b
+        else:
+            idx_files += g["files"]
+            idx_bytes += g["bytes"]
+    return {"groups": len(pick), "files": files, "bytes": bytes_, "index_files": idx_files, "index_bytes": idx_bytes}
 
 
 def public(groups: list) -> list:
@@ -244,7 +297,8 @@ class SurveyStore:
         now = now or time.time()
         groups = plan(inv, now)
         data = {"at": int(now), "groups": groups, "skipped": inv["skipped"], "roots": inv["roots"],
-                "os": inv.get("os", ""), "chosen": None, "chosen_at": None}
+                "os": inv.get("os", ""), "chosen": None, "chosen_at": None, "found": inv.get("found") or {},
+                "map": fr.first_map(groups), "map_verdicts": {}}
         with self._lock:
             self._write(self._file(token_hash), data)
             self._prune(now)
@@ -256,7 +310,7 @@ class SurveyStore:
         except (FileNotFoundError, ValueError):
             return None
 
-    def choose(self, token_hash: str, ids, caps: dict, named=(), big_now: bool = False) -> dict:
+    def choose(self, token_hash: str, ids, caps: dict, named=(), big_now: bool = False, as_files=()) -> dict:
         """The owner's yes: these group ids (or 'proposed' for every group not proposed to leave).
         Refused (ValueError) when the choice is over the run's caps; the message says the numbers.
         IMPORT-PACE-1: the first pass is made here (api/import_pace.py first_pass): the files read first,
@@ -267,22 +321,25 @@ class SurveyStore:
             if data is None:
                 raise LookupError("no survey for this run yet")
             if ids == "proposed":
-                ids = [g["id"] for g in data["groups"] if g["proposal"] != "leave"]
+                ids = [g["id"] for g in data["groups"] if g["proposal"] not in ("leave", "ask")]
             known = {g["id"] for g in data["groups"]}
             ids = [i for i in ids if isinstance(i, str) and i in known]
-            t = totals(data["groups"], ids)
+            idx_ids = {g["id"] for g in data["groups"] if g["kind"] == "index"}
+            as_files = [i for i in (as_files or ()) if isinstance(i, str) and i in idx_ids and i in ids]
+            t = totals(data["groups"], ids, as_files)
             left_files = caps["max_files"] - caps["files"]
             left_bytes = caps["max_bytes"] - caps["bytes"]
             if t["files"] > left_files or t["bytes"] > left_bytes:
                 raise ValueError(f"over this run's caps: {t['files']} files, {t['bytes']} bytes chosen; "
                                  f"{left_files} files, {left_bytes} bytes left")
             data["chosen"] = ids
+            data["as_files"] = as_files
             data["chosen_at"] = int(time.time())
             rows = []
             for g in data["groups"]:
-                if g["id"] in set(ids):
+                if g["id"] in set(ids) and g["kind"] != "index":
                     meta = g.get("meta") or {}
-                    rows += [(p, *(meta.get(p) or [0, 0]), g["kind"]) for p in g["paths"]]
+                    rows += [(p, *(meta.get(p) or [0, 0]), "knowledge" if g["kind"] == "profile" else g["kind"]) for p in g["paths"]]
             first, order, est = pace.first_pass(rows, named=named, big_now=big_now)
             data["first"] = sorted(first)
             data["order"] = order
@@ -296,16 +353,36 @@ class SurveyStore:
         if not data or data.get("chosen") is None:
             return None
         ids = set(data["chosen"])
+        as_files = set(data.get("as_files") or ())
         kind = {}
         for g in data["groups"]:
             if g["id"] in ids:
+                meta = g.get("meta") or {}
                 for p in g["paths"]:
-                    kind[p] = g["kind"]
+                    k = g["kind"]
+                    if k == "index" and g["id"] in as_files and li.extension(p) in (li.AUDIO_EXT | li.IMAGE_EXT) \
+                            and 0 < (meta.get(p) or [0])[0] <= li.max_file_bytes(li.extension(p)):
+                        k = "files"
+                    kind[p] = k
         # the first pass first (IMPORT-PACE-1), then what is kept as files, then the rest, smallest first
         order = [p for p in (data.get("order") or []) if p in kind]
         seen = set(order)
         order += sorted(p for p in kind if p not in seen)
-        return {**totals(data["groups"], ids), "paths": [[p, kind[p]] for p in order]}
+        return {**totals(data["groups"], ids, as_files), "paths": [[p, kind[p]] for p in order]}
+
+    def index_paths(self, token_hash: str) -> set:
+        """The chosen paths that stay on the computer as index cards (FIRST-RUN-2)."""
+        t = self.take(token_hash)
+        return {p for p, k in (t or {}).get("paths", []) if k == "index"}
+
+    def note(self, token_hash: str, key: str, value) -> None:
+        """A small fact on the survey (the first map's verdicts, the storage ask)."""
+        with self._lock:
+            data = self.get(token_hash)
+            if data is None:
+                raise LookupError("no survey for this run yet")
+            data[key] = value
+            self._write(self._file(token_hash), data)
 
     def refused(self, token_hash: str, rows: list) -> dict:
         """The files this run's helper could not bring, by reason ({path, reason, code}); for the home's

@@ -7,7 +7,9 @@
 // Each step can be skipped; the state is the bridge's (GET/POST /cc/first-run), so another browser does not
 // start over. Pure logic and words here; the steps are ui/components/FirstRun.js.
 
-const ORDER = ['seat', 'ways', 'movein', 'home']
+// FIRST-RUN-2 (2026-12-22): moving in comes first. The first real effect (the map of the person's own
+// areas) needs no seat, and it lands two presses and one paste after the start: before any explaining.
+const ORDER = ['movein', 'seat', 'ways', 'home']
 
 // The step to show, or null when the order is over. A signed-in seat counts as done.
 function currentStep(st, loggedIn) {
@@ -43,7 +45,7 @@ const EN = {
   seatSub: 'Your brain thinks with the Claude subscription you already have. Sign in once: three steps below, about two minutes. Your password stays with Claude.',
   // MEMBERS-13 walk 2026-11-23: a member brain has no local model, so the old line ("runs on a small free model") was false there.
   // MEMBERS-14: a start pressed before the sign-in now waits and runs by itself after it.
-  seatLocal: 'Sign in first. A start you press before that waits here and runs by itself once you are signed in. Moving in (step 3) works already.',
+  seatLocal: 'Sign in first. A start you press before that waits here and runs by itself once you are signed in.',
   seatDone: 'Signed in.',
   waysTitle: 'How do you want to work here?',
   waysSub: 'Press to pick. What you leave out only leaves the home; you can change it any time in Settings.',
@@ -64,7 +66,7 @@ const RU = {
   skip: 'Пропустить', next: 'Дальше',
   seatTitle: 'Войдите через Claude',
   seatSub: 'Мозг думает по подписке Claude, которая у вас уже есть. Войдите один раз: три шага ниже, около двух минут. Пароль остаётся у Claude.',
-  seatLocal: 'Сначала войдите. Кнопка, нажатая до входа, подождёт здесь и сама запустится после входа. Переезд (шаг 3) работает уже сейчас.',
+  seatLocal: 'Сначала войдите. Кнопка, нажатая до входа, подождёт здесь и сама запустится после входа.',
   seatDone: 'Вход выполнен.',
   waysTitle: 'Как вы хотите здесь работать?',
   waysSub: 'Нажмите, чтобы выбрать. То, что не выбрано, просто не показывается на главной; изменить можно в любой момент в Настройках.',
@@ -97,7 +99,7 @@ const SK = {
   skip: 'Teraz preskočiť', next: 'Ďalej',
   seatTitle: 'Prihlás sa cez Claude',
   seatSub: 'Tvoj mozog myslí s predplatným Claude, ktoré už máš. Prihlás sa raz: tri kroky nižšie, asi dve minúty. Heslo zostáva u Claude.',
-  seatLocal: 'Najprv sa prihlás. Štart, ktorý stlačíš skôr, tu počká a spustí sa sám po prihlásení. Sťahovanie (krok 3) funguje už teraz.',
+  seatLocal: 'Najprv sa prihlás. Štart, ktorý stlačíš skôr, tu počká a spustí sa sám po prihlásení.',
   seatDone: 'Prihlásené.',
   waysTitle: 'Ako tu chceš pracovať?',
   waysSub: 'Stlač a vyber. Čo vynecháš, len zmizne z domova; zmeniť to môžeš kedykoľvek v Nastaveniach.',
@@ -127,7 +129,7 @@ const DE = {
   skip: 'Jetzt überspringen', next: 'Weiter',
   seatTitle: 'Mit Claude anmelden',
   seatSub: 'Dein Brain denkt mit dem Claude-Abo, das du schon hast. Melde dich einmal an: drei Schritte unten, etwa zwei Minuten. Dein Passwort bleibt bei Claude.',
-  seatLocal: 'Zuerst anmelden. Ein Start, den du vorher drückst, wartet hier und läuft nach der Anmeldung von selbst. Einziehen (Schritt 3) geht schon jetzt.',
+  seatLocal: 'Zuerst anmelden. Ein Start, den du vorher drückst, wartet hier und läuft nach der Anmeldung von selbst.',
   seatDone: 'Angemeldet.',
   waysTitle: 'Wie willst du hier arbeiten?',
   waysSub: 'Drück, um zu wählen. Was du weglässt, verschwindet nur vom Zuhause; ändern kannst du es jederzeit in den Einstellungen.',
@@ -157,7 +159,7 @@ const EL = {
   skip: 'Παράλειψη για τώρα', next: 'Επόμενο',
   seatTitle: 'Σύνδεση με το Claude',
   seatSub: 'Το μυαλό σου σκέφτεται με τη συνδρομή Claude που ήδη έχεις. Συνδέσου μία φορά: τρία βήματα παρακάτω, περίπου δύο λεπτά. Ο κωδικός σου μένει στο Claude.',
-  seatLocal: 'Πρώτα σύνδεση. Ό,τι πατήσεις πριν περιμένει εδώ και ξεκινά μόνο του μόλις συνδεθείς. Η μετακόμιση (βήμα 3) δουλεύει ήδη.',
+  seatLocal: 'Πρώτα σύνδεση. Ό,τι πατήσεις πριν περιμένει εδώ και ξεκινά μόνο του μόλις συνδεθείς.',
   seatDone: 'Συνδέθηκες.',
   waysTitle: 'Πώς θέλεις να δουλεύεις εδώ;',
   waysSub: 'Πάτα για να διαλέξεις. Ό,τι αφήσεις έξω απλώς φεύγει από το σπίτι· το αλλάζεις όποτε θες στις Ρυθμίσεις.',
@@ -188,7 +190,7 @@ const RUE = {
   skip: 'Теперь перескочіти', next: 'Далше',
   seatTitle: 'Приголось ся через Claude',
   seatSub: 'Твій мозок думать з предплатным Claude, котре уж маєш. Приголось ся раз: три кроки долу, коло двох мінут. Гесло остане у Claude.',
-  seatLocal: 'Найперше ся приголось. Старт, котрый стиснеш скорше, ту почекать і пустить ся сам по приголошіню. Переселїня (крок 3) уж робить.',
+  seatLocal: 'Найперше ся приголось. Старт, котрый стиснеш скорше, ту почекать і пустить ся сам по приголошіню.',
   seatDone: 'Приголошена.',
   waysTitle: 'Як хочеш ту робити?',
   waysSub: 'Стисни і выбер. Што лишыш, лем щезне з дому; змінити можеш коли хочеш в Наставлїнях.',

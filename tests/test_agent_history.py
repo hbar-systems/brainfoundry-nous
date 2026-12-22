@@ -216,8 +216,10 @@ def test_python_survey_offers_session_files_only(tmp_path):
     _agent_home(tmp_path)
     rows, skipped, _places, roots = h.survey(tmp_path, system="linux")
     names = sorted(n for n, _s, _m in rows)
-    assert names == sorted([CODEX_NAME, CLAUDE_NAME])
-    assert roots == ["Codex history", "Claude Code history"]
+    # FIRST-RUN-2: ~/.claude/CLAUDE.md comes as "How I work" (the instructions allowlist), nothing else there
+    assert names == sorted([CODEX_NAME, CLAUDE_NAME, "How I work/Claude Code/CLAUDE.md"])
+    assert roots == ["Codex history", "Claude Code history", "How I work"]
+    assert not any(w in n for n in names for w in ("settings", "credentials", "auth", "config"))
     assert skipped["Codex history/2026: not a chat"] == 1
     assert skipped["Claude Code history/-Users-sam-code-site: not a chat"] == 2      # subagent file, memory folder
     assert skipped["Claude Code history/-Users-sam-code-site: secret"] == 1           # token-dump.jsonl
@@ -243,7 +245,8 @@ def test_plan_groups_each_history_whole_into_knowledge():
     assert len(inv["files"]) == 19 * 30 + 1            # a .jsonl elsewhere, a .txt under the label: not offered
     g = {x["folder"]: x for x in ls.plan(inv, NOW)}
     assert set(g) == {"Codex history", "Claude Code history"}   # never split, even over 400 files
-    assert g["Codex history"]["kind"] == g["Codex history"]["proposal"] == "knowledge"
+    # FIRST-RUN-2: knowledge when chosen, but off until the person's yes on the detect card ("ask")
+    assert g["Codex history"]["kind"] == "knowledge" and g["Codex history"]["proposal"] == "ask"
     assert g["Codex history"]["why"] == "codex_history" and g["Claude Code history"]["why"] == "claude_code_history"
 
 
