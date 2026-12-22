@@ -8532,6 +8532,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, cc_steward.console_state({"lang": LAYOUT.lang(), "current": LAYOUT.get()}, {"auth": _auth_status(), "codex": _codex_status()},
                                                      len(_persona() or ""), _setup_turns()))
             return
+        if route == "/dot":   # the companion thread (FIRST-RUN-2, DOT block)
+            _dot_get(self, route)
+            return
         if route == "/judge/shadow":
             # EFFICIENCY-2: the shadow scores beside what was decided; the operator, or a job with the ask key,
             # nothing else (no tokenless local read). Its own door, so the guard below stays as it was.
@@ -9007,6 +9010,9 @@ class Handler(BaseHTTPRequestHandler):
             body = self._json(limit=8000)
             self._send(*cc_steward.ask(body if isinstance(body, dict) else {}, _turn, lambda: LAST_SOURCES,
                                        lambda a: SETUP_API("POST", "/setup/log/append", {"action": a})))
+            return
+        if route.startswith("/dot/"):   # the companion thread (FIRST-RUN-2, DOT block)
+            _dot_post(self, route)
             return
         if route not in ("/ask", "/jobs/start", "/spend/append", "/tasks/add", "/tasks/done", "/ask-peer", "/radio/link", "/orfeo/post", "/notify", "/send-file", "/spoke", "/knowledge/recall", "/knowledge/docs", "/music/generate", "/music/balance", "/music/fetch", "/music/courier", "/music/courier-status") and not self._operator_ok():
             self._send(403, {"error": "operator token missing: this door opens only through the console"})
@@ -9939,6 +9945,239 @@ def _refresh_cc_job() -> None:
             print(f"cc-job at {dst}: not refreshed: {e}", flush=True)
 
 
+# ======================================================================================================== DOT
+# The companion thread (FIRST-RUN-2 item 6, "our Dot", 2026-12-22; docs/DOT.md). One named standing thread, pinned
+# on the home, that writes first: at most three findings a day (a real fault in the person's own work, the fix ready
+# to paste), each one press from a task or a proposal; the same message on Telegram; silence when nothing is real.
+# Findings come from this brain's programs (POST /cc/dot/finding, the /notify caller rule) and from the daily link
+# check of the person's own documents. Pure parts: scripts/cc/cc_dot.py. Off: CC_DOT=0; the link check: CC_DOT_LINKS=0.
+import cc_dot  # noqa: E402
+
+DOT_ON = os.environ.get("CC_DOT", "1").strip() != "0"
+DOT_LINKS_ON = os.environ.get("CC_DOT_LINKS", "1").strip() != "0"
+try:
+    DOT_HOUR = max(0, min(23, int(os.environ.get("CC_DOT_HOUR", "9"))))   # local hour from which the day's message may go
+except ValueError:
+    DOT_HOUR = 9
+DOT = cc_dot.DotStore(STATE_DIR / "dot.json")
+DOT_CHECK = cc_dot.http_status          # the anonymous reader's status of one URL (tests put a stand-in here)
+DOT_QUERIES = ("https:// link address", "code and data available at github repository", "see http www website")
+
+
+def _dot_lang() -> str:
+    try:
+        return "ru" if str(LAYOUT.lang() or "").lower().startswith("ru") else "en"
+    except Exception:  # noqa: BLE001
+        return "en"
+
+
+def _dot_brain_name() -> str:
+    """The brain's own name: its identity's display name, else BRAIN_NAME, else BRAIN_ID, else Dot."""
+    try:
+        ident = _brain_api("GET", "/identity") or {}
+        n = str(ident.get("display_name") or "").strip() if isinstance(ident, dict) else ""
+        if n and not n.startswith("${"):
+            return n
+    except Exception:  # noqa: BLE001
+        pass
+    return (os.environ.get("BRAIN_NAME") or os.environ.get("BRAIN_ID") or cc_dot.DEFAULT_NAME).strip() or cc_dot.DEFAULT_NAME
+
+
+def _dot_name() -> str:
+    if not DOT.load().get("name"):
+        DOT.set_name_once(_dot_brain_name())
+    return DOT.name()
+
+
+def _dot_thread(create: bool = True) -> str | None:
+    """The standing thread (a brain chat session, pinned in the thread list); made on first need."""
+    tid = DOT.thread()
+    items = _threads_load()
+    if tid and any(x.get("brain") == tid for x in items):
+        return tid
+    if not create:
+        return None
+    name = _dot_name()
+    created = _brain_api("POST", "/sessions", {"model_name": "cc", "title": name})
+    if not isinstance(created, dict) or not created.get("session_id"):
+        return None
+    tid = created["session_id"]
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    items = _threads_load()
+    items.append({"claude": None, "brain": tid, "title": name, "started": now, "last": now, "via": "dot", "pinned": True, "dot": True})
+    _threads_save(items)
+    DOT.set_thread(tid)
+    return tid
+
+
+def _dot_chunks() -> list:
+    """Chunks of the person's own documents that carry addresses (search, local-only chunks never asked for)."""
+    out, seen = [], set()
+    for q in DOT_QUERIES:
+        d = _brain_api("POST", "/documents/search", {"query": q, "limit": 40})
+        for c in (d or {}).get("results") or [] if isinstance(d, dict) else []:
+            k = (c.get("document_name"), (c.get("content") or "")[:80])
+            if k not in seen:
+                seen.add(k)
+                out.append(c)
+    return out
+
+
+def _dot_phone(found: list, tid: str, lang: str) -> bool:
+    """The day's message on Telegram: the text with its fixes, the thread's link, one "Task:" press per finding (a
+    press goes on in the Dot thread, TG-CHOICES-1's reply path). Inside /notify's 10 an hour."""
+    if TG is None or TG.owner() is None:
+        return False
+    w = cc_dot.words(lang)
+    text = cc_dot.phone_text(found, lang, cc_phone.thread_link(_console_host(), tid))
+    name = DOT.name()
+    items = [{"label": w["phone_task"] + f["title"], "mode": "reply",
+              "send": f"Add this as a task with cc-job task add, exactly this text, nothing else: {cc_dot.task_text(f, name, lang)}"}
+             for f in found]
+    try:
+        code, _ = _notify(text, _phone_buttons(TG.owner(), items, tid) if PHONE_ON else None, lines=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"dot: phone line not sent: {type(e).__name__}", flush=True)
+        return False
+    return code == 200
+
+
+def _dot_pass(now: float | None = None, force: bool = False) -> list:
+    """One pass: the link check (once a day), then today's message when something real waits. Returns what was said."""
+    if not DOT_ON:
+        return []
+    now = now or time.time()
+    lt = time.localtime(now)
+    day = time.strftime("%Y-%m-%d", lt)
+    if not force and lt.tm_hour < DOT_HOUR:
+        return []
+    lang = _dot_lang()
+    if DOT_LINKS_ON and BRAIN_API_KEY and DOT.links_day() != day:
+        DOT.set_links_day(day)
+        try:
+            for f in cc_dot.link_findings(_dot_chunks(), DOT_CHECK, day, lang):
+                DOT.add(f, now)
+        except Exception as e:  # noqa: BLE001
+            print(f"dot: link check stopped: {type(e).__name__}", flush=True)
+    due = DOT.due(day)
+    if not due:
+        return []                                       # nothing real: nothing said, nothing sent
+    tid = _dot_thread()
+    if not tid:
+        return []
+    text = cc_dot.message(due, lang)
+    if _brain_api("POST", f"/sessions/{tid}/messages", {"role": "assistant", "content": text}) is None:
+        return []                                       # the brain did not take it: tried again next pass
+    DOT.mark_said([f["id"] for f in due], day, now)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    items = _threads_load()
+    for th in items:
+        if th.get("brain") == tid:
+            th["last"] = stamp
+            th["archived"] = False
+    _threads_save(items)
+    _dot_phone(due, tid, lang)
+    print(f"dot: said {len(due)} finding(s) in {tid[:8]}", flush=True)
+    return due
+
+
+def _dot_loop() -> None:
+    while True:
+        try:
+            _dot_pass()
+        except Exception as e:  # noqa: BLE001
+            print(f"dot: pass failed: {type(e).__name__}", flush=True)
+        time.sleep(600)
+
+
+def _dot_view() -> dict:
+    day = time.strftime("%Y-%m-%d", time.localtime())
+    _dot_name()
+    v = DOT.view(day)
+    v["thread"] = _dot_thread(create=False)
+    v["on"] = DOT_ON
+    v["lang"] = _dot_lang()
+    return v
+
+
+def _dot_act(body: dict) -> tuple[int, dict]:
+    """POST /cc/dot/act {id, as: task|proposal}: a task on the brain's list, or a turn in the Dot thread that asks the
+    reasoner for a proposal (its card is the usual Allow / Refuse; nothing changes before that yes)."""
+    f = DOT.get(str((body or {}).get("id") or ""))
+    if not f:
+        return 404, {"ok": False, "error": "no such finding"}
+    how = str((body or {}).get("as") or "")
+    lang = _dot_lang()
+    if how == "task":
+        d = _brain_api("POST", "/tasks", {"text": cc_dot.task_text(f, DOT.name(), lang), "due": None,
+                                          "source": DOT.name(), "thread": DOT.thread()})
+        if not isinstance(d, dict) or not d.get("ok"):
+            return 502, {"ok": False, "error": "the brain did not take the task"}
+        DOT.mark(f["id"], "task")
+        return 200, {"ok": True, "task": d.get("task")}
+    if how == "proposal":
+        tid = _dot_thread()
+        if not tid:
+            return 502, {"ok": False, "error": "the companion thread did not open"}
+        if _run_for_thread(tid):
+            return 409, {"ok": False, "busy": True, "error": "the companion is answering now; press again when it is done"}
+        ask = cc_dot.proposal_ask(f, lang)
+        threading.Thread(target=lambda: _turn(ask, thread=tid, new=False, source="dot"), daemon=True).start()
+        DOT.mark(f["id"], "proposal")
+        return 202, {"ok": True, "thread": tid}
+    return 400, {"ok": False, "error": "as must be task or proposal"}
+
+
+def _dot_rename(body: dict) -> tuple[int, dict]:
+    n = DOT.rename((body or {}).get("name"))
+    if not n:
+        return 400, {"ok": False, "error": "a name of 1 to 40 letters"}
+    tid = DOT.thread()
+    if tid:
+        items = _threads_load()
+        for th in items:
+            if th.get("brain") == tid:
+                th["title"] = n
+        _threads_save(items)
+    return 200, {"ok": True, "name": n}
+
+
+def _dot_get(h, route: str) -> None:
+    if not h._operator_ok():
+        h._send(403, {"error": "operator token missing: this door opens only through the console"})
+        return
+    h._send(200, _dot_view())
+
+
+def _dot_post(h, route: str) -> None:
+    if route == "/dot/finding":
+        # the /notify rule: the console, the ask token, or this brain's own programs on this box
+        if not (h._direct_local() or h._operator_ok() or _hmac.compare_digest(h.headers.get("X-CC-Ask", ""), ASK_TOKEN)):
+            h._send(403, {"ok": False, "error": "only programs on this server may add a finding"})
+            return
+        f = cc_dot.clean_finding(h._json(limit=16000))
+        if isinstance(f, str):
+            h._send(400, {"ok": False, "error": f})
+            return
+        h._send(*DOT.add(f))
+        return
+    if not h._operator_ok():
+        h._send(403, {"error": "operator token missing: this door opens only through the console"})
+        return
+    body = h._json(limit=8000)
+    body = body if isinstance(body, dict) else {}
+    if route == "/dot/name":
+        h._send(*_dot_rename(body))
+    elif route == "/dot/act":
+        h._send(*_dot_act(body))
+    elif route == "/dot/run":
+        said = _dot_pass(force=True)
+        h._send(200, {"ok": True, "said": len(said)})
+    else:
+        h._send(404, {"error": "no such dot route"})
+# ==================================================================================================== DOT end
+
+
 def main() -> None:
     if not Path(REASONER).exists():
         print(f"reasoner binary not found at {REASONER}", file=sys.stderr)
@@ -9970,6 +10209,8 @@ def main() -> None:
         threading.Thread(target=_tick_loop, daemon=True).start()
     if AGENTS_ON:
         threading.Thread(target=_agents_loop, daemon=True).start()
+    if DOT_ON:
+        threading.Thread(target=_dot_loop, daemon=True).start()   # the companion's daily pass (FIRST-RUN-2)
     if CODEX_WRITE:
         threading.Thread(target=_codex_gate_refresh, daemon=True).start()
     if LOCAL_WRITE:

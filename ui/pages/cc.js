@@ -14,6 +14,7 @@ import { wantsThreads } from '../lib/home'
 import { uploadFiles, fmtMB } from '../lib/bigUpload'
 import { isQuiet, parseAsks, asksUrl, startOpens } from '../lib/quietHome'
 import MoveInCards from '../components/MoveInCards'
+import DotThread from '../components/DotThread'   // the companion thread, pinned first on the home (FIRST-RUN-2)
 import MapCard from '../components/MapCard'
 import ListeningCard from '../components/ListeningCard'
 import FirstSignIn from '../components/FirstRun'
@@ -4373,6 +4374,7 @@ function CC() {
               </div>
             </div>
           ))}
+          {turns.length === 0 && loggedIn && quietHome && !paneMode && !firstStep && <DotThread lang={lang} onOpen={b => switchThread(threads.find(t => t.brain === b) || { brain: b })} />}
           {turns.length === 0 && loggedIn && pending.length === 0 && quietHome && !paneMode && !firstStep && (
             <MapCard lang={lang} />
           )}
