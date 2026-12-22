@@ -1,0 +1,18 @@
+{
+  "_what": "The open models this brain offers in the model list (MODELS-1). Copy to <world>/ops/cc/open-models.json or ~/.cc-bridge/open-models.json on the box, or name a path in CC_OPEN_MODELS. Only Apache-2.0 and MIT models are shown. Put your own measured price per hour in usd_per_hour; the template carries none.",
+  "idle_minutes": 20,
+  "models": [
+    {
+      "id": "gpt-oss-120b",
+      "label": "gpt-oss 120B",
+      "licence": "Apache-2.0",
+      "line": "large open model, strong at code and tools",
+      "profile": "seat",
+      "gpu": "1x H100 80GB",
+      "usd_per_hour": null,
+      "price_from": "",
+      "start_minutes": 15,
+      "cap_minutes": 240
+    }
+  ]
+}

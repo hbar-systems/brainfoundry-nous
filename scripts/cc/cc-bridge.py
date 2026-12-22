@@ -32,6 +32,10 @@ Endpoints (JSON):
   POST /cc/seat/private   {"on": true|false} -> {"ok","local"}: the person chooses the private brain (SEAT-3)
   GET  /cc/seats[?thread=] the switchboard (SEAT-SWITCH-1): every seat and its models, usable or with the one step that enables it; the thread's hold
   POST /cc/seats/match    {"q", "seat"?} -> {"pick": {seat, model, label, usable, ...}} or {"pick": null, "nearest", "line"} (/model <q>)
+  GET  /cc/open           {"open": [{id,label,licence,gpu,usd_per_hour,served,...}], "sitting"} (MODELS-1, the box's open models)
+  POST /cc/open/card      {"id"} -> the conditions: what starts, price per hour, how it stops, where the data stays, can_start
+  POST /cc/open/start     {"id", "yes": true, "thread"?} -> gpu.sh up <profile> as the hands (the Da press; nothing starts without it)
+  POST /cc/open/stop      {} -> gpu.sh down; the Local seat goes back to what it was
   POST /cc/seats/hold     {"thread", "seat", "model"} -> {"ok","thread"}: the thread answers on that seat and model from its next turn
   GET  /cc/codex/status   {"installed","signedIn","method","mode","label"}  (?fresh=1 skips the 20 s cache)
   POST /cc/new            fresh thread
@@ -617,6 +621,7 @@ import cc_tailnet_door  # noqa: E402   the read-only tailnet page door (TAILNET-
 import cc_codex_gate  # noqa: E402   the Codex seat's gated write mode (2026-11-03, CC_CODEX_WRITE=1)
 import cc_local  # noqa: E402   the Local seat (2026-10-25): Codex's machinery, a self-hosted model
 import cc_seats  # noqa: E402   the switchboard (SEAT-SWITCH-1): seats, models, /model matching, the per-thread hold
+import cc_open  # noqa: E402    MODELS-1: open models on a GPU (the card, the sitting), the plain refusal line
 import cc_private  # noqa: E402   the private seat's lean engine (SEAT-3, 2026-11-23): Ollama direct, three read-only tools
 import cc_general  # noqa: E402   the general seat (SEATS-2): any Chat Completions address from Settings, docs/seats.md
 import cc_commands  # noqa: E402   the "/" list per seat, the seat's own commands, effort and plan per thread (SEATS-2)
@@ -4960,6 +4965,418 @@ def _refused_note(seat: str, model: str, reply: str, is_error: bool) -> str | No
 ENDPOINTS_FILE = STATE_DIR / cc_general.FILE    # mode 0600, keys included; never in the repo, never sent to the page
 
 
+# ---- MODELS-1 (2026-12-22): a refused model is cleared; open models start on a GPU behind a card ----
+def _model_refused_clear(seat: str, tmodel: str) -> None:
+    """The broken choice goes back to the default so the next message works: the turn's own model is not held (the
+    caller drops it); a brain-wide default that names the refused model (CC_MODEL, CC_NEW_MODEL) is unset too."""
+    name = tmodel or (_model_current() if seat == "claude" else "")
+    if seat != "claude" or not name:
+        return
+    for k in ("CC_MODEL", "CC_NEW_MODEL"):
+        if os.environ.get(k, "").strip() == name:
+            try:
+                _env_file_unset(k)
+            except OSError:
+                pass
+            os.environ.pop(k, None)
+            print(f"models: {k} cleared after the CLI refused it", flush=True)
+    SEATS_CACHE["cat"] = None
+
+
+OPEN_FILE = STATE_DIR / "open-sitting.json"    # the open model this bridge started: {id, profile, state, started, last, ...}
+OPEN_LOG = STATE_DIR / "open-sitting.log"      # gpu.sh up's own lines for the sitting (no key: gpu.sh never prints it)
+OPEN: dict = {"proc": None, "watch": None, "env_before": None, "lock": threading.Lock(), "dropped_said": False}
+OPEN_ENV_KEYS = ("CC_LOCAL_BASE_URL", "CC_LOCAL_MODEL", "CC_LOCAL_ENGINE", "CC_LOCAL_API_KEY")
+OPEN_POLL_S = 20.0
+
+
+def _open_conf() -> dict:
+    conf = cc_open.load(cc_open.config_path(os.environ, STATE_DIR))
+    if conf["dropped"] and not OPEN["dropped_said"]:
+        OPEN["dropped_said"] = True
+        for mid, why in conf["dropped"]:
+            print(f"open models: {mid} left out ({why})", flush=True)
+    return conf
+
+
+def _open_sitting() -> dict:
+    try:
+        d = json.loads(OPEN_FILE.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _open_save(d: dict) -> None:
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = OPEN_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1))
+    os.replace(tmp, OPEN_FILE)
+    SEATS_CACHE["cat"] = None
+
+
+def _open_served(cat: dict | None = None) -> set:
+    """The open names the Local seat answers with now: the configured endpoint's listed models while it answers."""
+    cat = cat or _seats_catalog()
+    s = next((x for x in cat.get("seats") or [] if x.get("seat") == "local"), None)
+    if not s or not s.get("usable"):
+        return set()
+    return {m["id"] for m in s.get("models") or [] if m.get("usable", True)}
+
+
+def _open_listing(cat: dict | None = None) -> list:
+    return cc_open.listing(_open_conf(), _open_served(cat), _open_sitting())
+
+
+def _open_script() -> Path:
+    return cc_open.gpu_sh(CWD, os.environ)
+
+
+def _open_can_start(m: dict) -> tuple[bool, str, dict | None]:
+    """(can start, why not, the sitting in the way). Checks only what is on this box; nothing is rented."""
+    sit = _open_sitting()
+    if sit.get("state") in ("starting", "up", "stopping"):
+        if sit.get("id") == m["id"]:
+            return False, f"it is already {sit['state']}", sit
+        return False, f"{sit.get('label') or sit.get('id')} is {sit['state']} on a GPU; stop it first", sit
+    script = _open_script()
+    if not script.is_file():
+        return False, "this brain has no GPU sitting script (scripts/gpu/gpu.sh)", None
+    if not (script.parent / "profiles" / f"{m['profile']}.env").is_file():
+        return False, f"no GPU profile called {m['profile']} on this brain", None
+    try:   # the key file is checked for being there, never read
+        r = subprocess.run(_as_hands(["sh", "-c", 'test -s "${GPU_KEY_FILE:-$HOME/.config/runpod/api-key}"']),
+                           capture_output=True, timeout=10)
+        has_key = r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        has_key = False
+    if not has_key:
+        return False, "this box has no GPU account yet (the box owner puts a RunPod key in ~/.config/runpod/api-key)", None
+    return True, "", None
+
+
+def _open_card(mid: str) -> dict | None:
+    conf = _open_conf()
+    m = cc_open.find(conf, mid)
+    if not m:
+        return None
+    ok, why, busy = _open_can_start(m)
+    return cc_open.card(m, conf, ok, why, busy)
+
+
+def _open_env_apply(sit: dict) -> None:
+    """Point the Local seat at the sitting (this process only; the env file is never written)."""
+    if OPEN["env_before"] is None:
+        OPEN["env_before"] = {k: os.environ.get(k) for k in OPEN_ENV_KEYS}
+    for k, v in cc_open.bridge_env_for(sit).items():
+        os.environ[k] = v
+    os.environ.pop("CC_LOCAL_API_KEY", None)
+    if sit.get("engine") == "vllm":   # gpu.sh's per-sitting key (600, the hands' state folder): read as the hands, kept in memory
+        try:
+            r = subprocess.run(_as_hands(["sh", "-c", 'cat "${GPU_STATE_DIR:-$HOME/.local/state/gpu}/$1.key"', "sh", sit["profile"]]),
+                               capture_output=True, text=True, timeout=10)
+            k = (r.stdout or "").strip() if r.returncode == 0 else ""
+            if k:
+                os.environ["CC_LOCAL_API_KEY"] = k
+        except (OSError, subprocess.SubprocessError):
+            pass
+    SEATS_CACHE["cat"] = None
+
+
+def _open_env_restore() -> None:
+    before = OPEN["env_before"]
+    if before is None:
+        return
+    for k, v in before.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    OPEN["env_before"] = None
+    SEATS_CACHE["cat"] = None
+
+
+def _open_log_tail(n: int = 4000) -> str:
+    try:
+        return OPEN_LOG.read_text(errors="replace")[-n:]
+    except OSError:
+        return ""
+
+
+def _open_start(mid: str, yes: bool, thread: str | None = None, tg_chat=None) -> tuple[int, dict]:
+    """The Da press: gpu.sh up <profile> as the hands, in the background. Nothing starts without yes=True."""
+    if yes is not True:
+        return 400, {"ok": False, "error": "nothing starts without the Da press"}
+    conf = _open_conf()
+    m = cc_open.find(conf, mid)
+    if not m:
+        return 404, {"ok": False, "error": "no such open model on this brain"}
+    with OPEN["lock"]:
+        ok, why, _busy = _open_can_start(m)
+        if not ok:
+            return 409, {"ok": False, "error": why}
+        cmd = cc_open.up_cmd(_open_script(), m)
+        STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            log = open(OPEN_LOG, "w")
+            OPEN["proc"] = subprocess.Popen(_as_hands(cmd), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                            start_new_session=True, cwd=str(Path(CWD)) if Path(CWD).is_dir() else None)
+            log.close()
+        except OSError as e:
+            return 500, {"ok": False, "error": f"the sitting script did not start ({type(e).__name__})"}
+        sit = {"id": m["id"], "label": m["label"], "profile": m["profile"], "served": m.get("served") or "",
+               "usd_per_hour": m.get("usd_per_hour"), "state": "starting", "started": time.time(), "thread": thread or "",
+               "tg_chat": tg_chat, "idle_minutes": conf["idle_minutes"], "cap_minutes": m["cap_minutes"]}
+        _open_save(sit)
+    print(f"open models: {m['id']} starting on a GPU (profile {m['profile']}, cap {m['cap_minutes']} min), pressed Da", flush=True)
+    _open_watch_start()
+    return 200, {"ok": True, "sitting": _open_public(sit),
+                 "line": f"Starting {m['label']} on {m['gpu']}; ready in about {m['start_minutes']} min. It stops itself after {conf['idle_minutes']} idle minutes."}
+
+
+def _open_public(sit: dict) -> dict:
+    return {k: sit.get(k) for k in ("id", "label", "state", "started", "up_at", "last", "line", "idle_minutes", "cap_minutes", "usd_per_hour") if sit.get(k) is not None}
+
+
+def _open_stop(why: str = "stopped") -> dict:
+    """gpu.sh down <profile> as the hands; the Local seat goes back to what it was. Safe to call twice."""
+    with OPEN["lock"]:
+        sit = _open_sitting()
+        if sit.get("state") not in ("starting", "up"):
+            return {"ok": True, "line": "no open model is running"}
+        sit["state"] = "stopping"
+        _open_save(sit)
+    proc = OPEN.get("proc")
+    if proc is not None and proc.poll() is None:
+        try:
+            os.killpg(proc.pid, 15)
+        except OSError:
+            pass
+    try:
+        r = subprocess.run(_as_hands(cc_open.down_cmd(_open_script(), sit["profile"])), capture_output=True, text=True, timeout=180)
+        said = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+    except (OSError, subprocess.SubprocessError) as e:
+        said = [f"gpu.sh down failed: {type(e).__name__}"]
+    _open_env_restore()
+    mins = (time.time() - float(sit.get("started") or time.time())) / 60
+    if sit.get("usd_per_hour") is not None:
+        _spend("open model sitting", "GPU", usd=round(float(sit["usd_per_hour"]) * mins / 60, 2), minutes=mins, estimate=True)
+    sit.update(state="stopped", stopped=time.time(), line=f"{sit.get('label')}: {why} after {int(mins)} min",
+               said=(said[-1] if said else "")[:200])
+    _open_save(sit)
+    print(f"open models: {sit.get('id')} {why} after {int(mins)} min", flush=True)
+    _open_tell(sit, f"{sit.get('label')} stopped ({why}, {int(mins)} min). This conversation is back on its other seats.")
+    return {"ok": True, "line": sit["line"]}
+
+
+def _open_tell(sit: dict, text: str) -> None:
+    chat = sit.get("tg_chat")
+    if chat and TG is not None:
+        try:
+            TG.call("sendMessage", chat_id=chat, text=text)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _open_touch() -> None:
+    sit = _open_sitting()
+    if sit.get("state") == "up":
+        sit["last"] = time.time()
+        _open_save(sit)
+
+
+def _open_tick(now: float | None = None) -> str:
+    """One look at the sitting: starting -> up (or failed) from gpu.sh's own lines; up -> stopped when idle, or when
+    gpu.sh's watchdog ended it. Returns the state after the look."""
+    now = time.time() if now is None else now
+    sit = _open_sitting()
+    st = sit.get("state")
+    if st == "starting":
+        proc = OPEN.get("proc")
+        rc = proc.poll() if proc is not None else None
+        got = cc_open.parse_up(_open_log_tail())
+        if got and (rc is None or rc == 0):
+            if not sit.get("served") and got.get("served"):
+                sit["served"] = got["served"]
+            sit.update(state="up", up_at=now, last=now, base=got["base"], engine=got["engine"])
+            sit["served"] = got.get("served") or sit.get("served") or sit["id"]
+            _open_save(sit)
+            _open_env_apply(sit)
+            if sit.get("thread"):
+                _seats_hold(sit["thread"], "local", sit["served"])
+            print(f"open models: {sit['id']} answers at {got['base']}", flush=True)
+            _open_tell(sit, f"{sit.get('label')} is answering. This conversation now uses it.")
+            return "up"
+        limit = float(sit.get("started") or now) + 60 * 60
+        if rc not in (None, 0) or (rc is None and proc is None and now > limit):
+            tail = [x for x in _open_log_tail(1500).splitlines() if x.strip()]
+            sit.update(state="failed", line=(tail[-1] if tail else "the sitting did not start")[:200], stopped=now)
+            _open_save(sit)
+            _open_tell(sit, f"{sit.get('label')} did not start: {sit['line']}. Nothing is running.")
+            return "failed"
+        if rc == 0 and not got:   # gpu.sh finished without saying it answers: give it back
+            _open_stop("did not answer after starting")
+            return "stopped"
+        return "starting"
+    if st == "up":
+        if cc_open.idle_over(sit, int(sit.get("idle_minutes") or cc_open.IDLE_DEFAULT), now):
+            _open_stop(f"{sit.get('idle_minutes')} idle minutes")
+            return "stopped"
+        if now >= float(sit.get("up_at") or now) + 60 * float(sit.get("cap_minutes") or cc_open.CAP_DEFAULT) + 120:
+            _open_stop("time cap")
+            return "stopped"
+    return st or ""
+
+
+def _open_watch_start() -> None:
+    w = OPEN.get("watch")
+    if w is not None and w.is_alive():
+        return
+
+    def loop():
+        while True:
+            try:
+                st = _open_tick()
+            except Exception as e:  # noqa: BLE001
+                print(f"open models: watch failed: {type(e).__name__}: {e}"[:200], flush=True)
+                st = "up"
+            if st not in ("starting", "up"):
+                return
+            time.sleep(OPEN_POLL_S)
+    OPEN["watch"] = threading.Thread(target=loop, daemon=True)
+    OPEN["watch"].start()
+
+
+def _open_resume() -> None:
+    """After a bridge restart: a sitting that was up is pointed at again (its pod keeps its own timers either way);
+    one that was starting is watched until gpu.sh says it is up or gave up."""
+    sit = _open_sitting()
+    if sit.get("state") == "up" and sit.get("base"):
+        _open_env_apply(sit)
+        _open_watch_start()
+    elif sit.get("state") == "starting":
+        _open_watch_start()
+
+
+# ---- MODELS-1: /model on Telegram is a list of buttons (no flags to type) ----
+TG_PICKS: dict = {}          # short key -> {"kind", "seat", "model", "at"}; a Telegram button carries 64 bytes at most
+TG_PICKS_MAX = 400
+
+
+def _tg_pick_key(item: dict) -> str:
+    import secrets as _s
+    if len(TG_PICKS) > TG_PICKS_MAX:
+        for k in sorted(TG_PICKS, key=lambda x: TG_PICKS[x]["at"])[: TG_PICKS_MAX // 2]:
+            TG_PICKS.pop(k, None)
+    k = _s.token_hex(5)
+    TG_PICKS[k] = {"kind": item["kind"], "seat": item["seat"], "model": item["model"], "at": time.time()}
+    return k
+
+
+def _tg_now() -> tuple[str, str]:
+    """The seat and model this Telegram conversation answers on next."""
+    th = TG.state().get("thread") if TG else None
+    e = next((x for x in _threads_load() if x.get("brain") == th), None) if th else None
+    if e and e.get("reasoner") in REASONERS:
+        return e["reasoner"], ((e.get("models") or {}).get(e["reasoner"]) or "")
+    pick = (TG.state().get("pick") if TG else None) or {}
+    if pick.get("seat") in REASONERS:
+        return pick["seat"], str(pick.get("model") or "")
+    seat = _default_seat()
+    return seat, (_model_new() if seat == "claude" else "")
+
+
+def _tg_switch(seat: str, model: str) -> str:
+    th = TG.state().get("thread")
+    if th and _seats_hold(th, seat, model):
+        pass
+    else:
+        TG.save(pick={"seat": seat, "model": model})
+    return cc_seats.label(seat, model, _seats_catalog())
+
+
+def _tg_model_items(cat: dict | None = None) -> list:
+    cat = cat or _seats_catalog()
+    seat, model = _tg_now()
+    return cc_open.choices(cat, _open_listing(cat), seat, model)
+
+
+def _tg_send_choices(chat_id, text: str, items: list) -> None:
+    markup = cc_open.keyboard(items, lambda it: ("o:" if it["kind"] == "open" else "m:") + _tg_pick_key(it)) if items else None
+    TG.call("sendMessage", chat_id=chat_id, text=text, **({"reply_markup": markup} if markup else {}))
+
+
+def _tg_model(chat_id, q: str) -> None:
+    """/model alone: every model as a button. /model <words>: the page's match; a miss answers with the nearest as
+    buttons, never a blind name. An open model that is not running answers with its card."""
+    cat = _seats_catalog()
+    items = _tg_model_items(cat)
+    seat, model = _tg_now()
+    if not q:
+        _tg_send_choices(chat_id, cc_open.head(cc_seats.label(seat, model, cat)), items)
+        return
+    res = cc_seats.match(q, cat, seat)
+    p = res.get("pick")
+    if p and p.get("usable"):
+        TG.call("sendMessage", chat_id=chat_id, text=f"Now {_tg_switch(p['seat'], p['model'])}, for this conversation."); return
+    if cc_seats.norm(q) in cc_seats.SEAT_WORDS and cc_seats.SEAT_WORDS[cc_seats.norm(q)] == "local":
+        opens = [it for it in items if it["seat"] == "local"]   # "/model open": the open models, served or on a GPU
+        if opens:
+            _tg_send_choices(chat_id, "Open models. One marked GPU shows its conditions before anything starts:", opens); return
+    hit = cc_open.nearest(items, q, open_only=True)
+    if hit and hit[0]["kind"] == "open" and cc_open.close(hit[0], q) and cc_seats.norm(q) not in cc_seats.SEAT_WORDS:
+        _tg_open_card(chat_id, hit[0]["model"]); return
+    if p:   # known but not usable here: its reason, and what is usable
+        _tg_send_choices(chat_id, f"{p['label']} cannot answer here: {p.get('why') or 'not set up'}. These can:", items); return
+    near = cc_open.nearest(items, q) or items
+    _tg_send_choices(chat_id, cc_open.head("", q), near[:6])
+
+
+def _tg_open_card(chat_id, mid: str) -> None:
+    c = _open_card(mid)
+    if not c:
+        TG.call("sendMessage", chat_id=chat_id, text="That open model is no longer on this brain's list."); return
+    k = _tg_pick_key({"kind": "open", "seat": "local", "model": mid})
+    row = ([{"text": c["yes"], "callback_data": f"oy:{k}"}] if c["can_start"] else []) + [{"text": c["no"], "callback_data": f"on:{k}"}]
+    TG.call("sendMessage", chat_id=chat_id, text=cc_open.card_text(c), reply_markup={"inline_keyboard": [row]})
+
+
+def _tg_model_press(chat_id, message_id, callback_id, data: str) -> bool:
+    """A press on a /model button or an open-model card. False when the data is not ours (a permit card's)."""
+    kind, _, k = data.partition(":")
+    if kind not in ("m", "o", "oy", "on"):
+        return False
+    it = TG_PICKS.get(k)
+    if not it:
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text="that list is old; send /model again")
+        return True
+
+    def done(word: str, text: str | None = None) -> None:
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text=word[:190])
+        try:
+            TG.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message_id, reply_markup={"inline_keyboard": []})
+        except Exception:  # noqa: BLE001
+            pass
+        if text:
+            TG.call("sendMessage", chat_id=chat_id, text=text)
+    if kind == "m" or (kind == "o" and it["kind"] == "model"):
+        lab = _tg_switch(it["seat"], it["model"])
+        done(lab, f"Now {lab}, for this conversation.")
+    elif kind == "o":
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text="the conditions")
+        _tg_open_card(chat_id, it["model"])
+    elif kind == "on":
+        done("nothing started", "Nothing started.")
+    else:
+        status, out = _open_start(it["model"], True, thread=TG.state().get("thread"), tg_chat=chat_id)
+        done("starting" if out.get("ok") else "not started", out.get("line") if out.get("ok") else f"Not started: {out.get('error')}")
+        if out.get("ok") and not TG.state().get("thread"):
+            TG.save(pick={"seat": "local", "model": out["sitting"]["id"]})
+    if kind in ("oy", "on"):
+        TG_PICKS.pop(k, None)
+    return True
+
+
 def _endpoints() -> list:
     return cc_general.load(ENDPOINTS_FILE)
 
@@ -5571,8 +5988,15 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
             if META.get("window"):
                 state["window"] = META["window"]   # SEATS-2: the model's window, for "N% context" at rest
         refused = _refused_note(seat, tmodel, reply, bool(is_error)) if seat in ("claude", "codex") else None
-        if refused and tmodel:   # SEATS-3: the thread goes back to the seat's default instead of holding a refused model
-            reply = (reply or "").rstrip() + f"\n\n{cc_seats.label(seat, tmodel)}: {refused}. This thread is back on {cc_seats.SEAT_LABEL.get(seat, seat)}'s default model; the list shows it faded."
+        model_refused = bool(is_error and (refused or cc_open.is_raw_model_error(reply)))
+        if seat == "local" and not is_error:
+            _open_touch()   # MODELS-1: a turn on the open model keeps its sitting from the idle stop
+        if model_refused:
+            # MODELS-1: the CLI's own words ("There's an issue with the selected model ... Run --model to pick a different
+            # model") never reach a person. One plain line, the choices ride with the payload (the page opens the seat's
+            # list, Telegram shows buttons), and the broken choice is cleared so the next message works.
+            reply = cc_open.NOT_AVAILABLE
+            _model_refused_clear(seat, tmodel)
             tmodel = ""
         cc_seats.hold(state, seat, tmodel)   # state["reasoner"] = seat, and the model it ran (held for the thread)
         if sid:
@@ -5665,6 +6089,8 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                "thread": run.thread, "title": run.title, "run": run.id, "sources": list(LAST_SOURCES),
                "stopped": bool(run.stopped), "reasoner": seat, "seat_model": tmodel,
                "seat_label": cc_seats.label(seat, tmodel)}
+    if model_refused:   # MODELS-1: the page opens this seat's list; Telegram answers with buttons
+        payload["model_refused"] = True
     run.emit("done", payload)
     _runs_prune()
     return 200, payload
@@ -6061,7 +6487,16 @@ def _tg_turn(chat_id, text: str) -> None:
             else:
                 TG.call("sendMessage", chat_id=chat_id, text=f"A card waits for your yes in the console: {payload.get('summary', '')}")
     TG.call("sendChatAction", chat_id=chat_id, action="typing")
-    status, payload = _turn(text, thread=thread, new=thread is None, on_run=lambda run: run.attach(sink), source="telegram")
+    pick = (st.get("pick") or {}) if thread is None else {}   # MODELS-1: a model chosen before this conversation began
+    seat_kw = {"reasoner": pick["seat"], "model": str(pick.get("model") or "")} if pick.get("seat") in REASONERS else {}
+    status, payload = _turn(text, thread=thread, new=thread is None, on_run=lambda run: run.attach(sink), source="telegram", **seat_kw)
+    if pick:
+        TG.save(pick=None)
+    if payload.get("model_refused"):   # MODELS-1: one plain line and the models that can answer, as buttons
+        if payload.get("thread"):
+            TG.save(thread=payload.get("thread"))
+        _tg_send_choices(chat_id, cc_open.NOT_AVAILABLE + " Pick one:", _tg_model_items())
+        return
     if status != 200:
         _tg_send(chat_id, payload.get("reply") or payload.get("error") or "the bridge refused this turn")
         return
@@ -6109,6 +6544,8 @@ def _tg_handle(update: dict) -> None:
             TG.call("answerCallbackQuery", callback_query_id=ev["callback_id"], text="This brain is private.")
             return
         TIDE.touch()                     # his press on the phone (AUTO-UPDATE-1)
+        if _tg_model_press(chat_id, ev["message_id"], ev["callback_id"], ev["data"] or ""):   # MODELS-1: a model button
+            return
         action, _, pid = (ev["data"] or "").partition(":")
         if not TG_APPROVE and action == "allow":
             TG.call("answerCallbackQuery", callback_query_id=ev["callback_id"], text="approvals are console-only on this brain")
@@ -6171,18 +6608,13 @@ def _tg_handle(update: dict) -> None:
         return
     if text.startswith("/start"):
         TG.call("sendMessage", chat_id=chat_id, text="Here. Write, or send a voice note."); return
-    if text.startswith("/model"):
-        # the same switch as the page's /model: a name sets it, none shows it, "default" clears it
-        m = text[len("/model"):].strip()
-        if not m:
-            TG.call("sendMessage", chat_id=chat_id, text=f"model: {_model_current() or 'default'} (send /model sonnet, /model opus, or /model default)"); return
-        if m == "default":
-            _env_file_unset("CC_MODEL"); os.environ.pop("CC_MODEL", None)
-        elif len(m) > 80 or any(c in m for c in " \n\t\"'"):
-            TG.call("sendMessage", chat_id=chat_id, text="not a model name"); return
-        else:
-            _env_file_set("CC_MODEL", m); os.environ["CC_MODEL"] = m
-        TG.call("sendMessage", chat_id=chat_id, text=f"model: {_model_current() or 'default'}"); return
+    if text == "/model" or text.startswith("/model ") or text.startswith("/model@"):
+        # MODELS-1: the page's switch, as buttons. /model alone lists every model; /model <words> matches like the page
+        # and answers a miss with the nearest as buttons. Held on this conversation, never a blind brain-wide string.
+        q = text[len("/model"):].strip()
+        if q.startswith("@"):   # /model@thisbot in a group
+            q = q.partition(" ")[2].strip()
+        _tg_model(chat_id, q[:120]); return
     if text.startswith("/posture"):
         want = text[len("/posture"):].strip().lower()
         if want in ("cards", "auto", "judged"):
@@ -7781,7 +8213,15 @@ class Handler(BaseHTTPRequestHandler):
                 cat["held"] = {"seat": th.get("reasoner") or "", "model": ((th.get("models") or {}).get(th.get("reasoner") or "") or "")}
             else:
                 cat = cc_seats.with_default(cat, "claude", _model_new())   # a thread not started yet starts on the new-thread model
+            cat["open"] = _open_listing(cat)    # MODELS-1: the box's open models; one not running opens its card
+            sit = _open_sitting()
+            if sit.get("state") in ("starting", "up", "failed"):
+                cat["open_sitting"] = _open_public(sit)
             self._send(200, cat)
+            return
+        if route == "/open":
+            sit = _open_sitting()
+            self._send(200, {"open": _open_listing(), "sitting": _open_public(sit) if sit else None})
             return
         if route == "/health":
             _st = _load_state()
@@ -8595,6 +9035,18 @@ class Handler(BaseHTTPRequestHandler):
             print(f"posture set to {want}", flush=True)
             self._send(200, {"ok": True, "posture": want})
             return
+        if route == "/open/card":     # MODELS-1: the conditions before anything starts
+            c = _open_card(str(req.get("id", ""))[:80])
+            self._send(200 if c else 404, c or {"ok": False, "error": "no such open model on this brain"})
+            return
+        if route == "/open/start":    # MODELS-1: the Da press, the money gate (one sitting)
+            th = str(req.get("thread", "")).strip()
+            status, out = _open_start(str(req.get("id", ""))[:80], req.get("yes") is True, thread=th if th and not th.startswith("new") else None)
+            self._send(status, out)
+            return
+        if route == "/open/stop":
+            self._send(200, _open_stop("stopped by you"))
+            return
         if route == "/seats/match":
             q = str(req.get("q", ""))[:120]
             cur = req.get("seat") if req.get("seat") in REASONERS else "claude"
@@ -9151,6 +9603,10 @@ def main() -> None:
         threading.Thread(target=_codex_gate_refresh, daemon=True).start()
     if LOCAL_WRITE:
         threading.Thread(target=_local_gate_refresh, daemon=True).start()
+    try:
+        _open_resume()   # MODELS-1: an open-model sitting from before the restart is pointed at again and watched
+    except Exception as e:  # noqa: BLE001
+        print(f"open models: resume skipped: {type(e).__name__}", flush=True)
     signal.signal(signal.SIGHUP, lambda *_: _restart_request("reload signal (Update)"))
     TAILNET_DOOR.boot()   # the tailnet page door, only when the owner left it on (TAILNET-DOOR-1)
     if TAILNET_DOOR.running():

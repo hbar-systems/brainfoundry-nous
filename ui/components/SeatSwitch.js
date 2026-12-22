@@ -16,7 +16,7 @@
 // shows its missing step in a word), and pressing a seat opens that seat's own list: each model the seat itself lists
 // (the Claude CLI's aliases and older ids, the Codex CLI's catalog, the address's models) with one line on what it is
 // for. One press on a model switches seat and model together. A model the account refused is faded with the reason.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 const C = { ink: 'var(--text)', dim: 'var(--muted)', gold: 'var(--accent)', card: 'var(--surface2)', line: 'var(--border)', bg: 'var(--surface)' }
 const mono = { fontFamily: 'var(--font-mono, monospace)' }
@@ -151,8 +151,108 @@ export function SeatPill({ seat, model, models, cat, open, focus, onToggle, onMo
   )
 }
 
+// MODELS-1 (2026-12-22), hbar: "I want to see open source available for ease of switching ... the selection should have a
+// pop-up that says would you like to spin up a server with quick small card with the conditions and if persons presses,
+// 'da'". The open models this box offers (GET /cc/seats -> open, from the box's own file; Apache 2.0 and MIT only). One
+// that already answers switches on one press, like any model. One that does not opens its card: what starts, the price
+// per hour, how it stops, where the data stays, and two presses, "Da, start it" and "No". Nothing starts without Da.
+export function openMatch(rows, q) {
+  const ws = String(q || '').toLowerCase().split(/[\s_-]+/).filter(Boolean)
+  if (!ws.length) return null
+  return (rows || []).find(r => { const n = `${r.id} ${r.label}`.toLowerCase().replace(/-/g, ' '); return ws.every(w => n.includes(w) || `${r.id}`.toLowerCase().includes(w)) }) || null
+}
+
+export function OpenCard({ id, thread, onDone, onClose }) {
+  const [c, setC] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState('')
+  const box = useRef(null)
+  // a phone-tall list: once the conditions are in, the card's end (its two presses) is scrolled into view
+  useEffect(() => { if (c && box.current && box.current.scrollIntoView) box.current.scrollIntoView({ block: 'end' }) }, [c, said])
+  useEffect(() => {
+    let live = true
+    fetch('/cc/open/card', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) })
+      .then(r => r.json()).then(d => { if (live) setC(d) }).catch(() => { if (live) setC({ error: 'the bridge did not answer' }) })
+    return () => { live = false }
+  }, [id])
+  const da = () => {
+    setBusy(true)
+    fetch('/cc/open/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, yes: true, thread: thread || '' }) })
+      .then(r => r.json()).then(d => { setSaid(d.ok ? d.line : `Not started: ${d.error || 'the bridge refused'}`); if (d.ok && onDone) onDone(d) })
+      .catch(() => setSaid('The bridge did not answer; nothing started.')).finally(() => setBusy(false))
+  }
+  const row = (k, v) => (
+    <div style={{ display: 'flex', gap: '10px', alignItems: 'baseline' }}>
+      <span style={{ ...mono, fontSize: '10px', color: C.dim, letterSpacing: '0.06em', textTransform: 'uppercase', flex: '0 0 74px' }}>{k}</span>
+      <span style={{ fontSize: '12.5px', color: C.ink, minWidth: 0, lineHeight: 1.45 }}>{v}</span>
+    </div>
+  )
+  const btn = (on) => ({ ...mono, fontSize: '12.5px', padding: '6px 14px', borderRadius: '14px', cursor: 'pointer', userSelect: 'none', whiteSpace: 'nowrap',
+                         border: `1px solid ${on ? C.gold : C.line}`, color: on ? C.gold : C.ink, backgroundColor: on ? C.card : 'transparent' })
+  return (
+    <div ref={box} data-opencard={id} role="dialog" aria-label={c && c.title ? c.title : 'open model'}
+      style={{ border: `1px solid ${C.gold}`, borderRadius: '12px', backgroundColor: C.card, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '7px', marginTop: '4px' }}>
+      {!c ? <div style={{ ...mono, fontSize: '12px', color: C.dim }}>reading the conditions…</div> : c.error && !c.title ? (
+        <div style={{ ...mono, fontSize: '12px', color: C.dim }}>{c.error}</div>
+      ) : (
+        <>
+          <div style={{ fontSize: '14px', color: C.ink }}>{c.title}</div>
+          {row('starts', c.starts)}
+          {row('price', c.price)}
+          {row('stops', c.stops)}
+          {row('your data', c.data)}
+          {row('licence', c.licence)}
+          {said ? <div role="status" data-opensaid="1" style={{ fontSize: '12.5px', color: C.gold, marginTop: '2px' }}>{said}</div> : (
+            <>
+              {!c.can_start ? <div data-cannot="1" style={{ fontSize: '12px', color: C.dim }}>Cannot start here: {c.why || 'not set up'}</div> : null}
+              <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
+                {c.can_start ? <a role="button" data-da="1" aria-disabled={busy ? 'true' : undefined} onClick={busy ? undefined : da} style={btn(true)}>{busy ? 'starting…' : c.yes}</a> : null}
+                <a role="button" data-no="1" onClick={onClose} style={btn(false)}>{c.no}</a>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function OpenSection({ rows, sitting, seat, model, thread, onPick, card, setCard, onRecheck }) {
+  if (!rows || !rows.length) return null
+  const sit = sitting && (sitting.state === 'starting' || sitting.state === 'up') ? sitting : null
+  return (
+    <div data-seat="open" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+      <div style={{ display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: '13px', color: C.ink }}>Open models</span>
+        <span style={{ ...mono, fontSize: '10px', color: C.dim, letterSpacing: '0.06em' }}>open weights, on a GPU you rent by the hour</span>
+      </div>
+      {sit ? (
+        <div data-sitting={sit.state} style={{ ...mono, fontSize: '11.5px', color: C.ink, padding: '2px 10px' }}>
+          {sit.label}: {sit.state === 'up' ? 'answering' : 'starting'}{sit.usd_per_hour != null ? ` · about USD ${Number(sit.usd_per_hour).toFixed(2)}/h` : ''} · {' '}
+          <a data-openstop="1" onClick={() => fetch('/cc/open/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(() => onRecheck && onRecheck()).catch(() => {})}
+            style={{ color: C.gold, cursor: 'pointer', textDecoration: 'underline' }}>stop</a>
+        </div>
+      ) : null}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1px' }}>
+        {rows.map(r => {
+          const on = seat === 'local' && model === r.id
+          const price = r.usd_per_hour != null ? `about USD ${Number(r.usd_per_hour).toFixed(2)}/h` : ''
+          const line = r.served ? (r.line || 'answering now') : r.sitting === 'starting' ? 'starting on a GPU…' : [r.line, `${r.gpu}${price ? ', ' + price : ''}`].filter(Boolean).join(' · ')
+          return (
+            <div key={r.id}>
+              <ModelRow m={{ id: r.id, label: r.label, line: `${line} · ${r.licence}`, usable: true }} on={on || card === r.id}
+                onClick={() => (r.served ? onPick('local', r.id) : setCard(card === r.id ? null : r.id))} />
+              {card === r.id && !r.served ? <OpenCard id={r.id} thread={thread} onClose={() => setCard(null)} onDone={() => onRecheck && onRecheck()} /> : null}
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
 // The list (pressed). onPick(seat, model) switches; onOpen(route) opens the place of a step in the pane.
-export function SeatBoard({ seat, model, cat, onPick, onOpen, onClose, onRecheck, note, foot, focus, onFocus }) {
+export function SeatBoard({ seat, model, cat, onPick, onOpen, onClose, onRecheck, note, foot, focus, onFocus, thread, card, setCard }) {
   useEffect(() => {
     const k = (e) => { if (e.key === 'Escape') onClose && onClose() }
     window.addEventListener('keydown', k)
@@ -162,6 +262,8 @@ export function SeatBoard({ seat, model, cat, onPick, onOpen, onClose, onRecheck
   const all = (cat && cat.seats) || null
   // pressed on one seat: that seat's own list (the others one press away at the top); /model alone: every seat
   const seats = all ? (focus ? all.filter(s => s.seat === focus) : all) : null
+  const [cardSelf, setCardSelf] = useState(null)
+  if (setCard === undefined) { card = cardSelf; setCard = setCardSelf }
   return (
     <div data-seatboard="1" data-focus={focus || ''} data-nopick="1" data-corner-obstacle="seatboard" style={{ border: `1px solid ${C.line}`, borderRadius: '12px', backgroundColor: C.bg, padding: '10px 12px', marginTop: '8px',
                                      display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: 'min(420px, 55vh)', overflowY: 'auto' }}>
@@ -214,6 +316,10 @@ export function SeatBoard({ seat, model, cat, onPick, onOpen, onClose, onRecheck
           </div>
         )
       })}
+      {all && (!focus || focus === 'open' || focus === 'local') ? (
+        <OpenSection rows={cat.open} sitting={cat.open_sitting} seat={seat} model={model} thread={thread} onPick={onPick}
+          card={card} setCard={setCard || (() => {})} onRecheck={onRecheck} />
+      ) : null}
       {foot || null}
     </div>
   )
@@ -227,8 +333,9 @@ export function useSeatSwitch({ seat, model, models, thread, onPick, onOpen, sma
   const setOpen = setOpenProp || setOpenSelf
   const [cat, setCat] = useState(null)
   const [focus, setFocus] = useState(null)
+  const [card, setCard] = useState(null)   // MODELS-1: the open model whose start card is showing
   useEffect(() => { loadSeats(thread).then(d => d && setCat(d)) }, [thread])
-  useEffect(() => { if (open) loadSeats(thread).then(d => d && setCat(d)); else setFocus(null) }, [open, thread])
+  useEffect(() => { if (open) loadSeats(thread).then(d => d && setCat(d)); else { setFocus(null); setCard(null) } }, [open, thread])
   // a press on a seat opens that seat's list; a second press on the same seat closes it
   const toggle = (f) => {
     if (open && (focus === f || (!focus && f === seat))) { setOpen(false); return }
@@ -237,7 +344,8 @@ export function useSeatSwitch({ seat, model, models, thread, onPick, onOpen, sma
   return { pill: <SeatPill seat={seat} model={model} models={models} cat={cat} open={open} focus={focus} onToggle={toggle} small={small}
                          onModel={(s, m) => { onPick(s, m); setOpen(false) }} />,
            board: open ? <SeatBoard seat={seat} model={model} cat={cat} note={note} foot={foot} focus={focus} onFocus={setFocus} onClose={() => setOpen(false)}
+                              thread={thread && !String(thread).startsWith('new') ? thread : ''} card={card} setCard={setCard}
                               onPick={(s, m) => { onPick(s, m); setOpen(false) }} onOpen={onOpen}
                               onRecheck={() => fetch('/cc/seats?fresh=1', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => d && setCat(d)).catch(() => {})} /> : null,
-           cat, setFocus }
+           cat, setFocus, setCard }
 }

@@ -193,7 +193,9 @@ def test_a_refused_model_is_not_held_and_the_thread_goes_back_to_the_default(mon
     monkeypatch.setattr(m, "_recent", lambda msg, fresh: "")
     status, d = m._turn_inner("hi", thread=None, new=True, reasoner="claude", model="claude-opus-4-1")
     assert calls[-1] == "claude-opus-4-1" and d["seat_model"] == ""
-    assert "back on Claude's default model" in d["reply"] and "cannot use it" in d["reply"]
+    # MODELS-1: the CLI's words never reach the person; one plain line, and the page opens the seat's list
+    assert d["reply"] == "That model is not available on this seat." and d.get("model_refused") is True
+    assert "--model" not in d["reply"] and "issue with the selected model" not in d["reply"]
     assert "claude:claude-opus-4-1" in json.loads((tmp_path / "refusals.json").read_text())
     th = next(x for x in m._threads_load() if x["brain"] == "b1")
     assert not (th.get("models") or {}).get("claude")
