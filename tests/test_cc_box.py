@@ -139,7 +139,7 @@ def test_posture_auto_adds_ask_rules_and_mode(monkeypatch, tmp_path):
     assert ask == m.cc_guard.ask_secrets() and not set(m.ASK_ALWAYS) & set(ask)
     monkeypatch.setenv("CC_POSTURE", "auto")
     s = json.loads(m._hook_settings())
-    assert s["permissions"]["ask"] == list(m.ASK_ALWAYS) + m.cc_guard.ask_secrets()
+    assert s["permissions"]["ask"] == list(m.ASK_ALWAYS) + list(m.cc_guard.ASK_DELETES) + m.cc_guard.ask_secrets()
     assert s["hooks"]["PermissionRequest"]           # the card hook stays
     monkeypatch.setenv("CC_POSTURE", "nonsense")
     assert m._posture_current() == "cards"
