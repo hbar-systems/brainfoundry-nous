@@ -61,3 +61,13 @@ Federation, tab Help, with the count of open requests. Each card shows who asked
 ## Tests
 
 tests/test_federation_help.py: two throwaway brains with fresh keys in temp dirs (one the real app, one a Door), request A to B and back, the console routes, the owner key, unpinned sender, extra fields refused at the door and by the member's own brain, bad values, forged answers, wrong ref, no helper, helper named but not pinned, replay of request and answer, the daily cap, an unreachable helper.
+
+## Ask hbar to turn something on (ASK-OPERATOR-1, 2026-12-22)
+
+hbar 2026-12-22, on the private brain tile: "ask hbar to turn it on should be the link/tunnel to the msg hbar". A member is never told to go find the operator; every such sentence in the member console is a button.
+
+- The press posts one fixed kind to the member's own bridge, `POST /cc/ask-operator {"kind": "private-on" | "codex-install"}` (operator token; no free text). `GET /cc/ask-operator` gives the name, whether the help door is ready, and the open asks.
+- The bridge (scripts/cc/cc_ask_operator.py) sends it as an ordinary `help.request` through `POST /v1/help/ask`: words `ASK <kind> from <handle>: please ...`, then the one command that grants it, `pressed: ["ask:<kind>"]`. It lands in hbar's Federation, Help like any help card; hbar runs the command and answers "on". No new record kind, so hbar's brain needs no update to receive it.
+- One open ask per kind per member: a second press while the first is unanswered sends nothing. The ask is kept in the bridge's `asks.json`, so "Asked" survives a reload; it clears when the thing is on or hbar answered.
+- The name on the button comes from config: `BRAIN_HELP_NAME`, else `data/help.json` `"name"`, else the name the helper brain disclosed when introduced (data/peers.json). With none, the button says "the owner of this box". `GET /v1/help/status` carries it as `name`.
+- No helper set or pinned: the press answers with the same sentence as the help panel and sends nothing.

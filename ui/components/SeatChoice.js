@@ -4,34 +4,37 @@
 //   Private brain no account anywhere: an open model on this server (cc_private.py), free, slower, simpler;
 //                 it reads, and a change it wants comes as a card like every other seat
 // The private seat is offered, never taken by itself: the press here writes the bridge's private.json.
+// ASK-OPERATOR-1 (2026-12-22): "Ask hbar to turn it on" is a button (components/AskOperator.js) that reaches the
+// operator; the operator's name comes from the brain's help config, not from this file.
 // sk, de, el and rue are the assistant's words: one native read each before a handover, Rusyn most of all.
 import { useState } from 'react'
+import AskOperator from './AskOperator'
 
 const W = {
   en: { head: 'How should your brain think?', claude: 'Claude', claudeSub: 'Your own Claude subscription. The best answers. Sign in once, below.',
     gpt: 'ChatGPT', gptSub: 'Your own ChatGPT subscription. Sign in once, in the panel beside.',
     priv: 'Private brain', privSub: 'No account needed. A small open model on this server: free and private, but slower and simpler. It reads your files; it changes nothing until you press.',
-    privBtn: 'Use the private brain', privOff: 'Not on this brain yet. Ask hbar to turn it on.', chosen: 'chosen', later: 'You can sign in with Claude or ChatGPT later; the brain then answers with that.' },
+    privBtn: 'Use the private brain', privOff: 'Not on this brain yet.', privAsk: 'Ask {name} to turn it on', privAsked: 'Asked. You will see it here when it is on.', owner: 'the owner of this box', sending: 'Sending', chosen: 'chosen', later: 'You can sign in with Claude or ChatGPT later; the brain then answers with that.' },
   ru: { head: 'Чем будет думать ваш мозг?', claude: 'Claude', claudeSub: 'Ваша подписка Claude. Лучшие ответы. Войдите один раз, ниже.',
     gpt: 'ChatGPT', gptSub: 'Ваша подписка ChatGPT. Войдите один раз, в окне рядом.',
     priv: 'Свой мозг', privSub: 'Без аккаунта. Небольшая открытая модель на этом сервере: бесплатно и приватно, но медленнее и проще. Она читает ваши файлы и ничего не меняет, пока вы не нажмёте.',
-    privBtn: 'Включить свой мозг', privOff: 'На этом мозге его пока нет. Попросите hbar включить.', chosen: 'выбрано', later: 'Войти через Claude или ChatGPT можно и потом; тогда мозг будет отвечать через них.' },
+    privBtn: 'Включить свой мозг', privOff: 'На этом мозге его пока нет.', privAsk: 'Попросить {name} включить', privAsked: 'Попросили. Когда он включится, вы увидите это здесь.', owner: 'владельца этого сервера', sending: 'Отправляю', chosen: 'выбрано', later: 'Войти через Claude или ChatGPT можно и потом; тогда мозг будет отвечать через них.' },
   sk: { head: 'Ako má tvoj mozog myslieť?', claude: 'Claude', claudeSub: 'Tvoje vlastné predplatné Claude. Najlepšie odpovede. Prihlás sa raz, nižšie.',
     gpt: 'ChatGPT', gptSub: 'Tvoje vlastné predplatné ChatGPT. Prihlás sa raz, v okne vedľa.',
     priv: 'Súkromný mozog', privSub: 'Bez účtu. Malý otvorený model na tomto serveri: zadarmo a súkromne, ale pomalší a jednoduchší. Číta tvoje súbory; nič nezmení, kým nestlačíš.',
-    privBtn: 'Použiť súkromný mozog', privOff: 'Na tomto mozgu ešte nie je. Popros hbar, nech ho zapne.', chosen: 'zvolené', later: 'Prihlásiť sa cez Claude alebo ChatGPT môžeš aj neskôr; mozog potom odpovedá cez ne.' },
+    privBtn: 'Použiť súkromný mozog', privOff: 'Na tomto mozgu ešte nie je.', privAsk: 'Poprosiť {name}, nech ho zapne', privAsked: 'Požiadané. Keď bude zapnutý, uvidíš to tu.', owner: 'majiteľa tohto servera', sending: 'Posielam', chosen: 'zvolené', later: 'Prihlásiť sa cez Claude alebo ChatGPT môžeš aj neskôr; mozog potom odpovedá cez ne.' },
   de: { head: 'Womit soll dein Brain denken?', claude: 'Claude', claudeSub: 'Dein eigenes Claude-Abo. Die besten Antworten. Einmal anmelden, unten.',
     gpt: 'ChatGPT', gptSub: 'Dein eigenes ChatGPT-Abo. Einmal anmelden, im Feld daneben.',
     priv: 'Privates Brain', privSub: 'Kein Konto nötig. Ein kleines offenes Modell auf diesem Server: kostenlos und privat, aber langsamer und einfacher. Es liest deine Dateien; es ändert nichts, bis du drückst.',
-    privBtn: 'Privates Brain nutzen', privOff: 'Auf diesem Brain noch nicht da. Bitte hbar, es einzuschalten.', chosen: 'gewählt', later: 'Mit Claude oder ChatGPT anmelden geht auch später; dann antwortet das Brain damit.' },
+    privBtn: 'Privates Brain nutzen', privOff: 'Auf diesem Brain noch nicht da.', privAsk: '{name} bitten, es einzuschalten', privAsked: 'Gefragt. Du siehst es hier, sobald es an ist.', owner: 'Den Betreiber dieses Servers', sending: 'Sende', chosen: 'gewählt', later: 'Mit Claude oder ChatGPT anmelden geht auch später; dann antwortet das Brain damit.' },
   el: { head: 'Με τι να σκέφτεται ο εγκέφαλός σου;', claude: 'Claude', claudeSub: 'Η δική σου συνδρομή Claude. Οι καλύτερες απαντήσεις. Σύνδεση μία φορά, παρακάτω.',
     gpt: 'ChatGPT', gptSub: 'Η δική σου συνδρομή ChatGPT. Σύνδεση μία φορά, στο διπλανό πλαίσιο.',
     priv: 'Ιδιωτικός εγκέφαλος', privSub: 'Χωρίς λογαριασμό. Ένα μικρό ανοιχτό μοντέλο σε αυτόν τον διακομιστή: δωρεάν και ιδιωτικό, αλλά πιο αργό και πιο απλό. Διαβάζει τα αρχεία σου· δεν αλλάζει τίποτα μέχρι να πατήσεις.',
-    privBtn: 'Χρήση του ιδιωτικού εγκεφάλου', privOff: 'Δεν υπάρχει ακόμα σε αυτόν τον εγκέφαλο. Ζήτα από τον hbar να τον ανοίξει.', chosen: 'επιλέχθηκε', later: 'Μπορείς να συνδεθείς με Claude ή ChatGPT και αργότερα· τότε ο εγκέφαλος απαντά με αυτά.' },
+    privBtn: 'Χρήση του ιδιωτικού εγκεφάλου', privOff: 'Δεν υπάρχει ακόμα σε αυτόν τον εγκέφαλο.', privAsk: 'Ζήτα από {name} να τον ανοίξει', privAsked: 'Ζητήθηκε. Θα το δεις εδώ όταν ανοίξει.', owner: 'τον διαχειριστή του διακομιστή', sending: 'Αποστολή', chosen: 'επιλέχθηκε', later: 'Μπορείς να συνδεθείς με Claude ή ChatGPT και αργότερα· τότε ο εγκέφαλος απαντά με αυτά.' },
   rue: { head: 'Як мать думати твій мозок?', claude: 'Claude', claudeSub: 'Твоє власне передплатне Claude. Найлїпшы одповіди. Приголось ся раз, долов.',
     gpt: 'ChatGPT', gptSub: 'Твоє власне передплатне ChatGPT. Приголось ся раз, в окнї побіч.',
     priv: 'Свій мозок', privSub: 'Без конта. Малый отвореный модел на тім серверї: задарьмо і приватно, але помалшый і простїшый. Чітать твої файлы; ніч не змінить, покы не стиснеш.',
-    privBtn: 'Хосновати свій мозок', privOff: 'На тім мозку го іщі нє. Попрос hbar, жебы го запнув.', chosen: 'выбране', later: 'Приголосити ся через Claude або ChatGPT можеш і пізнїше; мозок потім одповідать через нї.' },
+    privBtn: 'Хосновати свій мозок', privOff: 'На тім мозку го іщі нє.', privAsk: 'Попросити {name}, жебы го запнув', privAsked: 'Попрошене. Увидиш то ту, кедь буде запнутый.', owner: 'адміністратора сервера', sending: 'Посылам', chosen: 'выбране', later: 'Приголосити ся через Claude або ChatGPT можеш і пізнїше; мозок потім одповідать через нї.' },
 }
 export const seatWords = (lang) => W[lang] || W.en
 
@@ -73,7 +76,8 @@ export default function SeatChoice({ lang = 'en', local, codex, onOpenPane, code
         <div className="sc-private">
           {privOn
             ? <button type="button" className="sc-btn" disabled={busy} onClick={usePrivate} data-seat-private-use>{T.privBtn}</button>
-            : <p className="sc-off">{T.privOff}</p>}
+            : <div className="sc-off-row"><p className="sc-off">{T.privOff}</p>
+                <AskOperator kind="private-on" words={{ ask: T.privAsk, asked: T.privAsked, owner: T.owner, sending: T.sending }} /></div>}
           <p className="sc-later">{T.later}</p>
           {err && <p className="sc-err">{err}</p>}
         </div>
@@ -95,6 +99,8 @@ export default function SeatChoice({ lang = 'en', local, codex, onOpenPane, code
         .sc-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 22px; border-radius: 12px; font: inherit; font-size: 18px;
           cursor: pointer; background: var(--text); color: var(--bg); border: 1px solid var(--text); }
         .sc-btn:disabled { opacity: 0.6; cursor: default; }
+        .sc-off-row { display: flex; flex-direction: column; gap: 10px; }
+        .sc-off-row .sc-off { margin: 0; }
         .sc-off, .sc-later { margin: 10px 0 0; font-size: 15px; line-height: 1.5; color: var(--text-dim, var(--muted)); }
         .sc-err { margin: 8px 0 0; font-size: 14px; color: #d08a7a; }
         @media (max-width: 640px) { .sc-row { grid-template-columns: 1fr; } .sc-btn { width: 100%; } }

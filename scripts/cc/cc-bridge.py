@@ -3150,6 +3150,33 @@ def _brain_api_why(method: str, path: str, body: dict | None = None):
         return None
 
 
+# "Ask <operator> to ..." is a press (ASK-OPERATOR-1, 2026-12-22): the member's console posts one fixed kind,
+# the bridge sends it through its own brain's signed help door to the helper brain (hbar's Federation, Help),
+# with the member's handle and the one command that grants it. scripts/cc/cc_ask_operator.py.
+def _ask_operator_done() -> dict:
+    return {"private-on": bool(_local_status(live=False).get("configured")),
+            "codex-install": bool(_codex_status().get("installed"))}
+
+
+def _ask_operator(kind: str | None = None) -> tuple[int, dict]:
+    import cc_ask_operator
+    asks = cc_ask_operator.Asks(STATE_DIR / "asks.json")
+    hs = _brain_api("GET", "/v1/help/status")
+    hs = hs if isinstance(hs, dict) and "ready" in hs else None
+    done = _ask_operator_done()
+    if kind is None:
+        return 200, cc_ask_operator.state(asks, hs, done)
+
+    def send(body):
+        r = _brain_api_why("POST", "/v1/help/ask", body)
+        return bool(isinstance(r, dict) and r.get("rid")), r
+
+    code, out = cc_ask_operator.ask(asks, kind, member=MEMBER, brain=os.environ.get("BRAIN_ID", ""), done=done,
+                                    help_status=hs, send=send, codex_install=_codex_status().get("install") or "")
+    print(f"ask-operator {kind}: {'sent ' + str(out['ask'].get('rid')) if out.get('ok') and not out.get('already') else out.get('error') or 'open already'}", flush=True)
+    return code, out
+
+
 # Asking a peer brain (2026-10-20): `cc-job ask <https://peer> "<question>"` (or the console, with the
 # operator token) posts here; the bridge calls the brain's owner route POST /v1/ask-peer with its key,
 # and the brain signs with its own federation key. Agents and the reasoner never hold either key.
@@ -7813,6 +7840,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
+        elif route == "/ask-operator":
+            self._send(*_ask_operator())
         elif route == "/local/status":
             self._send(200, _local_status())
         elif route == "/codex/status":
@@ -8771,6 +8800,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/telegram/unpair":
             out = _tg_unpair()
             self._send(200 if out.get("ok") else 409, out)
+            return
+        if route == "/ask-operator":
+            self._send(*_ask_operator(str(req.get("kind") or "")))
             return
         if route == "/seat/private":
             # the third seat on the sign-in screen (SEAT-3): the person chooses the private brain, or leaves it
