@@ -816,6 +816,13 @@ _JOB_HEADER = re.compile(r"^(# )?J\d+ \d{4}-\d\d-\d\dT[\d:]+Z in ")
 _ERRORISH = re.compile(r"(error|traceback|fatal|failed|refused|denied|not found|no such|exception)", re.I)
 
 
+# MODELS-1 (2026-12-22): the same words cc_open.RAW_ERROR catches in a turn; a job's visible line says the plain one.
+MODEL_NOT_AVAILABLE = "That model is not available on this seat."
+_MODEL_ERR = re.compile(r"issue with the selected model|may not exist or you may not have access|"
+                        r"--model to pick a different model|model[_ ]not[_ ]found|model is not supported when using Codex",
+                        re.IGNORECASE)
+
+
 def job_lines(tail: str) -> list:
     """A job's output lines worth showing: no blank lines, no cc-job header ("# ..."), no known warnings."""
     return [l for l in str(tail or "").splitlines()
@@ -2554,6 +2561,8 @@ def board_tiles(runs: list, audit_lines, jobs: list, threads: list, pending: lis
             last = (tail[-1] if tail else "no output")[:180]
         else:
             last = tail[-1][:180] if tail else "exit %s" % j.get("rc")
+        if any(_MODEL_ERR.search(x) for x in tail[-6:]):
+            last = MODEL_NOT_AVAILABLE   # MODELS-1: a CLI's "issue with the selected model ... --model" never shows on a tile
         th = j.get("thread") if Jobs.known(j.get("thread")) else None
         tiles.append({"key": key, "kind": "job", "run": j.get("id"), "thread": th, "title": j.get("title") or j.get("command") or "job",
                       "agent": Jobs.is_agent(j),       # the activity lights (2026-10-25): an agent's job glows green, a job amber
