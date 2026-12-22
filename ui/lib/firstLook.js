@@ -77,7 +77,7 @@ const EN = {
   howUse: 'Use this', howNot: 'Not now', howApplied: 'In use. Change it any time at /persona.', howDropped: 'Left out. It stays here if you change your mind.',
   cardsTitle: 'On your computer',
   fetch: 'Bring it here', fetching: 'asked',
-  noCourier: 'Bringing a file back needs the courier once: Fetch on my computer, below.',
+  noCourier: 'Bringing a file back needs the courier once: Get a song from a link, below.',
 }
 
 const RU = {
@@ -116,7 +116,7 @@ const RU = {
   howUse: 'Использовать', howNot: 'Не сейчас', howApplied: 'Используется. Изменить можно в /persona.', howDropped: 'Не используется. Останется здесь, если передумаете.',
   cardsTitle: 'На вашем компьютере',
   fetch: 'Принести сюда', fetching: 'запрошено',
-  noCourier: 'Чтобы принести файл, один раз нужен курьер: «Принести на компьютере» ниже.',
+  noCourier: 'Чтобы принести файл, один раз нужен курьер: «Песня по ссылке» ниже.',
 }
 
 const LOOK_TEXT = { en: EN, ru: RU }
