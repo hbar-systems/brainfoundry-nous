@@ -257,6 +257,8 @@ def test_bridge_auto_posture_keeps_sudo_on_a_card(monkeypatch, tmp_path):
     for c in ("sudo ls", "echo x && sudo rm -rf /", "x | sudo tee /etc/f", "(sudo id)"):
         assert not m._codex_auto_allows("Bash", {"command": c}), c
     assert not m._codex_auto_allows("orfeo_post", {})
+    for c in ("rm -rf out/x", "cd a && rm b", "git clean -fdx"):     # IJAZ-READY-1: deletes ask in auto
+        assert not m._codex_auto_allows("Bash", {"command": c}), c
     monkeypatch.setenv("CC_POSTURE", "cards")
     assert not m._codex_auto_allows("Bash", {"command": "ls"})
     monkeypatch.setenv("CC_POSTURE", "auto")

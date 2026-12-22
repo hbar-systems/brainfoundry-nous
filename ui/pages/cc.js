@@ -640,6 +640,10 @@ const SEATS = ['claude', 'codex', 'local']
 // PANES-FOCUS-1 (2026-11-27, hbar's screenshot: the strip took a third of each small pane on /systems): `small` (a pane
 // in the /systems grid, not in focus) shows only the "tools" mark until pressed; that press opens it for this pane
 // only and is not remembered, so the large panes and the console keep their own choice.
+// IJAZ-READY-1 (2026-12-22): the three postures in a member's words. auto keeps sudo, connected-app writes and
+// deletes on a card (cc_guard.ASK_DELETES); spending rests on the persona, not on the gate.
+const POSTURE_PLAIN = [['cards', 'Ask me before every step'], ['auto', 'Only before sends, spending and deletes'], ['judged', 'Let a judge decide']]
+
 function ToolLine({ look, setLook, text, density, onFont, defaults, onDefault, scope, setScope, posture, setPosture, extra, small }) {
   const [wide, setOpen] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -717,7 +721,7 @@ function ToolLine({ look, setLook, text, density, onFont, defaults, onDefault, s
         {posture ? (
           <span style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
             <span style={lbl}>posture</span>
-            {['cards', 'auto', 'judged'].map(p => <Chip key={p} on={posture === p} onClick={() => setPosture(p)} title="how much your own box asks (all conversations, from the next turn)">{p}</Chip>)}
+            {POSTURE_PLAIN.map(([p, words]) => <Chip key={p} on={posture === p} onClick={() => setPosture(p)} title={`${words} (${p}; every conversation, from the next turn)`}>{p}</Chip>)}
           </span>
         ) : null}
       </>}
@@ -4393,7 +4397,7 @@ function CC() {
           {!paneMode && !hidden.handsfree && loggedIn && canTalk ? <span><a onClick={() => setHandsfreeSaved(!handsfree)} title="What you say sends by itself; after the answer has finished speaking, listening restarts" style={{ color: handsfree ? C.gold : C.dim, cursor: 'pointer', textDecoration: 'underline' }}>hands-free {handsfree ? 'on' : 'off'}</a></span> : null}
           {showDetails && usage && usage.today ? <span><a onClick={() => openPane({ route: '/system', title: 'System' })} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>today {usage.today.turns} turn{usage.today.turns === 1 ? '' : 's'} · {kTok(usage.today.in)} in · {kTok(usage.today.out)} out{usage.today.cost !== null && usage.today.cost !== undefined ? ` · $${usage.today.cost.toFixed(2)}` : ''}</a></span> : null}
           {showDetails && health && health.hands ? <span>hands: {health.hands}{health.writes ? ' · writes need your Send' : ' · read only'}</span> : null}
-          {showDetails && health && health.box ? <span>this box: {health.posture === 'auto' ? 'auto posture, sudo and app writes ask' : health.posture === 'judged' ? 'judged posture, TypeSafe scores each action' : 'edits and commands need your Allow'}</span> : null}
+          {showDetails && health && health.box ? <span title="how much your brain asks before it acts on this box (every conversation, from the next message)">asks: {POSTURE_PLAIN.map(([p, words]) => <React.Fragment key={p}>{p === 'cards' ? '' : ' · '}<a onClick={() => setPosture(p)} style={{ color: (health.posture || 'cards') === p ? C.gold : C.faint, cursor: 'pointer', textDecoration: 'underline', fontWeight: (health.posture || 'cards') === p ? 600 : undefined }}>{words}</a></React.Fragment>)}</span> : null}
           {!paneMode && stripItems(otherJobs, [], hiddenJobs).length ? (() => { const items = stripItems(otherJobs, [], hiddenJobs); const first = items[0]; return <span title="A job started by another conversation finished; its tile is there, not here. The board lists every job.">{stripLabel(items)}{first.href ? <> · <a href={first.href} style={{ color: C.gold, cursor: 'pointer', textDecoration: 'underline' }}>open</a></> : null} · <a onClick={() => hideJob(first)} style={{ color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>dismiss</a>{items.length > 1 ? <> · <a onClick={() => openPane({ route: '/board', title: 'Board' })} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>board</a></> : null}</span> })() : null}
           {!paneMode && health && (health.runs || []).some(r => r.thread !== cur) ? <span><a onClick={() => openThreads(false)} style={{ color: C.gold, cursor: 'pointer', textDecoration: 'underline' }}>{(() => { const n = (health.runs || []).filter(r => r.thread !== cur).length; return n === 1 ? 'another conversation is answering' : `${n} other conversations are answering` })()}</a></span> : null}
           {health && health.cards_waiting > 0 ? <span><a onClick={openWaitingCard} title="open the card: its conversation, or the board beside the chat for a thread still starting" style={{ color: '#d4b86a', cursor: 'pointer', textDecoration: 'underline', fontWeight: 600 }}>{health.cards_waiting === 1 ? 'a card waits for you' : `${health.cards_waiting} cards wait for you`}</a></span> : null}

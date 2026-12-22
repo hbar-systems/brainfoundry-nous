@@ -4802,7 +4802,9 @@ def _codex_auto_allows(tool: str, inp: dict, seat: str = "codex") -> bool:
     if not CODEX_GATE["ok"] or _posture_current() != "auto" or tool in BOX_ALWAYS_ASK:
         return False
     if tool == "Bash":
-        return not _SUDO_ANY.search(str((inp or {}).get("command", "")))
+        cmd = str((inp or {}).get("command", ""))
+        # IJAZ-READY-1: auto is "only before sends, spending and deletes": a delete still asks
+        return not _SUDO_ANY.search(cmd) and not cc_guard.DELETE_COMMAND.search(cmd)
     return True
 
 

@@ -32,7 +32,7 @@ def test_hook_settings_shape():
     assert s["permissions"] == {"deny": G.DENY_ALWAYS, "ask": G.ASK_SECRETS}             # the .env rule rides with the hook (2026-11-13)
     # JOBS-SURVIVE 2026-11-16: Edit rules only (they cover Write); a Write(...) rule printed a warning in every job
     assert G.DENY_ALWAYS == ["Edit(**/.env)", "Edit(**/.env.*)"]
-    assert json.loads(G.hook_settings("auto", "p", "h", "q", 1))["permissions"]["ask"] == G.ASK_ALWAYS + G.ASK_SECRETS
+    assert json.loads(G.hook_settings("auto", "p", "h", "q", 1))["permissions"]["ask"] == G.ASK_ALWAYS + G.ASK_DELETES + G.ASK_SECRETS
 
 
 @pytest.mark.parametrize("cmd,want", [
@@ -186,3 +186,13 @@ def test_secret_reads_raise_a_card_in_every_posture(monkeypatch):
     monkeypatch.setenv("CC_SECRET_READ_EXTRA", "Read(//srv/keys/**), Bash(rm *), junk")
     ask = json.loads(G.hook_settings("cards", "p", "h", "q", 1))["permissions"]["ask"]
     assert "Read(//srv/keys/**)" in ask and "Bash(rm *)" not in ask and "junk" not in ask
+
+
+def test_auto_keeps_deletes_on_a_card():
+    """IJAZ-READY-1: auto is offered as "Only before sends, spending and deletes"."""
+    for posture in ("cards", "judged"):
+        assert not set(G.ASK_DELETES) & set(json.loads(G.hook_settings(posture, "p", "h", "q", 1))["permissions"]["ask"])
+    for c in ("rm -rf x", "ls; rm a", "git clean -fd", "find . -name x -delete", "rmdir d", "x && unlink f"):
+        assert G.DELETE_COMMAND.search(c), c
+    for c in ("python3 run.py", "cat firm.txt", "ls -la", "grep -r rmx ."):
+        assert not G.DELETE_COMMAND.search(c), c
