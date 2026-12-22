@@ -190,11 +190,13 @@ def test_missing_codex_names_the_owners_one_command(monkeypatch, tmp_path):
 
 
 def test_sign_in_panel_says_who_installs_it():
-    assert "const codexMissing = (cx) =>" in CC_JS
-    words = CC_JS.split("const codexMissing = (cx) =>", 1)[1].split("\nfunction ", 1)[0]
-    assert "the owner of this box installs it with one command" in words and "There is nothing for you to type" in words
-    assert "(cx && cx.install)" in words
+    # ASK-OPERATOR-1 (2026-12-22): who installs it is a press now; the owner's command (cc_codex.install_command)
+    # travels inside the ask (scripts/cc/cc_ask_operator.py), never as a line on the member's screen
+    assert "const codexMissing = () =>" in CC_JS
+    words = CC_JS.split("const codexMissing = () =>", 1)[1].split("\nfunction ", 1)[0]
+    assert "There is nothing for you to type" in words and "install-codex.sh" not in words
     assert "{health && health.codex && !health.codex.installed && (" in CC_JS and "{codexMissing(health.codex)}" in CC_JS
+    assert '<AskOperator kind="codex-install" words={CODEX_ASK} />' in CC_JS
     assert "the box\\'s admin installs it" not in CC_JS
     inst = (ROOT / "scripts" / "cc" / "install.sh").read_text()
     assert 'CODEX_INSTALL="bash scripts/cc/install-codex.sh${MEMBER:+ $MEMBER}"' in inst and "s|__CODEX_INSTALL__|$CODEX_INSTALL|g" in inst
