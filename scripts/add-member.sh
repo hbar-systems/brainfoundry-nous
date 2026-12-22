@@ -287,23 +287,41 @@ console.$HANDLE.brainfoundry.ai {
         uri strip_prefix /api/bf
         reverse_proxy localhost:$M_API_PORT
     }
-    @login not path /api/bf/documents/import-laptop/helper.py /api/bf/documents/import-laptop/check /api/bf/documents/import-laptop/file /api/bf/documents/import-laptop/finish /api/bf/documents/import-laptop/refused /api/bf/laptop/agent.sh /api/bf/laptop/agent.ps1 /api/bf/laptop/courier.sh /api/bf/music/courier/c/hello /api/bf/music/courier/c/next /api/bf/music/courier/c/upload /api/bf/music/courier/c/fail
-    basicauth @login {
-        $HANDLE <hash of the member's console password: caddy hash-password>
+    # NO-SIGNIN-1 (2026-12-22): a request from another site or from a sandboxed desk page (an opaque origin)
+    # that carries no login gets a plain 401 without WWW-Authenticate, so the browser never raises its own
+    # sign-in box over a console that is already signed in. This handle can only refuse; everything that
+    # reaches an upstream sits inside the one handle below, behind basicauth, so the order of the handles
+    # cannot open anything. A page load (Sec-Fetch-Dest: document) and the console's own requests still get
+    # the normal login.
+    @quiet {
+        not header Authorization *
+        header Sec-Fetch-Site *
+        not header Sec-Fetch-Site same-origin
+        not header Sec-Fetch-Dest document
     }
-    @claude path /claude /claude/*
-    handle @claude {
-        reverse_proxy unix//run/claude-tab-$HANDLE/ttyd.sock {
-            header_up X-CC-Operator {\$$TOKEN_VAR}
+    handle @quiet {
+        header Content-Type "text/html; charset=utf-8"
+        header Cache-Control no-store
+        respond "<!doctype html><meta charset=utf-8><p style='font:14px system-ui;color:#555;padding:16px'>Not signed in here. Reload the console tab to sign in again.</p>" 401
+    }
+    handle {
+        basicauth {
+            $HANDLE <hash of the member's console password: caddy hash-password>
         }
-    }
-    @cc path /cc /cc/*
-    handle @cc {
-        reverse_proxy localhost:$M_CC_PORT {
-            header_up X-CC-Operator {\$$TOKEN_VAR}
+        @claude path /claude /claude/*
+        handle @claude {
+            reverse_proxy unix//run/claude-tab-$HANDLE/ttyd.sock {
+                header_up X-CC-Operator {\$$TOKEN_VAR}
+            }
         }
+        @cc path /cc /cc/*
+        handle @cc {
+            reverse_proxy localhost:$M_CC_PORT {
+                header_up X-CC-Operator {\$$TOKEN_VAR}
+            }
+        }
+        reverse_proxy localhost:$M_UI_PORT
     }
-    reverse_proxy localhost:$M_UI_PORT
 }
 CADDY
 say ""

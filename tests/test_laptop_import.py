@@ -356,7 +356,9 @@ def test_member_gets_the_caddy_opening_and_in_folder():
     for route in ("helper.py", "check", "file", "finish"):
         assert f"/api/bf/documents/import-laptop/{route}" in opened
     assert "token" not in opened and "status" not in opened and "*" not in opened
-    assert block.index("handle @import") < block.index("basicauth @login")
+    # NO-SIGNIN-1 (2026-12-22): the login and every proxy sit in one `handle {}`; the import door and the
+    # quiet 401 (which only refuses) come before it
+    assert block.index("handle @import") < block.index("handle @quiet") < block.index("    handle {\n        basicauth {")
     assert "uri strip_prefix /api/bf" in block
     assert 'install -d -o "$HANDS_USER"' in text
     sys.path.insert(0, str(ROOT / "scripts"))
