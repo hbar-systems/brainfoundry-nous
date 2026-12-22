@@ -44,6 +44,11 @@ PUBLIC_DOORS = {
     "/documents/import-laptop/refused": "IMPORT-PACE-1 2026-11-24: the run's refused file names and codes under its survey-only one-run token; "
                                         "only names the run listed are kept; 8 MB cap; awaiting hbar's review",
     "/documents/import-laptop/check": "POST: the survey's inventory (names, sizes, dates; no content) under a survey-only one-run token minted by the owner; 64 MB cap, paths cleaned; MOVE-IN-2 2026-11-16, awaiting hbar's review",
+    "/music/courier/c/hello": "MUSIC-GO-1 2026-12-21: a one-time pairing code (cpr_, 1 h, used once, sha256 only on the brain) minted by "
+                              "the owner, traded for a courier key (cou_, sha256 only, revocable); awaiting hbar's review",
+    "/music/courier/c/fail": "MUSIC-GO-1: the courier key; only a fetch this courier holds; 600-character error kept",
+    "/music/courier/c/upload": "MUSIC-GO-1: the courier key; only a fetch this courier holds; audio extensions only; size cap "
+                               "(MUSIC_COURIER_MAX_MB, 300); kept as a file in music-inbox/ by descriptor, never read or remembered",
     "/v1/federation/dm/receive": "ED25519 signature over the payload; size and rate bounds",
     "/harmonics/exchange": "contributor signature verified; receiver records its own row",
     "/harmonics/score": "scoring open; record=true checks the owner key in the handler (SEC-1)",
@@ -60,6 +65,11 @@ PUBLIC_SCRIPT_DOORS = {
                         "rules of brain_import.py and the Host's address (validated); no key in the address, no state, "
                         "no-store; it only calls the four token paths; SPOKE-3 2026-11-16, awaiting hbar's review",
     "/laptop/agent.ps1": "the same agent for Windows PowerShell 5.1; SPOKE-3 2026-11-16, awaiting hbar's review",
+    "/laptop/courier.sh": "MUSIC-GO-1 2026-12-21: the music courier for Mac and Linux, rendered from scripts/import/courier.sh "
+                          "with the Host's address (validated); no key in the address, no state, no-store. It installs a "
+                          "LaunchAgent / systemd user service that polls /music/courier/c/next and runs the official yt-dlp "
+                          "(SHA-256 checked against the release); the installed script is never re-fetched from the brain; "
+                          "awaiting hbar's review",
 }
 SCRIPT_SUFFIXES = (".sh", ".ps1", ".py", ".bat", ".cmd", ".command", ".exe", ".pkg", ".dmg", ".msi", ".app")
 

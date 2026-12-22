@@ -279,14 +279,15 @@ $HANDLE.brainfoundry.ai {
 console.$HANDLE.brainfoundry.ai {
     # Laptop import (docs/IMPORT.md): the helper on the person's computer carries a one-time
     # token, never this password. Only the four token-gated paths and the two agent scripts
-    # (public, no state; SPOKE-3), straight to the api (the
+    # (public, no state; SPOKE-3), and the music courier's script and courier-key door
+    # (MUSIC-GO-1, /laptop/courier.sh, the four /music/courier/c/ paths), straight to the api (the
     # console's own proxy would add the owner key); minting a token stays behind the login.
-    @import path /api/bf/documents/import-laptop/helper.py /api/bf/documents/import-laptop/check /api/bf/documents/import-laptop/file /api/bf/documents/import-laptop/finish /api/bf/documents/import-laptop/refused /api/bf/laptop/agent.sh /api/bf/laptop/agent.ps1
+    @import path /api/bf/documents/import-laptop/helper.py /api/bf/documents/import-laptop/check /api/bf/documents/import-laptop/file /api/bf/documents/import-laptop/finish /api/bf/documents/import-laptop/refused /api/bf/laptop/agent.sh /api/bf/laptop/agent.ps1 /api/bf/laptop/courier.sh /api/bf/music/courier/c/hello /api/bf/music/courier/c/next /api/bf/music/courier/c/upload /api/bf/music/courier/c/fail
     handle @import {
         uri strip_prefix /api/bf
         reverse_proxy localhost:$M_API_PORT
     }
-    @login not path /api/bf/documents/import-laptop/helper.py /api/bf/documents/import-laptop/check /api/bf/documents/import-laptop/file /api/bf/documents/import-laptop/finish /api/bf/documents/import-laptop/refused /api/bf/laptop/agent.sh /api/bf/laptop/agent.ps1
+    @login not path /api/bf/documents/import-laptop/helper.py /api/bf/documents/import-laptop/check /api/bf/documents/import-laptop/file /api/bf/documents/import-laptop/finish /api/bf/documents/import-laptop/refused /api/bf/laptop/agent.sh /api/bf/laptop/agent.ps1 /api/bf/laptop/courier.sh /api/bf/music/courier/c/hello /api/bf/music/courier/c/next /api/bf/music/courier/c/upload /api/bf/music/courier/c/fail
     basicauth @login {
         $HANDLE <hash of the member's console password: caddy hash-password>
     }

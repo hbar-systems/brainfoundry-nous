@@ -20,6 +20,7 @@ import FirstSignIn from '../components/FirstRun'
 import SignInSteps from '../components/SignInSteps'
 import SeatChoice from '../components/SeatChoice'
 import { useSeatSwitch, SEAT_WORD } from '../components/SeatSwitch'
+import { SlashList, RestWords, useCommands, filterCommands, slashQuery } from '../components/SlashList'
 import { currentStep, showFirstRun } from '../lib/firstRun'
 import { CARDS_WAIT, readJson, retryIn, underLive } from '../lib/opening'
 import { VEILS, readWall, setVeil, clearWall, setWallFromFile } from '../lib/wallpaper'
@@ -2519,13 +2520,31 @@ function CC() {
     }
   }
   const lcSeat = health && health.local
-  const seatSw = useSeatSwitch({ seat, model: seatModel, thread: cur, onPick: pickSeat, small: !!paneMode && !paneBig,   // a focused pane shows every seat
+  const seatSw = useSeatSwitch({ seat, model: seatModel, models: (curThread && curThread.models) || {}, thread: cur, onPick: pickSeat, small: !!paneMode && !paneBig,   // a focused pane shows every seat
     open: seatOpen, setOpen: (o) => { setSeatOpen(o); if (!o) setSeatNote('') }, note: seatNote,
     onOpen: (route) => { setSeatOpen(false); openPane(route === CODEX_LOGIN.route ? CODEX_LOGIN : { route, title: route === '/terminal' ? 'Terminal' : route }) },
     // the way back to the sign-in screen from the private brain (SEAT-3): the choice is undone, nothing else
     foot: lcSeat && lcSeat.chosen && lcSeat.engine === 'native' ? (
       <a onClick={() => fetch('/cc/seat/private', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: false }) }).then(() => loadHealth(true)).catch(() => {})}
         title="back to the sign-in screen: Claude or ChatGPT answer better" style={{ ...mono, fontSize: '11px', color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>sign in instead</a>) : null })
+  // SEATS-2: the "/" list for this thread's seat (GET /cc/commands), the words at rest beside the seat, and the effort
+  // and plan picked on a blank page (they ride with the new thread's first message)
+  const [cmdTick, setCmdTick] = useState(0)
+  const cmds = useCommands({ thread: cur, seat, fallback: SLASH, tick: cmdTick })
+  const [slashSel, setSlashSel] = useState(0)
+  const [slashShut, setSlashShut] = useState(null)   // the draft at which Esc closed the list
+  const [newHeld, setNewHeld] = useState({})
+  const newHeldRef = useRef({}); newHeldRef.current = newHeld
+  const slashQ = slashQuery(draft)
+  const slashItems = slashQ !== null && slashShut !== draft && (claudeIn || codexIn || localIn) ? filterCommands(cmds.items, slashQ) : []
+  useEffect(() => { setSlashSel(0) }, [slashQ])
+  useEffect(() => { if (slashShut !== null && draft !== slashShut) setSlashShut(null) }, [draft])   // Esc closes for this text only
+  useEffect(() => { if (!active) setCmdTick(t => t + 1) }, [active])
+  const runningJobs = jobs.filter(j => j.ended === null).length
+  const restWords = [...cmds.rest.filter(w => !/ running$/.test(w)),
+                     ...(!cur || String(cur).startsWith('new') ? [newHeld.effort && newHeld.effort[seat] ? `effort ${newHeld.effort[seat]}` : '', seat === 'claude' && newHeld.plan ? 'plan' : ''] : []),
+                     runningJobs ? `${runningJobs} running` : ''].filter(Boolean)
+  const takeSlash = (it) => { setDraft(it.c + ' '); setSlashShut(it.c + ' '); setTimeout(() => { const b = boxRef.current; if (b) { b.focus(); try { b.setSelectionRange(it.c.length + 1, it.c.length + 1) } catch {} } }, 0) }
   // The thread's look (the tool line, 2026-10-13): kept on the box with the thread, changed here at once, written
   // back a moment after the last touch so a drag round the wheel is one write.
   // SKIN-4 (2026-11-24): the thread id is the key everywhere. The look is read by id (GET /cc/threads/style), never
@@ -3443,7 +3462,7 @@ function CC() {
   // Anything else starting with a slash goes to the reasoner (its custom commands still work).
   async function slash(text) {
     const [cmd, ...rest] = text.slice(1).split(/\s+/); const arg = rest.join(' ').trim()
-    press('slash', slashName(text, SLASH), curRef.current)   // the command word only, never its argument (USAGE-1)
+    press('slash', slashName(text, [...SLASH, ...cmds.items]), curRef.current)   // the command word only, never its argument (USAGE-1)
     if (cmd === 'new') { fresh(); return true }
     if (cmd === 'stop') { await stopTurn(); return true }
     if (cmd === 'posture') {
@@ -3532,6 +3551,50 @@ function CC() {
       const where = (j) => (j.thread && j.thread !== 'unknown' ? (j.thread === curRef.current ? '' : ' (another conversation)') : ' (no conversation)')
       setTurns(t => [...t, { who: 'brain', text: (running.length ? running.map(j => `running: ${j.id} ${j.title}${where(j)}`).join('\n') : 'No job running.') + (done.length ? '\n\nRecent: ' + done.map(j => `${j.id} exit ${j.rc}, ${j.title}${where(j)}`).join('; ') : '') }])
       return true
+    }
+    // SEATS-2: effort and plan are held on the thread; a new thread takes them with its first message
+    const savedThread = cur && !String(cur).startsWith('new') ? cur : null
+    const say = (text, error) => setTurns(t => [...t, { who: 'brain', text, ...(error ? { error: true } : {}) }])
+    if (cmd === 'effort') {
+      const st = seatRef.current
+      const lv = (arg || '').toLowerCase().trim()
+      if (!['claude', 'codex'].includes(st)) { say(`${SEAT_WORD[st] || st} has no effort setting.`); return true }
+      const now = savedThread ? ((curThread && curThread.effort && curThread.effort[st]) || '') : ((newHeld.effort || {})[st] || '')
+      if (!lv) { say(`Effort on ${SEAT_WORD[st]} here: ${now || 'its default'}. /effort low, medium, high, xhigh, max, or default.`); return true }
+      if (!['low', 'medium', 'high', 'xhigh', 'max', 'default', 'auto'].includes(lv)) { say(`Effort is low, medium, high, xhigh, max or default; not "${arg}".`, true); return true }
+      const dflt = lv === 'default' || lv === 'auto'
+      if (!savedThread) {
+        setNewHeld(h => { const e = { ...(h.effort || {}) }; if (dflt) delete e[st]; else e[st] = lv; return { ...h, effort: e } })
+        say(dflt ? `Effort back to ${SEAT_WORD[st]}'s default.` : `Effort ${lv} on ${SEAT_WORD[st]}, from this thread's first message.`); return true
+      }
+      const r = await fetch('/cc/threads/effort', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ thread: savedThread, seat: st, level: lv }) }).catch(() => null)
+      const d = r ? await r.json().catch(() => ({})) : {}
+      say(r && r.ok ? (d.effort ? `Effort ${d.effort} on ${SEAT_WORD[st]}, for this thread from its next turn.` : `Effort back to ${SEAT_WORD[st]}'s default for this thread.`) : (d.error || 'The bridge did not answer; nothing changed.'), !(r && r.ok))
+      loadThreads(); setCmdTick(t => t + 1); return true
+    }
+    if (cmd === 'plan') {
+      if (seatRef.current !== 'claude') { say('Plan mode is a Claude seat setting. /model claude switches this thread to it.'); return true }
+      const off = /^(off|stop|no|build|done)$/i.test(arg)
+      const ask = !off && arg && !/^(on|yes)$/i.test(arg) ? arg : ''
+      if (!savedThread) setNewHeld(h => ({ ...h, plan: !off }))
+      else {
+        const r = await fetch('/cc/threads/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ thread: savedThread, on: !off }) }).catch(() => null)
+        if (!(r && r.ok)) { say('The bridge did not answer; plan mode did not change.', true); return true }
+        loadThreads(); setCmdTick(t => t + 1)
+      }
+      say(off ? 'Plan mode off: the next turns may change things again, through your Allow as always.' : 'Plan mode: the next turns read and plan, and change nothing. /plan off when you want it built.')
+      if (ask) setTimeout(() => send(ask), 0)
+      return true
+    }
+    if (seatRef.current === 'claude' && ['context', 'usage', 'cost', 'compact', 'recap', 'mcp', 'goal', 'output-style'].includes(cmd)) {
+      if (!savedThread) { say('This thread has no conversation yet; say something first.'); return true }
+      const c2 = cmd === 'cost' ? 'usage' : cmd
+      const wait = { who: 'brain', text: `/${c2}${c2 === 'compact' ? ': shortening this thread, about a minute' : ''}…`, seatcmd: true }
+      setTurns(t => [...t, wait])
+      const r = await fetch('/cc/seat-command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ thread: savedThread, text: `/${c2}${arg ? ' ' + arg : ''}` }) }).catch(() => null)
+      const d = r ? await r.json().catch(() => ({})) : {}
+      setTurns(t => t.map(x => (x === wait ? { who: 'brain', text: r && r.ok ? d.text : (d.error || 'The bridge did not answer.'), ...(r && r.ok && d.ok !== false ? {} : { error: true }) } : x)))
+      setCmdTick(t => t + 1); return true
     }
     if (cmd === 'help' || cmd === '') {
       setTurns(t => [...t, { who: 'brain', text: 'Here: /new (new thread), /model (who answers this thread and on which model: /model alone lists them, /model opus|codex|open|<name> switches), /posture cards|auto|judged (how much your own box asks), /seat claude|codex|local (the seat on its default model), /files, /jobs, /talk (speak instead of typing; /talk free on for hands-free), /voice on|off|list, /guide (the guide and tutorial), /pane /graph (open a pane), /help. Other slash commands go to the reasoner.' }])
@@ -3652,7 +3715,10 @@ function CC() {
     try {
       const r = await fetch('/cc/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ message: text, new: isNew, thread: isNew ? null : key, stream: true, reasoner: seatRef.current,
-                                                   ...(modelRef.current !== undefined ? { model: modelRef.current } : {}) }) })
+                                                   ...(modelRef.current !== undefined ? { model: modelRef.current } : {}),
+                                                   ...(isNew && newHeldRef.current.effort && Object.keys(newHeldRef.current.effort).length ? { effort: newHeldRef.current.effort } : {}),
+                                                   ...(isNew && newHeldRef.current.plan ? { plan: true } : {}) }) })
+      if (isNew) setNewHeld({})
       freshRef.current = false
       let data = null
       if (r.ok && (r.headers.get('content-type') || '').includes('text/event-stream') && r.body) {
@@ -3782,9 +3848,14 @@ function CC() {
     if (e.key === 'Escape' && active) { e.preventDefault(); stopTurn(); return }
     if (e.key === 'Escape' && listening) { e.preventDefault(); stopListening(false); return }
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && active && draft.trim()) { e.preventDefault(); sendNow(); return }
-    if (e.key === 'Tab' && draft.startsWith('/') && !/\s/.test(draft)) {
-      const m = SLASH.find(s => s.c.startsWith(draft))
-      if (m) { e.preventDefault(); setDraft(m.c + ' '); return }
+    if (slashItems.length) {   // SEATS-2: the "/" list
+      if (e.key === 'ArrowDown') { e.preventDefault(); setSlashSel(i => (i + 1) % slashItems.length); return }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setSlashSel(i => (i - 1 + slashItems.length) % slashItems.length); return }
+      if (e.key === 'Escape') { e.preventDefault(); setSlashShut(draft); return }
+      const it = slashItems[Math.min(slashSel, slashItems.length - 1)]
+      if (e.key === 'Tab') { e.preventDefault(); takeSlash(it); return }
+      // Enter on a whole command runs it; on part of one it takes the highlighted one first
+      if (e.key === 'Enter' && !e.shiftKey && !slashItems.some(x => x.c === draft.trim())) { e.preventDefault(); takeSlash(it); return }
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send() }
   }
@@ -4151,17 +4222,7 @@ function CC() {
           <div ref={endRef} />
         </div>
 
-        {draft.startsWith('/') && !/\s/.test(draft) && SLASH.some(s => s.c.startsWith(draft)) && (
-          <div style={{ ...mono, marginTop: '12px', border: `1px solid ${C.line}`, borderRadius: '10px', backgroundColor: C.card, padding: '6px 0', fontSize: '12px' }}>
-            {SLASH.filter(s => s.c.startsWith(draft)).map(s => (
-              <div key={s.c} onClick={() => { setDraft(s.c + ' '); boxRef.current && boxRef.current.focus() }}
-                style={{ display: 'flex', gap: '14px', padding: '5px 12px', cursor: 'pointer', color: C.ink }}>
-                <span style={{ color: C.gold, minWidth: '64px' }}>{s.c}</span><span style={{ color: C.dim }}>{s.d}</span>
-              </div>
-            ))}
-            <div style={{ padding: '4px 12px 0', color: C.faint, fontSize: '11px' }}>Tab completes. Other slash commands go to the reasoner.</div>
-          </div>
-        )}
+        {slashItems.length > 0 && <SlashList items={slashItems} sel={Math.min(slashSel, slashItems.length - 1)} onPick={takeSlash} onHover={setSlashSel} seatName={SEAT_WORD[seat] || seat} />}
         {/* the quiet console (2026-11-12): with the footer hidden, the status line shows only while an answer runs */}
         {!paneMode && (active || !footQuiet || (srv && srv.slot_wait)) && (() => {
           const live = [...turns].reverse().find(x => x.live)
@@ -4241,7 +4302,7 @@ function CC() {
           <input ref={fileRef} type="file" multiple style={{ display: 'none' }} onChange={e => { setFiles(f => [...f, ...Array.from(e.target.files || [])]); e.target.value = '' }} />
           {/* who answers, at rest: one pill, few words; one press opens the list above (SEAT-SWITCH-1) */}
           {/* its own slim line right above the box (order -1), so the box keeps its width; inline in a narrow pane */}
-          {loggedIn && <span style={paneMode ? { flex: '0 0 auto', alignSelf: 'center' } : { flex: '0 0 100%', order: -1, display: 'flex' }}>{seatSw.pill}</span>}
+          {loggedIn && <span style={paneMode ? { flex: '0 0 auto', alignSelf: 'center' } : { flex: '0 0 100%', order: -1, display: 'flex', minWidth: 0 }}>{seatSw.pill}{!paneMode && <RestWords words={restWords} onPress={() => { setDraft('/'); setSlashShut(null); boxRef.current && boxRef.current.focus() }} />}</span>}
           {/* the quiet console (2026-11-06): with the input buttons hidden, Enter sends, drop or paste attaches,
               voice runs hands-free and Esc stops; a stop shows only while an answer runs */}
           {hidden.inputbuttons && active && (paneMode

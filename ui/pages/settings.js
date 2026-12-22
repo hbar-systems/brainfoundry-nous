@@ -663,8 +663,8 @@ function KeysPanel() {
 
 // ---------- Seats (SEAT-SWITCH-1, 2026-12-21) ----------
 // Who answers in the console: every seat and model the bridge knows, the faded ones with the one step that turns them
-// on. A thread switches from its own composer (the pill, or /model); here a Claude chip sets the brain-wide default for
-// threads that hold no model of their own (the bridge's CC_MODEL, as /model did before).
+// on. A thread switches from its own composer (the pill, or /model); here a Claude chip sets the model NEW threads start
+// on (EFFICIENCY-2: the bridge's CC_NEW_MODEL; a thread holds the model it began on, so running threads never move).
 function SeatsPanel() {
   const [cat, setCat] = useState(null)
   const [note, setNote] = useState('')
@@ -673,15 +673,77 @@ function SeatsPanel() {
   const claude = cat && (cat.seats || []).find(x => x.seat === 'claude')
   const pick = async (seat, model) => {
     if (seat !== 'claude') { setNote('Codex and the open model switch per thread: the pill beside the composer, or /model there.'); return }
-    const want = model || (claude && claude.default_model) || ''
-    const r = await fetch('/cc/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: want }) }).catch(() => null)
-    setNote(r && r.ok ? `New threads on Claude now start on ${want || 'the CLI default'}. A thread's own pick stays its own.` : 'Not saved; the bridge did not answer.')
+    const want = model || (claude && (claude.new_model || claude.default_model)) || ''
+    const r = await fetch('/cc/model', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: want, scope: 'new' }) }).catch(() => null)
+    setNote(r && r.ok ? `New threads on Claude now start on ${want || 'the CLI default'}. Threads already running keep their model.` : 'Not saved; the bridge did not answer.')
     load(true)
   }
   return (
     <div style={{ paddingTop: 8 }}>
-      <SeatBoard seat="claude" model={(claude && claude.default_model) || ''} cat={cat} onPick={pick} note={note}
+      <SeatBoard seat="claude" model={(claude && (claude.new_model || claude.default_model)) || ''} cat={cat} onPick={pick} note={note}
         onOpen={(route) => { window.location.href = route }} onRecheck={() => load(true)} />
+    </div>
+  )
+}
+
+// ---------- Any model: addresses (SEATS-2, 2026-12-21) ----------
+// hbar 2026-12-21: "what if people use Gemini or grok or what else...?" One seat for all of them: a Chat Completions
+// address, its key and its models, entered here once; the models show up as chips in the switchboard (docs/seats.md).
+// The key is kept on the box (the bridge's endpoints.json, 0600) and never comes back to this page.
+const AUTH_WORD = { bearer: 'Bearer key', key: 'Key (fal)', none: 'no key' }
+function AddressesPanel() {
+  const blank = { name: '', base: '', auth: 'bearer', key: '', models: '', tools: true }
+  const [eps, setEps] = useState([])
+  const [form, setForm] = useState(blank)
+  const [line, setLine] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = () => fetch('/cc/seats/endpoints', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).then(d => d && setEps(d.endpoints || [])).catch(() => {})
+  useEffect(() => { load() }, [])
+  const post = (route, body) => fetch(route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(async r => ({ ok: r.ok, d: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, d: { error: 'the bridge did not answer' } }))
+  const save = async () => {
+    setBusy(true)
+    const { ok, d } = await post('/cc/seats/endpoints/save', { endpoint: form })
+    setBusy(false)
+    if (!ok) { setLine(d.error || 'not saved'); return }
+    setEps(d.endpoints || []); setLine(`${form.name} saved. Its models are in the switchboard now, under Any model.`); setForm(blank)
+  }
+  const test = async (name, model) => {
+    setLine(`asking ${name}…`)
+    const { d } = await post('/cc/seats/endpoints/test', { model: `${name}::${model}` })
+    setLine(d.line || d.error || 'no answer')
+  }
+  const remove = async (name) => { const { ok, d } = await post('/cc/seats/endpoints/remove', { name }); if (ok) { setEps(d.endpoints || []); setLine(`${name} removed.`) } }
+  const chip = (on, label, onClick) => (
+    <a role="button" aria-pressed={on ? 'true' : 'false'} onClick={onClick}
+      style={{ fontSize: 12, padding: '4px 10px', borderRadius: 12, cursor: 'pointer', whiteSpace: 'nowrap',
+               border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`, color: on ? 'var(--accent)' : 'var(--text-dim)' }}>{label}</a>)
+  return (
+    <div data-addresses="1" style={{ paddingTop: 18 }}>
+      <div style={{ fontSize: 12, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 }}>Any model: an address</div>
+      {eps.map(e => (
+        <div key={e.name} data-address={e.name} style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap', marginBottom: 8, fontSize: 13 }}>
+          <span style={{ color: 'var(--text)' }}>{e.name}</span>
+          <span style={{ color: 'var(--text-dim)', fontSize: 12 }}>{e.host} · {e.key_set ? 'key set' : 'no key'}{e.tools ? '' : ' · talk only'}</span>
+          {e.models.map(m => <a key={m} onClick={() => test(e.name, m)} title="send one tiny message to prove the address, key and model" style={{ fontSize: 12, color: 'var(--accent)', cursor: 'pointer' }}>test {m.split('/').pop()}</a>)}
+          <a onClick={() => setForm({ ...e, key: '', models: e.models.join(', ') })} style={{ fontSize: 12, color: 'var(--text-dim)', cursor: 'pointer', textDecoration: 'underline' }}>change</a>
+          <a onClick={() => remove(e.name)} style={{ fontSize: 12, color: 'var(--text-dim)', cursor: 'pointer', textDecoration: 'underline' }}>remove</a>
+        </div>
+      ))}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 8, maxWidth: 560 }}>
+        <input style={INPUT} value={form.name} placeholder="a short name: openrouter, groq, my-gpu" onChange={e => setForm({ ...form, name: e.target.value })} />
+        <input style={INPUT} value={form.base} placeholder="address: https://openrouter.ai/api/v1" onChange={e => setForm({ ...form, base: e.target.value })} />
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{Object.keys(AUTH_WORD).map(a => chip(form.auth === a, AUTH_WORD[a], () => setForm({ ...form, auth: a })))}</div>
+        {form.auth !== 'none' && <input style={INPUT} type="password" autoComplete="off" value={form.key} placeholder={eps.some(e => e.name === form.name) ? 'key (blank keeps the one on the box)' : 'key'} onChange={e => setForm({ ...form, key: e.target.value })} />}
+        <input style={INPUT} value={form.models} placeholder="models, as the provider writes them: qwen/qwen3-30b-a3b-instruct-2507, x-ai/grok-4" onChange={e => setForm({ ...form, models: e.target.value })} />
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {chip(form.tools, 'reads files', () => setForm({ ...form, tools: true }))}
+          {chip(!form.tools, 'talk only', () => setForm({ ...form, tools: false }))}
+          <span style={{ fontSize: 12, color: 'var(--text-dim)' }}>writes always ask you, on a card</span>
+        </div>
+        <div><button style={BTN} disabled={busy || !form.name || !form.base || !form.models} onClick={save}>{busy ? 'saving…' : 'save address'}</button></div>
+      </div>
+      {line && <div role="status" style={{ fontSize: 12, color: 'var(--text-dim)', marginTop: 8 }}>{line}</div>}
     </div>
   )
 }
@@ -2149,6 +2211,7 @@ export default function Settings() {
 
       <Section title="Seats" subtitle="Who answers in the console: Claude, Codex, an open model, and the model inside each.">
         <SeatsPanel />
+        <AddressesPanel />
       </Section>
 
       <Section title="Models" subtitle="Local Ollama is free. Cloud providers unlock when keyed.">

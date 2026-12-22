@@ -141,7 +141,7 @@ def test_labels():
     assert S.label("codex", "gpt-6.1-sol", c) == "Codex · GPT-6.1-Sol"
     assert S.label("claude", "opus", c) == "Claude · Opus"
     assert S.label("claude", "", c) == "Claude"
-    assert S.label("local", "llama3.2:3b") == "Open model · llama3.2:3b"
+    assert S.label("local", "llama3.2:3b") == "Any model · llama3.2:3b"
 
 
 # -------------------------------------------------------------- the per-thread hold ----

@@ -1,0 +1,62 @@
+# Science (kit): brain-app manifest
+#
+# General copy of the Science Experiment app, stripped for any member
+# (SOCIO-KIT-1, 2026-12-10). Log one experiment in the five-field schema
+# (hypothesis -> prediction -> method -> result -> critique), check it
+# against the standard, read your saved experiments back (Mine), ask your
+# corpus (Ask).
+#
+# Publishing is OFF by default. When the member turns it on in Settings,
+# a ready entry is written as one file to their own Files desk under a
+# destination name they set (files.save). Nothing else leaves the brain.
+#
+# Tilt slot: tilt.json in this bundle (empty) and kit/tilt.json on the
+# member's desk (files.read): field, links (shown, never fetched), corpus
+# folder. templates.json: worked examples for the kit's field.
+
+dialect: brain-app/v1
+id: science-kit
+name: Science
+version: 0.1.0
+description: Log a five-field experiment (hypothesis, prediction, method, result, critique), check it against the standard, read it back, ask your corpus. Publishing off until you turn it on.
+license: AGPL-3.0
+
+author:
+  name: BrainFoundry
+
+# The template repository this app ships in (AGPL source); a shipped app is copied, not cloned.
+repo: https://github.com/hbar-systems/brainfoundry-nous
+
+tab:
+  label: Science
+  route: /science-kit
+  order: 50
+
+entries:
+  ui_bundle: ./
+
+permissions:
+  - llm.invoke
+  - memory.read
+  - memory.write
+  - files.read
+  - files.write
+
+requires_layers:
+  - layer: episodic
+    mode: read
+  - layer: episodic
+    mode: append
+  - layer: semantic
+    mode: read
+  - layer: semantic
+    mode: append
+  - layer: procedural
+    mode: append
+
+requires_endpoints:
+  - POST /chat/rag
+  - POST /memory/append
+
+engines:
+  brainfoundry-nous: ">=0.13.0"

@@ -13,7 +13,8 @@ CC_THREAD_ID and CC_RUN_ID, so a job knows which conversation started it.
     cc-job tail <id> [n]      last n bytes of the log (default 4000)
     cc-job list               recent jobs
     cc-job ask <https://peer> "<question>"   ask another brain; this brain signs it
-    cc-job task add "<text>" [--due <ISO 8601>]   put a task on the person's list (the /tasks page)
+    cc-job task add "<text>" [--due <ISO 8601>] [--his hands|eyes|ears|money|word]   put a task on the person's list
+                              (the /tasks page); a task door in the owner's world (scripts/tasks/door.py) judges it first
     cc-job task list          the open tasks
     cc-job task done <id>... [--undo]   close tasks on the person's word (--undo reopens)
     cc-job threads [words]    thread ids and titles, to link one as /talk?thread=<id>
@@ -28,6 +29,9 @@ CC_THREAD_ID and CC_RUN_ID, so a job knows which conversation started it.
                                     PAID: a card shows the request and its price first; after Allow the WAVs land in
                                     out/<date>/music-gen/<name>/ and the paths print (waits up to 15 min for the press)
     cc-job music fetch <task id> --name N   a task's WAVs again, free (a poll that died)
+    cc-job music courier <link> [--wait S]   the member's own computer downloads the link (YouTube refuses servers);
+                                    the file lands in ~/in/music-inbox/<date>/ with <file>.card.json (codec, bitrate, verdict)
+    cc-job music courier status     the courier (installed, checked in) and the newest fetches
     cc-job spoke <verb>       the owner's laptop through its door (docs/spoke.md, 2026-11-14):
                               status | inventory | plan [--plan F] | apply [--plan F] | undo <id> | leave
                               | organise on|off; a plan is "mkdir<TAB>folder" / "mv<TAB>from<TAB>to" lines
@@ -46,7 +50,9 @@ that would loosen the owner's posture are refused by the bridge (2026-10-19, cc_
 import json
 import os
 import shlex
+import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -138,6 +144,42 @@ def _call(method: str, route: str, body: dict | None = None, timeout: float = 30
             return {"error": f"HTTP {e.code}"}
 
 
+def _music_courier(rest: list[str]) -> int:
+    """cc-job music courier <link> [--wait S] | status: the member's own computer fetches the link (MUSIC-GO-1;
+    YouTube refuses servers). The file lands in ~/in/music-inbox/<date>/ with <file>.card.json beside it."""
+    import argparse
+    if rest[:1] == ["status"]:
+        d = _call("POST", "/music/courier-status", {})
+        if d.get("detail") or d.get("error"):
+            print("refused:", d.get("detail") or d.get("error")); return 1
+        print(f"courier installed: {'yes' if d.get('installed') else 'no'}; checked in now: {'yes' if d.get('checked_in') else 'no'}")
+        for r in (d.get("requests") or [])[:10]:
+            print(f"{r['id']}  {r['state']:8}  {r['url'][:80]}  {r.get('say', '')}")
+        return 0
+    ap = argparse.ArgumentParser(prog="cc-job music courier")
+    ap.add_argument("url"); ap.add_argument("--wait", type=int, default=300, help="seconds to wait for the file (0: do not wait)")
+    a = ap.parse_args(rest)
+    d = _call("POST", "/music/courier", {"url": a.url})
+    r = d.get("request")
+    if not r:
+        print("refused:", d.get("detail") or d.get("error") or "no answer"); return 1
+    print(f"fetch {r['id']}: {r.get('say', '')}")
+    if not d.get("installed"):
+        print("The member has no courier yet: on their brain's home, Fetch on my computer shows the one line to install it once.")
+        return 1
+    deadline = time.time() + max(0, a.wait)
+    while time.time() < deadline:
+        time.sleep(5)
+        r = _call("POST", "/music/courier-status", {"id": r["id"]}) or r
+        if r.get("state") in ("done", "failed", "expired"):
+            break
+    print(f"{r.get('state')}: {r.get('say', '')}")
+    res = r.get("result") or {}
+    if res.get("where"):
+        print(os.path.join(os.path.expanduser("~"), res["where"]))
+    return 0 if r.get("state") == "done" else (0 if r.get("state") in ("queued", "claimed") else 1)
+
+
 def _music_cmd(rest: list[str]) -> int:
     import argparse
     verb, rest = (rest[0], rest[1:]) if rest else ("", [])
@@ -146,6 +188,8 @@ def _music_cmd(rest: list[str]) -> int:
         if not d.get("ok"):
             print("refused:", d.get("error") or "no answer"); return 1
         print(f"Treblo balance: {d.get('balance') if d.get('balance') is not None else d.get('raw')} credits"); return 0
+    if verb == "courier":
+        return _music_courier(rest)
     if verb == "fetch":
         ap = argparse.ArgumentParser(prog="cc-job music fetch")
         ap.add_argument("task_id"); ap.add_argument("--name", required=True)
@@ -165,7 +209,7 @@ def _music_cmd(rest: list[str]) -> int:
                                               "register": a.register, "prompt_strength": a.strength,
                                               "run": os.environ.get("CC_RUN_ID", "").strip() or None}, timeout=3000)
     else:
-        print("cc-job music balance | generate --name N --prompt P --bpm B [...] | fetch <task id> --name N"); return 2
+        print("cc-job music balance | generate --name N --prompt P --bpm B [...] | fetch <task id> --name N | courier <link> [--wait S] | courier status"); return 2
     for f in d.get("files") or []:
         print(f)
     if not d.get("ok"):
@@ -249,20 +293,42 @@ def main(argv: list[str]) -> int:
             print(_peer_fence(body, f"{d.get('brain_id')} at {d.get('peer')}")); return 0
         if cmd == "task" and rest and rest[0] == "add":
             # The reasoner's task-write path (2026-10-20): the bridge holds the brain's key and adds it.
-            words, due, i = [], None, 1
+            words, due, his, i = [], None, None, 1
             while i < len(rest):
                 if rest[i] == "--due" and i + 1 < len(rest):
                     due, i = rest[i + 1], i + 2
+                elif rest[i] == "--his" and i + 1 < len(rest):
+                    his, i = rest[i + 1], i + 2
                 else:
                     words.append(rest[i]); i += 1
             if not words:
-                print('cc-job task add "<text>" [--due <ISO 8601>]'); return 2
-            d = _call("POST", "/tasks/add", {"text": " ".join(words), "due": due,
+                print('cc-job task add "<text>" [--due <ISO 8601>] [--his hands|eyes|ears|money|word]'); return 2
+            text = " ".join(words)
+            # The task door (2026-12-21): when the owner's world has one, it judges every add first: only what needs
+            # the person's hands, eyes, ears, money or word, with its exact step, and one task per object (the open
+            # one is replaced, never stacked). CC_TASK_DOOR=off skips it; no door file = no rule, as before.
+            door, replace = os.environ.get("CC_TASK_DOOR") or str(HANDS_HOME / "world" / "scripts" / "tasks" / "door.py"), []
+            if door != "off" and Path(door).is_file():
+                cur = _call("GET", "/tasks").get("tasks") or []
+                try:
+                    r = subprocess.run([sys.executable, door, "judge", "--text", text] + (["--his", his] if his else []),
+                                       input=json.dumps([{"id": t["id"], "text": t.get("text", "")} for t in cur]),
+                                       capture_output=True, text=True, timeout=60)
+                    v = json.loads(r.stdout)
+                except (OSError, ValueError, subprocess.SubprocessError) as e:
+                    v = {"verdict": "add", "why": f"door not read ({type(e).__name__}); added without it", "replace": []}
+                if v.get("verdict") == "refuse":
+                    print("refused by the task door:", v.get("why", "")); return 1
+                replace = [x for x in (v.get("replace") or []) if isinstance(x, str)]
+            d = _call("POST", "/tasks/add", {"text": text, "due": due,
                                              "thread": os.environ.get("CC_THREAD_ID", "").strip()})
             if not d.get("ok"):
                 print("refused:", d.get("error", "no answer")); return 1
             t = d["task"]
-            print(f"task {t['id']} added{' due ' + t['due'] if t.get('due') else ''}: {t['text']}"); return 0
+            if replace:
+                _call("POST", "/tasks/done", {"ids": replace, "done": True, "thread": os.environ.get("CC_THREAD_ID", "").strip()})
+            print(f"task {t['id']} added{' due ' + t['due'] if t.get('due') else ''}: {t['text']}"
+                  + (f" (replaces {', '.join(replace)})" if replace else "")); return 0
         if cmd == "task" and rest and rest[0] == "done":
             # Close (or with --undo reopen) tasks on the person's word (2026-10-24).
             ids = [w for w in rest[1:] if w != "--undo"]

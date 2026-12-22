@@ -1,0 +1,30 @@
+# Recall (kit): brain-app manifest
+# Guess a figure first, then see it with its source; misses come back first; a score by topic and by
+# confidence. General copy of a 2026-11-11 recall page (SOCIO-KIT-1, 2026-12-10). English and Russian.
+# Holds everything in its own store (the host keeps localStorage per app); no permission needed.
+
+dialect: brain-app/v1
+id: recall
+name: Recall
+version: 0.1.0
+description: "Remember the figures you teach: guess first, then see the number and its source."
+license: AGPL-3.0
+
+author:
+  name: BrainFoundry
+
+# The template repository this app ships in (AGPL source); a shipped app is copied, not cloned.
+repo: https://github.com/hbar-systems/brainfoundry-nous
+
+tab:
+  label: Recall
+  route: /recall
+  order: 52
+
+entries:
+  ui_bundle: ./
+
+permissions: []
+
+engines:
+  brainfoundry-nous: ">=0.13.0"

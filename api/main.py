@@ -5524,6 +5524,182 @@ def laptop_agent_ps1(request: Request, lang: str = "en"):
     return _laptop_agent_script(request, "ps1", lang)
 
 
+# Fetch on my computer (MUSIC-GO-1, 2026-12-21, api/music_courier.py, docs/IMPORT.md): the member's own computer
+# downloads a link (YouTube refuses every server's address) and hands the file to this brain. Owner routes:
+# /music/courier/pair, /revoke, /fetch, /status (owner key: the console, or the bridge for the reasoner). The
+# courier's own door: /laptop/courier.sh (public script) and /music/courier/c/* (the courier key; Caddy opens
+# these two prefixes straight to the api, like the laptop agent's). Files land in LAPTOP_AUDIO_DIR/music-inbox/.
+from api import music_courier as _courier
+_COURIER = _courier.CourierStore(RUNTIME_DIR / "music_courier.json")
+
+
+def _courier_raise(e):
+    raise HTTPException(status_code=e.status, detail=e.detail)
+
+
+@app.get("/laptop/courier.sh")
+def laptop_courier_sh(request: Request):
+    """The courier's installer and loop, one script: curl -fsSL <brain>/api/bf/laptop/courier.sh | bash -s -- cpr_..."""
+    from fastapi.responses import PlainTextResponse
+    base = _laptop_agent.base_from(request.headers)
+    if not base:
+        raise HTTPException(status_code=400, detail="unreadable host")
+    return PlainTextResponse(_courier.render(base), media_type="text/x-shellscript", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/music/courier/pair")
+def music_courier_pair(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only. A one-time pairing code (1 h) and the one line that installs the courier with it."""
+    out = _COURIER.pair()
+    base = _laptop_agent.base_from(request.headers)
+    out["line"] = _courier.install_line(base, out["code"]) if base else None
+    print(f"[courier] pairing line made, expires {out['expires_at']}", flush=True)
+    return out
+
+
+@app.post("/music/courier/revoke")
+async def music_courier_revoke(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only. {"id": "<courier id>"} disconnects one courier, {} all of them."""
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="body must be JSON")
+    cid = body.get("id") if isinstance(body, dict) and isinstance(body.get("id"), str) else None
+    n = _COURIER.revoke(cid)
+    print(f"[courier] revoked {n}", flush=True)
+    return {"revoked": n, "status": _COURIER.status()}
+
+
+@app.post("/music/courier/fetch")
+async def music_courier_fetch(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only (the console's press; the reasoner through the bridge's /cc/music/courier). {"url", "by"?}:
+    one fetch for the member's computer. The answer says if a courier is installed and checked in."""
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="body must be JSON")
+    body = body if isinstance(body, dict) else {}
+    try:
+        r = _COURIER.queue(body.get("url"), by=str(body.get("by") or "console"))
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    st = _COURIER.status()
+    print(f"[courier] fetch queued {r['id']} by {r['by']}", flush=True)
+    return {"request": _courier.public_request(r, st["installed"], st["checked_in"]),
+            "installed": st["installed"], "checked_in": st["checked_in"]}
+
+
+@app.get("/music/courier/status")
+def music_courier_status(id: str = "", api_key: str = Depends(get_api_key)):
+    """Owner only. Couriers (no keys), whether one checked in within 90 s, and the newest 20 fetches with
+    a plain sentence each; ?id=<fetch> answers that one fetch."""
+    if id:
+        r = _COURIER.get(id)
+        if r is None:
+            raise HTTPException(status_code=404, detail="no such fetch")
+        return r
+    return _COURIER.status()
+
+
+@app.post("/music/courier/c/hello")
+def music_courier_hello(authorization: str = _Header(""), os_name: str = Form("", alias="os"), label: str = Form("")):
+    """The installer, once: the one-time code (Bearer cpr_...) for the long-lived courier key. Lines:
+    'key cou_...' and 'id <courier id>' (the shell has no JSON parser)."""
+    from fastapi.responses import PlainTextResponse
+    try:
+        out = _COURIER.hello(_laptop_import.bearer(authorization), os_name, label)
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    print(f"[courier] paired {out['id']} ({os_name[:12]})", flush=True)
+    return PlainTextResponse(f"key {out['key']}\nid {out['id']}\n", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/music/courier/c/next")
+def music_courier_next(authorization: str = _Header(""), v: str = ""):
+    """The courier's poll (every ~20 s): it checks in and takes the oldest waiting fetch, one at a time.
+    Lines: 'none' or 'fetch<TAB>id<TAB>url', then 'poll <seconds>'."""
+    from fastapi.responses import PlainTextResponse
+    try:
+        r = _COURIER.claim(_laptop_import.bearer(authorization), v)
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    return PlainTextResponse(_courier.lines_next(r), headers={"Cache-Control": "no-store"})
+
+
+@app.post("/music/courier/c/fail")
+def music_courier_fail(authorization: str = _Header(""), id: str = Form(...), error: str = Form(""), tried: str = Form("")):
+    """The courier could not fetch it: yt-dlp's last words, and which browsers' cookies it tried."""
+    try:
+        r = _COURIER.fail(_laptop_import.bearer(authorization), id, error, tried)
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    print(f"[courier] fetch {id} failed", flush=True)
+    return {"id": r["id"], "state": r["state"]}
+
+
+@app.post("/music/courier/c/upload")
+async def music_courier_upload(
+    file: UploadFile = File(...),
+    authorization: str = _Header(""),
+    id: str = Form(...),
+    name: str = Form(""),
+    info: str = Form(""),
+    cookies: str = Form(""),
+):
+    """The fetched file, as the source gave it (never re-encoded), with yt-dlp's facts. Kept in
+    LAPTOP_AUDIO_DIR/music-inbox/<date>/<name>.<ext> (a member's ~/in/music-inbox/ on the host), listed in
+    music-inbox/tracks.tsv, the quality card beside it as <file>.card.json. Size cap MUSIC_COURIER_MAX_MB (300)."""
+    import hashlib as _hashlib
+    raw = _laptop_import.bearer(authorization)
+    try:
+        req = _COURIER.check_held(raw, id)
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    ext = _laptop_import.extension(file.filename or "")
+    if ext not in _courier.EXTS:
+        raise HTTPException(status_code=415, detail=f"not an audio file the inbox keeps (.{ext or '?'})")
+    facts = _courier.parse_info(info)
+    fname = _courier.clean_name(str(facts.get("title") or "") or name or "track", ext)
+    try:
+        place = _laptop_import.AudioPlace(_LAPTOP_AUDIO_DIR, fname, time.time(), top=_courier.INBOX)
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=507, detail=f"no place for music on the brain: {str(e)[:200]}")
+    sha, size, head = _hashlib.sha256(), 0, b""
+    try:
+        with place.open_tmp() as out:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > _courier.MAX_BYTES:
+                    raise _courier.CourierError(413, f"file over {_courier.MAX_BYTES // 1024 ** 2} MB")
+                if len(head) < _courier.HEAD_BYTES:
+                    head += chunk[:_courier.HEAD_BYTES - len(head)]
+                sha.update(chunk)
+                out.write(chunk)
+            if size == 0:
+                raise _courier.CourierError(400, "empty file")
+            where = place.keep(out, size, sha.hexdigest(), listing="tracks.tsv")
+        facts = _courier.merge_facts(facts, _courier.sniff(head, ext, size))
+        qc = _courier.card(facts, ext, size, sha.hexdigest(), req["url"], where, cookies[:40])
+        place.write_beside(".card.json", json.dumps(qc, indent=1, ensure_ascii=False) + "\n")
+    except _courier.CourierError as e:
+        if e.status == 413:
+            try:
+                _COURIER.fail(raw, id, e.detail)
+            except _courier.CourierError:
+                pass
+        _courier_raise(e)
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=507, detail=f"could not keep the file: {str(e)[:200]}")
+    finally:
+        place.close()
+    try:
+        _COURIER.done(raw, id, {"where": where, "card": qc})
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    print(f"[courier] kept {where} ({size} bytes)", flush=True)
+    return {"id": id, "state": "done", "where": where, "card": qc}
+
+
 @app.get("/documents/import-laptop/check")
 def import_laptop_check(authorization: str = _Header(""), form: str = ""):
     """The helper's key check and, on a survey run, its wait for the owner's choice. form=lines (the

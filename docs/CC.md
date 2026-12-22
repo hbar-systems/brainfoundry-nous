@@ -125,6 +125,13 @@ Above the composer sits one row: the seat answering this thread with its model (
 - Bridge: `GET /cc/seats[?thread=&fresh=1]` (the catalog: Claude's aliases, the Codex CLI's own list from the hands' `~/.codex/models_cache.json`, the Local endpoint's `/models`, or the stack's Ollama when no open model is set), `POST /cc/seats/match {q, seat}`, `POST /cc/seats/hold {thread, seat, model}`, and `model` on `POST /cc/chat`. The thread entry keeps `reasoner` and `models = {seat: model}`; each turn runs `claude --model`, `codex -m` or the Local seat's model from it. Code: `scripts/cc/cc_seats.py`, `ui/components/SeatSwitch.js`; tests: `tests/test_cc_seats.py`, `tests/browser/test_seat_switch.py`.
 - The gate does not move: a switch changes the model name only; posture, cards, the Codex gate check and the Local seat's always-cards stay as they are. Model names are `[A-Za-z0-9._:/-[]]`, at most 80 characters.
 
+## The "/" list, effort and plan, any model as a seat (SEATS-2, 2026-12-21)
+
+Typing `/` in the composer opens what the seat answering this thread offers: searchable, one line each, arrows to move, Tab or Enter to take, Esc to close. Only what the seat supports is listed: on Claude its own headless commands (`/context`, `/usage`, `/compact`, `/recap`, `/goal`, `/mcp`, `/output-style`, run on the thread's own session) and its installed skills; on Claude and Codex `/effort low|medium|high|xhigh|max|default`; on Claude `/plan` (reads and plans, changes nothing, until `/plan off`). Beside the seat, at rest: context used, effort, plan and running work, in a few words. The third seat is now **Any model**: besides the Local endpoint it takes any Chat Completions address added in Settings → Seats (name, address, key, models, reads files or talk only), with no code. The contract every seat keeps, and how to add a provider: docs/seats.md.
+
+- Bridge: `GET /cc/commands?thread=&seat=` (the list and the words at rest), `POST /cc/seat-command {thread, text}` (`claude -p --resume <session> --max-turns 1 --permission-mode plan`, the turn's hook settings, no brain prompt), `POST /cc/threads/effort {thread, seat, level}`, `POST /cc/threads/plan {thread, on}`, `effort`/`plan` on the first `POST /cc/chat` of a new thread, `GET /cc/seats/endpoints` (never a key), `POST /cc/seats/endpoints/save|remove|test`. Code: `scripts/cc/cc_commands.py`, `scripts/cc/cc_general.py`, `ui/components/SlashList.js`; tests: `tests/test_cc_commands.py`, `tests/test_cc_general.py`, `tests/test_cc_seats2_bridge.py`, `tests/browser/test_slash_list.py`.
+- The gate does not move: effort is only effort; plan mode replaces the auto posture's mode with a stricter one; a seat command runs in plan mode with one turn; the Any-model seat stays pinned to cards with read tools only.
+
 ## Codex seat (2026-10-15)
 
 A second reasoner beside Claude: OpenAI's Codex command-line tool, signed in with your own ChatGPT plan. Each thread has a seat, shown as chips on the tool line (`seat: Claude | Codex (read-only)`) and set with `/seat claude` or `/seat codex`. The choice sticks to the thread; each seat keeps its own session in it, so you can switch a thread to Codex for one question and back. Claude stays the default for every new thread. The answer streams the same way, lands in the brain's chat record the same way, and the audit line (`~/.cc-bridge/turns.jsonl`) names the seat (`"reasoner": "codex"`, `"tools": "codex:read-only"`).
@@ -537,6 +544,29 @@ A standing thread of `/systems` can run for weeks; the reasoner session under it
 - The old session is never deleted. A swapped turn that fails or is stopped keeps it, and the next hour's turns run on it. `POST /cc/systems/swap-back {"system"}` (a page route, operator token) is the "go back" press in the pane's head: the thread resumes the session before its last swap, is told the turns it missed, and stays there until the press on "held" (`{"hold": false}`). The reasoner deletes its own transcripts after its cleanup period (30 days unless set); after that a press back is refused.
 - The record: `~/.cc-bridge/swaps.tsv` (at, system, thread, old, new, ctx, event, why; events swap, failed, back, release); `GET /cc/board` carries `swaps` (per day) and the board shows it.
 - The size mark: each standing thread's tile and pane head on `/systems` shows what its last call carried (green under 150k, amber to 400k, red above), whether or not the swap is on.
+
+## Fewer tokens for the same work (EFFICIENCY-2, 2026-12-21)
+
+Three settings, each off or neutral in the template:
+
+- **The model new threads start on.** A new Claude thread starts on `CC_NEW_MODEL` (Settings > Seats sets it), else
+  on the owner's world file `ops/cc/settings.json` `{"new_thread_model": "..."}`, else on `CC_MODEL`. It holds that
+  model from its first turn, so changing the setting never moves a thread that already runs. On Claude, the composer
+  row has one more word: the top model (Fable) when another one answers, and back to the new-thread model when Fable
+  does. One press switches this thread (`/model fable` does the same).
+- **Compaction on return.** A Claude thread that comes back after more than `CC_COMPACT_IDLE_MIN` (60) minutes with
+  more than `CC_COMPACT_TOKENS` (120000) tokens in its last call is compacted with the CLI's own `/compact` (no tools,
+  the same session) before it answers. The turn shows two quiet lines ("compacting the earlier talk first ...",
+  "compacted ..."). The session's .jsonl keeps every line before the compact boundary and the brain keeps every
+  message, so nothing is deleted. What can be lost from the model's view: small facts inside long pasted documents
+  and tool outputs; what was said in the talk itself survives (measured 2026-12-21). Off: `CC_COMPACT=0`. A standing
+  thread that the thread swap handles is left to the swap.
+- **The judge in shadow.** With a TypeSafe key and `CC_JUDGE_SHADOW=1` (or a last day, `YYYY-MM-DD`, there or as
+  `judge_shadow_until` in the owner's `ops/cc/settings.json`), every box action and connected-app write is also scored
+  by the judge in the background. It decides nothing. The scores go to `~/.cc-bridge/judge-shadow.jsonl`, and
+  `GET /cc/judge/shadow` (the operator, or a job with the ask key) returns them beside what was actually decided
+  (permit-decisions.jsonl). The Local seat is never sent out. `CC_JUDGE_MODEL` names the judge model (default
+  `jev-latest`).
 
 ## Cards are a log, and talk in place (INLINE-1, 2026-11-23)
 
