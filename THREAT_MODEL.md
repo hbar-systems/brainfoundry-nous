@@ -314,6 +314,19 @@ request reaching the API. Tests: `tests/test_app_lane.py`.
   `out/<name>/index.html` runs script on the console origin. The reasoner and
   the owner (Files pane save) can; an app's `files.save` writes only
   `out/<date>/<name>`, so it cannot.
+- *A desk page's own files are inlined (2026-12-22, NO-SIGNIN-1).* The raw door puts a served HTML page's
+  local image, css, js and font files into the response, so the page's own script can read them. It does
+  so only for a page in `<out>/<date>/<folder>/` (written only by the reasoner and the owner; an app's
+  `files.save` lands one level up, uploads in `in/`, neither is inlined), only for files inside that
+  folder that pass `Files.resolve` (no `..`, no dot files, symlinks out refused; caps 8 MB a file,
+  64 MB a page). The sandbox header is unchanged. A security review the same day found the first draft
+  inlined any file next to any page (an uploaded page could have read and sent off its folder's notes);
+  the scope and type rules close that. Residual: whoever can write `<out>/<date>/<folder>/` can have a
+  page read the images, styles and scripts beside it, which they could already read.
+  The front gives login-less cross-site or sandboxed sub-requests a 401 without `WWW-Authenticate`
+  (no browser box); page loads and same-origin requests keep the challenge. The quiet handle only
+  responds; the login and all proxies sit in one `handle {}` behind `basicauth`, so it cannot open a
+  path whatever the handle order. Residual: a page's run-time fetches of its siblings still fail (quietly).
 - *`files.read` (added 2026-11-10, the Week app).* An app that declares
   `files.read` and is approved gets the text of any file on the owner's Files
   desk (`out/`) by a desk-relative name; the host refuses `..`, absolute names

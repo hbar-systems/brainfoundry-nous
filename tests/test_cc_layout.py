@@ -325,8 +325,10 @@ def test_terminal_button_goes_with_the_tools_strip():
     assert "['/terminal', 'Terminal']" in src                          # still a pane route
     # and, since 2026-11-13, only when the layout's surfaces keep the terminal on the home (SURFACES-PICK-1)
     assert "{!paneMode && !hidden.tools && surfaceOn(layoutBase, 'terminal') && <Btn small accent={termOpen} onClick={toggleTerminal}" in src
-    assert "p && p.route === '/terminal' ? null : { route: '/terminal', title: 'Terminal' }" in src
-    assert "if (paneMode || hidden.tools) return undefined" in src     # no shortcut when hidden
+    # TERM-PANE-1 (2026-12-22): the press folds the terminal dock to its bar (the shell kept) instead of closing a pane;
+    # the shortcut works in a side-by-side slot too, where the dock takes the lower half (tests/test_term_pane.py)
+    assert "const toggleTerminal = () => setTerm(t => (t === 'open' ? 'hidden' : 'open'))" in src
+    assert "if (hidden.tools) return undefined" in src                 # no shortcut when hidden
     assert "e.code === 'Backquote'" in src
     assert "Ctrl+`" in (ROOT / "docs" / "CC.md").read_text()
 

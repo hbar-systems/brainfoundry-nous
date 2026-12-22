@@ -142,6 +142,220 @@ def read_file(dir_fd: int, name: str) -> bytes:
         return f.read()
 
 
+# ── a desk page's own files, inlined by the raw door (NO-SIGNIN-1, 2026-12-22) ──
+# hbar 2026-12-22: "really annoying to be having sign in when i am mid working already just because of a page."
+# Every desk HTML from /cc/files/raw carries the sandbox CSP (opaque origin, audit 2026-11-13; it stays). The
+# browser sends a sandboxed page's sub-requests (img src="shots/a.png") without the console's basic-auth login,
+# so the front answered 401 + WWW-Authenticate and the browser raised its own sign-in box over the console.
+# Until now every page was fixed by hand with the world's scripts/html-inline.py. Here the door does it for
+# desk page: its scripts, stylesheets, images, icons and fonts that lie inside the page's own folder
+# (subfolders included, nothing above it, no dot files, symlinks resolved and checked against the door's
+# roots) go into the response as data: URIs or style text.
+# Who gets what (security review 2026-12-22: inlining hands the PAGE's script readable copies of its folder,
+# which an untrusted page could send off-site): only a page in a folder of its own on the desk,
+# <out>/<date>/<folder>/...html, is inlined. Only the reasoner and the owner write there; an app's files.save
+# writes <out>/<date>/<name> (one level up, never inlined), uploads and attachments land in in/ (never
+# inlined), and the world/work/brain roots are never inlined. Those authors can already read the files they
+# would inline. Only image, css, js and font files are taken (INLINE_SUFFIXES), never notes, data or keys.
+# Not inlined (residual): fetch()/XHR made by the page's script at run time, media in <video>/<audio>, ES
+# module imports, files over INLINE_ASSET_MAX, anything outside the page's folder. Those still fail; the
+# front's quiet 401 (docs/CC.md "No sign-in box") makes them fail without a box.
+INLINE_PAGE_MAX = 5 * 1024 * 1024        # the page itself; bigger pages stream as they are
+INLINE_ASSET_MAX = 8 * 1024 * 1024       # one inlined file
+INLINE_TOTAL_MAX = 64 * 1024 * 1024      # everything inlined into one page
+INLINE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".bmp", ".ico", ".svg",
+                   ".css", ".js", ".mjs", ".woff", ".woff2", ".ttf", ".otf"}
+_INLINE_MIME = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".woff": "font/woff",
+                ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf", ".svg": "image/svg+xml",
+                ".avif": "image/avif", ".webp": "image/webp", ".ico": "image/x-icon"}
+_NONLOCAL = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//|#)")
+
+
+def inline_scope(page: Path, out_root: Path | None, other_roots=()) -> bool:
+    """True only for <out>/<date>/<folder>/.../page.html: a folder of its own on the desk, not inside
+    another root (in/ on the same volume)."""
+    if out_root is None:
+        return False
+    try:
+        page = page.resolve()
+        rel = page.relative_to(out_root)
+    except (OSError, ValueError):
+        return False
+    if len(rel.parts) < 3 or any(x.startswith(".") for x in rel.parts):
+        return False
+    for r in other_roots:
+        if r != out_root and r.is_relative_to(out_root) and page.is_relative_to(r):
+            return False            # another root (in/) nested inside the desk
+    return True
+
+
+def _attr_text(v: str) -> str:
+    return v.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def inline_page(raw: bytes, page: Path, resolve) -> tuple[bytes, int]:
+    """(new bytes, files inlined). `resolve` is the door's own check (Files.resolve). Pages with a <base>
+    or that do not decode as utf-8 come back unchanged (0). The caller decides whether the page may be
+    inlined at all (inline_scope)."""
+    import base64
+    from urllib.parse import unquote
+    try:
+        html = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw, 0
+    if re.search(r"<base\b", html, re.I):
+        return raw, 0
+    try:
+        folder = page.resolve().parent
+    except OSError:
+        return raw, 0
+    state = {"n": 0, "total": 0}
+
+    def asset(ref: str, base: Path) -> Path | None:
+        ref = (ref or "").strip()
+        if not ref or _NONLOCAL.match(ref) or ref.startswith("/"):
+            return None
+        name = unquote(ref.split("#", 1)[0].split("?", 1)[0])
+        if not name or "\x00" in name or "\\" in name:
+            return None
+        try:
+            p = (base / name).resolve()
+            rel = p.relative_to(folder)
+        except (OSError, ValueError):
+            return None
+        if any(x.startswith(".") for x in rel.parts) or p.suffix.lower() not in INLINE_SUFFIXES:
+            return None
+        if resolve(str(p)) != p or not p.is_file() or not os.access(p, os.R_OK):
+            return None
+        try:
+            size = p.stat().st_size
+        except OSError:
+            return None
+        if size > INLINE_ASSET_MAX or state["total"] + size > INLINE_TOTAL_MAX:
+            return None
+        return p
+
+    def take(p: Path) -> bytes:
+        data = p.read_bytes()
+        state["n"] += 1
+        state["total"] += len(data)
+        return data
+
+    def data_uri(ref: str, base: Path) -> str | None:
+        p = asset(ref, base)
+        if p is None:
+            return None
+        mt = _INLINE_MIME.get(p.suffix.lower()) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+        return f"data:{mt};base64,{base64.b64encode(take(p)).decode('ascii')}"
+
+    def css_urls(css: str, base: Path) -> str:
+        def one(m):
+            q, ref = m.group(1) or "", m.group(2)
+            d = data_uri(ref, base)
+            return f"url({q}{d}{q})" if d else m.group(0)
+        return re.sub(r"""url\(\s*(['"]?)([^'")]+)\1\s*\)""", one, css)
+
+    def attr(tag: str, name: str) -> re.Match | None:
+        return re.search(r"""\s%s\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""" % name, tag, re.I)
+
+    def attr_val(m: re.Match) -> str:
+        return m.group(1) if m.group(1) is not None else (m.group(2) if m.group(2) is not None else m.group(3))
+
+    def set_attr(tag: str, m: re.Match, value: str) -> str:
+        return tag[:m.start()] + f' {m.group(0).strip().split("=", 1)[0].strip()}="{_attr_text(value)}"' + tag[m.end():]
+
+    def script(m):
+        # the script keeps its place and its attributes (defer, async, type=module); only src becomes data:
+        tag = m.group(1)
+        a = attr(tag, "src")
+        if not a:
+            return m.group(0)
+        d = data_uri(attr_val(a), folder)
+        if d is None:
+            return m.group(0)
+        return set_attr(tag, a, d) + "</script>"
+
+    def link(m):
+        tag = m.group(0)
+        rel = attr(tag, "rel")
+        href = attr(tag, "href")
+        if not rel or not href:
+            return tag
+        rels = attr_val(rel).lower().split()
+        if "stylesheet" in rels:
+            p = asset(attr_val(href), folder)
+            if p is None:
+                return tag
+            try:
+                css = take(p).decode("utf-8")
+            except UnicodeDecodeError:
+                return tag
+            media = attr(tag, "media")
+            m_attr = f' media="{_attr_text(attr_val(media))}"' if media else ""
+            css = re.sub(r"</(style)", r"<\\/\1", css_urls(css, p.parent), flags=re.I)
+            return "<style" + m_attr + ">\n" + css + "\n</style>"
+        if any(r in rels for r in ("icon", "apple-touch-icon", "preload", "image_src")):
+            d = data_uri(attr_val(href), folder)
+            return set_attr(tag, href, d) if d else tag
+        return tag
+
+    def media_tag(m):
+        tag, name = m.group(0), m.group(1).lower()
+        if name in ("video", "audio"):
+            p = attr(tag, "poster")
+            if p:
+                d = data_uri(attr_val(p), folder)
+                if d:
+                    tag = set_attr(tag, p, d)
+            return tag
+        for an in ("src", "href", "xlink:href"):
+            a = attr(tag, an)
+            if a:
+                d = data_uri(attr_val(a), folder)
+                if d:
+                    tag = set_attr(tag, a, d)
+                break
+        s = attr(tag, "srcset")
+        if s:
+            parts = []
+            for item in attr_val(s).split(","):
+                bits = item.strip().split(None, 1)
+                if not bits:
+                    continue
+                d = data_uri(bits[0], folder)
+                parts.append(" ".join([d or bits[0]] + bits[1:]))
+            tag = set_attr(tag, attr(tag, "srcset"), ", ".join(parts))
+        return tag
+
+    def style_attr(m):
+        q, val = m.group(1), m.group(2)
+        return f" style={q}{css_urls(val, folder)}{q}"
+
+    # scripts and style blocks first, so their bodies are not read as tags
+    out, pos = [], 0
+    for blk in re.finditer(r"(<script\b[^>]*>)(.*?)</script\s*>|(<style\b[^>]*>)(.*?)</style\s*>", html, re.I | re.S):
+        out.append(("html", html[pos:blk.start()]))
+        if blk.group(1) is not None:
+            if blk.group(2).strip() == "":
+                out.append(("raw", script(blk)))
+            else:
+                out.append(("raw", blk.group(0)))
+        else:
+            out.append(("raw", blk.group(3) + css_urls(blk.group(4), folder) + "</style>"))
+        pos = blk.end()
+    out.append(("html", html[pos:]))
+    res = []
+    for kind, chunk in out:
+        if kind == "html":
+            chunk = re.sub(r"<link\b[^>]*>", link, chunk, flags=re.I)
+            chunk = re.sub(r"<(img|source|image|input|video|audio|track|embed)\b[^>]*>", media_tag, chunk, flags=re.I)
+            chunk = re.sub(r"""\sstyle=(["'])(.*?)\1""", style_attr, chunk, flags=re.I | re.S)
+        res.append(chunk)
+    if not state["n"]:
+        return raw, 0
+    return "".join(res).encode("utf-8"), state["n"]
+
+
 class Files:
     def __init__(self, roots: dict[str, str]):
         # label -> absolute path; only existing directories count
@@ -535,6 +749,16 @@ class Files:
             handler.send_header("Content-Length", str(len(body))); handler.end_headers(); handler.wfile.write(body)
             return
         with f:
+            if (p.suffix.lower() in (".html", ".htm") and not handler.headers.get("Range")
+                    and inline_scope(p, self.roots.get("out"), self.roots.values())):
+                size = p.stat().st_size
+                if size <= INLINE_PAGE_MAX:
+                    body, n = inline_page(f.read(), p, self.resolve)
+                    if n:
+                        import io
+                        self._stream(handler, p.name, len(body), io.BytesIO(body))
+                        return
+                    f.seek(0)
             self._stream(handler, p.name, p.stat().st_size, f)
 
     def _stream(self, handler, name: str, size: int, f) -> None:
