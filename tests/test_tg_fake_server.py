@@ -382,9 +382,9 @@ def test_allow_and_refuse_on_a_card(lane, monkeypatch, action, word):
 def test_a_card_raised_in_a_phone_turn_comes_with_buttons(lane, monkeypatch):
     m, api, cli, _u, _t = lane
     monkeypatch.setattr(m, "_turn", lambda text, **kw: (200, {"reply": "I propose a step.", "thread": "b7",
-                                                              "proposal": {"id": "p-9", "summary": "rm old renders"}}))
-    api.say("clean up")
-    msg = api.wait_text("Proposed: rm old renders")
+                                                              "proposal": {"id": "p-9", "summary": "label the new photos"}}))
+    api.say("clean up")   # a delete ("rm old renders") only links since TG-CHOICES-1: tests/test_tg_choices.py
+    msg = api.wait_text("Proposed: label the new photos")
     datas = [b["callback_data"] for r in msg["reply_markup"]["inline_keyboard"] for b in r]
     assert any(d.startswith("allow:") for d in datas) and any(d.startswith("deny:") for d in datas)
 

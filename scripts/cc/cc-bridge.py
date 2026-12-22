@@ -622,6 +622,7 @@ import cc_codex_gate  # noqa: E402   the Codex seat's gated write mode (2026-11-
 import cc_local  # noqa: E402   the Local seat (2026-10-25): Codex's machinery, a self-hosted model
 import cc_seats  # noqa: E402   the switchboard (SEAT-SWITCH-1): seats, models, /model matching, the per-thread hold
 import cc_open  # noqa: E402    MODELS-1: open models on a GPU (the card, the sitting), the plain refusal line
+import cc_phone  # noqa: E402    TG-CHOICES-1: the phone's presses (blocks as buttons, keys, asks sent once)
 import cc_private  # noqa: E402   the private seat's lean engine (SEAT-3, 2026-11-23): Ollama direct, three read-only tools
 import cc_general  # noqa: E402   the general seat (SEATS-2): any Chat Completions address from Settings, docs/seats.md
 import cc_commands  # noqa: E402   the "/" list per seat, the seat's own commands, effort and plan per thread (SEATS-2)
@@ -1229,6 +1230,8 @@ class Run:
         # final result carries only the LAST text; the page and the brain's record keep all of it.
         self.items: list = []
         self.seat = ""                    # the seat answering this run; "local" pins its cards (OPEN-SEAT-1)
+        self.source = "page"              # where the turn came from (page, telegram, queue, steer...): TG-CHOICES-1
+        self.ended: float | None = None   # when it finished; an answer that waits on him pings the phone after PHONE_WAIT
         self.ctx = 0                      # tokens the last main-line call of this turn carried (THREAD-SWAP-1)
 
     def emit(self, kind: str, payload: dict) -> None:
@@ -1240,6 +1243,7 @@ class Run:
             if kind == "done":
                 self.done = True
                 self.payload = payload
+                self.ended = time.time()
             if kind == "text" and payload.get("t"):
                 self.partial.append(payload["t"])
                 if not self.items or self.items[-1][0] != "text":
@@ -5958,6 +5962,7 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                 return status, payload
             return 409, {"error": "busy", "reply": f"{len(active)} conversations are answering already; wait for one to finish."}
         run = Run(key, message, title=state.get("title"))
+        run.source = source
         RUNS[run.id] = run
     if on_run:
         on_run(run)
@@ -6291,11 +6296,12 @@ NOTIFY_SENT: list = []          # send times of /notify lines in the last hour
 NOTIFY_LOCK = threading.Lock()
 
 
-def _notify(text: str) -> tuple:
+def _notify(text: str, markup: dict | None = None, lines: bool = False) -> tuple:
     """A line from a program on this box to the owner's Telegram: 10 an hour, then one flood note. The line
     that meets the cap is refused (429) while the note goes out, so its sender keeps it and tries again
     (NOTIFY-1 2026-12-02: it used to answer 200, so that line was counted as sent and never seen)."""
-    text = " ".join(text.split())[:400]
+    # TG-CHOICES-1: the bridge's own asks keep their lines (a link under the line) and may carry buttons
+    text = "\n".join(" ".join(x.split()) for x in str(text).strip().splitlines() if x.strip())[:1500] if lines else " ".join(text.split())[:400]
     if not text:
         return 400, {"ok": False, "error": "empty text"}
     if TG is None or TG.owner() is None:
@@ -6311,7 +6317,7 @@ def _notify(text: str) -> tuple:
         text = "More alerts this hour than 10; the rest wait in the box's watch log."
     print(f"notify: {text[:80]}", flush=True)
     try:
-        out = _tg_send(TG.owner(), text) or {}
+        out = _tg_send(TG.owner(), text, **({"reply_markup": markup} if markup and n < 10 else {})) or {}
     except Exception as e:  # noqa: BLE001
         return 502, {"ok": False, "error": f"Telegram did not take it ({type(e).__name__})"}
     if n == 10:
@@ -6471,11 +6477,147 @@ def _tg_card_text(payload: dict) -> str:
     return str(payload.get("summary", ""))
 
 
-def _tg_turn(chat_id, text: str) -> None:
+# ---- TG-CHOICES-1 (2026-12-22): answer from the phone with one press ----
+# hbar 2026-12-22: "add more interactivity via telegram, example choosing choices you offer; say if an autonomous process
+# pauses for a time, i can respond on the go." Before, an answer's <choices> reached the phone as raw JSON and a job
+# that stopped on him waited for the console. Now:
+#   - an answer comes without its blocks; <choices> are buttons (label + p%): "reply" sends `send` as his next message
+#     in the same thread, "agent" starts it as a thread of its own (parent = this thread, as the page's startBody);
+#     <tree> gives one line and its "yours" branches as buttons; <pane> a full console link; <steer> a Send / Skip pair
+#     that runs _steer (the page's door); a proposal card Send / Skip on the card's own Allow / Refuse path.
+#   - paused work reaches the phone once (_phone_tick): a job that ended needs-you or blocked, a card that waited
+#     PHONE_WAIT seconds, an answer with choices nobody pressed for PHONE_WAIT seconds. Each counts in /notify's 10 an
+#     hour and is kept in PHONE_ASKED so it is never sent twice.
+#   - a press is checked like Allow / Refuse: the paired owner chat only (_tg_handle), and the key must have been sent
+#     to that chat. Sudo, pushes, deletes, public copy and Update keep their yes on the page: those messages only link.
+# The pure parts are scripts/cc/cc_phone.py; tests/test_tg_choices.py runs it all on the stand-in Bot API (TG-FIX-1).
+PHONE_ON = os.environ.get("CC_PHONE_ASKS", "1").strip() != "0"
+PHONE_WAIT = 120                 # seconds a card or an answer waits before the phone is told
+PHONE_JOB_WINDOW = 2 * 3600      # a job that ended longer ago than this is not pinged (the page's /actions still has it)
+PHONE_KEYS = cc_phone.Keys()
+PHONE_ASKED = cc_phone.Asked(STATE_DIR / "phone-asked.json")
+TG_CARDS_TOLD: set = set()       # cards the phone already got during its own turn (buttons or a link)
+CONSOLE_HOST_FILE = STATE_DIR / "console-host"
+_CONSOLE_HOST = [None]
+_TG_SAME = object()
+
+
+def _console_seen(headers) -> None:
+    """The host the owner's console reached the bridge by (the proxy's X-Forwarded-Host), kept so the phone's links
+    are full addresses. CC_CONSOLE_HOST, when set, wins."""
+    h = (headers.get("X-Forwarded-Host") or "").split(",")[0].strip().split(":")[0].lower()
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,62}\.)+[a-z]{2,}", h) or h == _CONSOLE_HOST[0]:
+        return
+    _CONSOLE_HOST[0] = h
+    try:
+        STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        CONSOLE_HOST_FILE.write_text(h)
+    except OSError:
+        pass
+
+
+def _console_host() -> str:
+    env = os.environ.get("CC_CONSOLE_HOST", "").strip()
+    if env:
+        return env
+    if _CONSOLE_HOST[0] is None:
+        try:
+            _CONSOLE_HOST[0] = CONSOLE_HOST_FILE.read_text().strip() or ""
+        except OSError:
+            _CONSOLE_HOST[0] = ""
+    return _CONSOLE_HOST[0] or ""
+
+
+def _tg_send_end(chat_id, text: str, markup: dict | None = None) -> dict | None:
+    """Like _tg_send, with the buttons on the last piece, under the text they answer."""
+    pieces = cc_extras.Telegram.chunks(text or "(no answer)")
+    out = None
+    for n, piece in enumerate(pieces):
+        extra = {"reply_markup": markup} if markup and n == len(pieces) - 1 else {}
+        out = TG.call("sendMessage", chat_id=chat_id, text=piece, **extra)
+    return out
+
+
+def _phone_buttons(chat_id, items: list, thread, extra: dict | None = None) -> dict:
+    """Choices as one button a row (labels are sentences on a phone). Each press is a key of one group."""
+    g = PHONE_KEYS.group()
+    rows = [[{"text": cc_phone.button_text(c), "callback_data": "pc:" + PHONE_KEYS.put(g, {
+        "do": c.get("mode") or "reply", "send": c["send"], "label": c["label"], "thread": thread, "chat": chat_id, **(extra or {})})}]
+        for c in items]
+    return {"inline_keyboard": rows}
+
+
+def _card_gate(payload: dict) -> str | None:
+    return cc_phone.security_gate(payload.get("summary"), payload.get("full"), payload.get("action_id"))
+
+
+def _card_on_phone(chat_id, payload: dict, head: str = "May I? ") -> None:
+    """A card on the phone: Allow / Refuse (the card's own path), or only a link when it is a security gate, too long
+    for Telegram, or approvals are console-only on this brain."""
+    pid = payload.get("id") or ""
+    TG_CARDS_TOLD.add(pid)
+    gate = _card_gate(payload)
+    if TG_APPROVE and not gate and len(payload.get("full") or "") <= 3500 and pid:
+        TG.call("sendMessage", chat_id=chat_id, text=head + _tg_card_text(payload), reply_markup=cc_extras.Telegram.card_markup(pid))
+        return
+    why = f" It is {gate}: that yes stays on the page." if gate else ""
+    TG.call("sendMessage", chat_id=chat_id, text=f"A card waits for your yes in the console: {payload.get('summary', '')}.{why}\n"
+                                                 f"{cc_phone.link(_console_host(), '/permits')}")
+
+
+def _tg_answer(chat_id, payload: dict, steps: list | None = None) -> None:
+    """An answer on the phone: its text without the blocks, then what the blocks offer, each as presses."""
+    thread = payload.get("thread")
+    host = _console_host()
+    parts = cc_phone.split(payload.get("reply") or "")
+    body = parts["text"] or "(no answer)"
+    if steps:
+        body += "\n\n" + "\n".join(f"· {x}" for x in steps[-12:])
+    pane = (payload.get("pane") or {}).get("route") if isinstance(payload.get("pane"), dict) else None
+    lines = [f"Opens beside the chat on the page: {cc_phone.link(host, r)}"
+             for r in ([pane] if pane else []) + [r for r in parts["panes"] if r != pane]][:2]
+    if parts["proposal"]:
+        lines.append(f"A proposal waits on the page: {cc_phone.thread_link(host, thread)}")
+    if lines:
+        body += "\n\n" + "\n".join(lines)
+    _tg_send_end(chat_id, body, _phone_buttons(chat_id, parts["choices"], thread) if parts["choices"] else None)
+    tree = parts["tree"]
+    if tree and sum((tree.get("counts") or {}).values()):
+        yours = tree["yours"][:cc_phone.MAX_TREE_BUTTONS]
+        line = cc_phone.tree_line(tree) + ("" if yours else f"\n{cc_phone.thread_link(host, thread)}")
+        TG.call("sendMessage", chat_id=chat_id, text=line, **({"reply_markup": _phone_buttons(chat_id, yours, thread)} if yours else {}))
+    for st in parts["steers"]:
+        g = PHONE_KEYS.group()
+        rec = {"thread": thread, "chat": chat_id, "system": st["system"], "say": st["say"], "label": st["system"]}
+        TG.call("sendMessage", chat_id=chat_id, text=f"Tell {st['system']}: {st['say'][:900]}",
+                reply_markup={"inline_keyboard": [[{"text": "Send", "callback_data": "ps:" + PHONE_KEYS.put(g, {"do": "steer", **rec})},
+                                                   {"text": "Skip", "callback_data": "px:" + PHONE_KEYS.put(g, {"do": "skip", **rec})}]]})
+    card = payload.get("proposal")
+    if card and not card.get("auto") and card.get("id"):
+        TG_CARDS_TOLD.add(card["id"])
+        gate = _card_gate(card)
+        if TG_APPROVE and not gate:
+            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed: {card.get('summary', '')}",
+                    reply_markup={"inline_keyboard": [[{"text": "Send", "callback_data": f"allow:{card['id']}"},
+                                                       {"text": "Skip", "callback_data": f"deny:{card['id']}"}]]})
+        else:
+            why = f" It is {gate}: that yes stays on the page." if gate else ""
+            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed, waiting for your yes in the console: {card.get('summary', '')}.{why}\n"
+                                                         f"{cc_phone.thread_link(host, thread)}")
+
+
+def _tg_turn(chat_id, text: str, *, thread=_TG_SAME, new: bool | None = None, parent: str | None = None,
+             label: str = "", keep: bool = True) -> None:
+    """One turn from the phone. By default in the phone's own conversation (TG state), kept there. A press can aim
+    elsewhere (TG-CHOICES-1): `thread` another conversation ("reply" on a console answer), or None with new=True and a
+    `parent` (an "agent" choice); keep=False leaves the phone's own conversation where it was."""
     st = TG.state()
-    thread = st.get("thread")
+    if thread is _TG_SAME:
+        thread = st.get("thread")
     if thread and not any(x.get("brain") == thread for x in _threads_load()):
         thread = None
+    if new is None:
+        new = thread is None
     steps: list = []
     def sink(kind, payload):
         if kind == "tool":
@@ -6483,15 +6625,13 @@ def _tg_turn(chat_id, text: str) -> None:
         elif kind == "ask":
             if payload.get("auto"):
                 TG.call("sendMessage", chat_id=chat_id, text=f"did without asking: {payload.get('summary', '')}\n({payload.get('why', '')})")
-            elif TG_APPROVE and len(payload.get("full") or "") <= 3500:
-                TG.call("sendMessage", chat_id=chat_id, text="May I? " + _tg_card_text(payload),
-                        reply_markup=cc_extras.Telegram.card_markup(payload.get("id", "")))
             else:
-                TG.call("sendMessage", chat_id=chat_id, text=f"A card waits for your yes in the console: {payload.get('summary', '')}")
+                _card_on_phone(chat_id, payload)
     TG.call("sendChatAction", chat_id=chat_id, action="typing")
-    pick = (st.get("pick") or {}) if thread is None else {}   # MODELS-1: a model chosen before this conversation began
+    pick = (st.get("pick") or {}) if (keep and thread is None) else {}   # MODELS-1: a model chosen before this conversation began
     seat_kw = {"reasoner": pick["seat"], "model": str(pick.get("model") or "")} if pick.get("seat") in REASONERS else {}
-    status, payload = _turn(text, thread=thread, new=thread is None, on_run=lambda run: run.attach(sink), source="telegram", **seat_kw)
+    rel = {"parent": parent, "label": label[:120]} if (parent and new) else {}
+    status, payload = _turn(text, thread=thread, new=new, on_run=lambda run: run.attach(sink), source="telegram", **seat_kw, **rel)
     if pick:
         TG.save(pick=None)
     retried = False
@@ -6499,37 +6639,228 @@ def _tg_turn(chat_id, text: str) -> None:
         # TG-FIX-1 (2026-12-22): the refused choice is already cleared (MODELS-1), so the same message runs once more on
         # the seat's default and the answer still arrives; only a second refusal leaves him with the buttons alone.
         # From 12-21 23:04Z every phone message got the CLI's error, and after MODELS-1 the first one would still be lost.
-        if payload.get("thread"):
+        if keep and payload.get("thread"):
             TG.save(thread=payload.get("thread"))
         again = payload.get("thread") or thread
-        status, payload = _turn(text, thread=again, new=again is None, on_run=lambda run: run.attach(sink), source="telegram")
+        status, payload = _turn(text, thread=again, new=again is None, on_run=lambda run: run.attach(sink), source="telegram",
+                                **(rel if again is None else {}))
         retried = True
     if payload.get("model_refused"):   # MODELS-1: one plain line and the models that can answer, as buttons
-        if payload.get("thread"):
+        if keep and payload.get("thread"):
             TG.save(thread=payload.get("thread"))
         _tg_send_choices(chat_id, cc_open.NOT_AVAILABLE + " Pick one:", _tg_model_items())
         return
     if retried and status == 200:
-        TG.save(thread=payload.get("thread"))
+        if keep:
+            TG.save(thread=payload.get("thread"))
         seat, model = _tg_now()
         _tg_send_choices(chat_id, f"The model chosen before was not available, so {cc_seats.label(seat, model, _seats_catalog())} "
                                   "answered. To pick another:", _tg_model_items())
     if status != 200:
         _tg_send(chat_id, payload.get("reply") or payload.get("error") or "the bridge refused this turn")
         return
-    TG.save(thread=payload.get("thread"))
-    reply = payload.get("reply") or "(no answer)"
-    if steps:
-        reply = reply + "\n\n" + "\n".join(f"· {x}" for x in steps[-12:])
-    card = payload.get("proposal")
-    if card and not card.get("auto") and card.get("id"):
-        _tg_send(chat_id, reply)
-        if TG_APPROVE:
-            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed: {card.get('summary', '')}", reply_markup=cc_extras.Telegram.card_markup(card["id"]))
+    if keep:
+        TG.save(thread=payload.get("thread"))
+    elif payload.get("thread") and payload.get("thread") != TG.state().get("thread"):
+        title = " ".join(str(payload.get("title") or "").split())[:80]
+        steps = steps + [f"in {title or 'another thread'}: {cc_phone.thread_link(_console_host(), payload.get('thread'))}"]
+    _tg_answer(chat_id, payload, steps)
+
+
+def _tg_phone_press(chat_id, message_id, callback_id, data: str) -> bool:
+    """A press on a choice, a tree branch, a steer's Send / Skip, or a paused job's ruling. False when the data is not
+    ours. The caller has already checked the chat is the paired owner (as for Allow / Refuse)."""
+    kind, _, k = (data or "").partition(":")
+    if kind not in ("pc", "ps", "px", "pj", "pd"):
+        return False
+
+    def answer(word: str) -> None:
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text=word[:190])
+
+    rec = PHONE_KEYS.peek(k)
+    if not rec:
+        answer("That choice is old; nothing was sent.")
+        return True
+    if str(rec.get("chat")) != str(chat_id):
+        answer("That choice was not sent to this chat; nothing was sent.")
+        return True
+    do, th = rec.get("do"), rec.get("thread")
+    tid = None
+    if do == "reply" and th and _run_for_thread(th):
+        answer("That thread is still answering; press again when it is done.")
+        return True
+    if do == "steer":
+        sid = _systems_id(rec.get("system"))
+        if sid is None:
+            answer(f"{rec.get('system')} is not a system on this brain; nothing was sent.")
+            return True
+        tid, _created = _systems_thread(sid)
+        if not tid:
+            answer("The system's thread did not open; press again in a moment.")
+            return True
+        if _run_for_thread(tid) or QUEUES.get(tid):
+            answer(f"{sid} is answering now; press Send again when it is free.")
+            return True
+    if do in ("job", "jobdone") and rec.get("job") in _rulings():
+        PHONE_KEYS.spend(k)
+        answer("Already ruled on the page.")
+        _tg_strip(chat_id, message_id)
+        return True
+    rec = PHONE_KEYS.spend(k)
+    if not rec:
+        answer("That choice is old; nothing was sent.")
+        return True
+    TIDE.touch()
+    _tg_strip(chat_id, message_id)
+    label = rec.get("label") or ""
+    if do == "skip":
+        answer("skipped")
+        TG.call("sendMessage", chat_id=chat_id, text=f"Skipped: nothing was sent to {label}." if label else "Skipped.")
+    elif do == "reply":
+        answer(label)
+        TG.call("sendMessage", chat_id=chat_id, text=f"You chose: {label}")
+        if not th or th == TG.state().get("thread"):
+            threading.Thread(target=_tg_turn, args=(chat_id, rec["send"]), daemon=True).start()
         else:
-            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed, waiting for your yes in the console: {card.get('summary', '')}")
-    else:
-        _tg_send(chat_id, reply)
+            threading.Thread(target=_tg_turn, args=(chat_id, rec["send"]), kwargs={"thread": th, "new": False, "keep": False},
+                             daemon=True).start()
+    elif do == "agent":
+        answer("starting")
+        TG.call("sendMessage", chat_id=chat_id, text=f"Started a thread of its own: {label}. Its answer comes here when it is done; "
+                                                     "this conversation stays where it was.")
+        threading.Thread(target=_tg_turn, args=(chat_id, rec["send"]),
+                         kwargs={"thread": None, "new": True, "parent": th, "label": label, "keep": False}, daemon=True).start()
+    elif do == "steer":
+        frm = th if th and th != tid else None
+        code, out = _steer(tid, {"message": rec["say"], "from": frm})
+        ok = code == 202
+        answer("sent" if ok else "not sent")
+        TG.call("sendMessage", chat_id=chat_id, text=(f"Sent to {out.get('system')}." + (" It reports back to this conversation when its turn ends." if frm else ""))
+                if ok else f"Not sent: {out.get('error')}")
+    else:   # a paused job: the page's ruling, POST /actions/job
+        req = {"id": rec["job"], "act": "rule", "choice": label} if do == "job" else {"id": rec["job"], "act": "done"}
+        code, out = _action_job(req)
+        title = rec.get("title") or rec["job"]
+        if code != 200:
+            answer("not done")
+            TG.call("sendMessage", chat_id=chat_id, text=f"Not done: {out.get('error')}")
+        elif do == "jobdone":
+            answer("marked done")
+            TG.call("sendMessage", chat_id=chat_id, text=f"Marked done: {title}.")
+        else:
+            answer("ruled")
+            TG.call("sendMessage", chat_id=chat_id, text=f"Ruled on {title}: {label}. " + (
+                f"It goes on in its thread: {cc_phone.thread_link(_console_host(), out['sent_to'])}" if out.get("sent_to")
+                else "The job has no known thread; the ruling is recorded."))
+    return True
+
+
+def _tg_strip(chat_id, message_id) -> None:
+    try:
+        TG.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message_id, reply_markup={"inline_keyboard": []})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _phone_send(key: str, text: str, markup: dict | None) -> bool:
+    """One ask to the owner's phone, once (PHONE_ASKED), inside /notify's hourly budget. False when it did not go."""
+    if PHONE_ASKED.has(key):
+        return False
+    code, _out = _notify(text, markup=markup, lines=True)
+    if code == 200:
+        PHONE_ASKED.mark(key)
+        return True
+    return False
+
+
+def _card_payload(pid: str) -> dict | None:
+    """The card as its run showed it to the page (summary, full command)."""
+    for r in list(RUNS.values()):
+        with r.lock:
+            for k, pl in reversed(r.events):
+                if k == "ask" and pl.get("id") == pid:
+                    return dict(pl, thread=r.thread, title=r.title)
+    return None
+
+
+def _phone_tick(now: float | None = None) -> list:
+    """One look at paused work. Returns the keys it sent. Reads; decides nothing."""
+    tg = TG
+    if not PHONE_ON or tg is None or tg.owner() is None:
+        return []
+    now = time.time() if now is None else now
+    owner, host, sent = tg.owner(), _console_host(), []
+    # 1. a finished job whose report asks him (the page's /actions list)
+    for a in _job_asks():
+        key = f"job:{a['id']}"
+        if now - float(a.get("ended") or 0) > PHONE_JOB_WINDOW or PHONE_ASKED.has(key):
+            continue
+        title = " ".join(str(a.get("title") or a["id"]).split())[:80]
+        g = PHONE_KEYS.group()
+        base = {"job": a["id"], "title": title, "chat": owner}
+        rows = [[{"text": cc_phone.button_text({"label": o}), "callback_data": "pj:" + PHONE_KEYS.put(g, {"do": "job", "label": o, **base})}]
+                for o in (a.get("options") or [])[:cc_phone.MAX_CHOICES]]
+        rows.append([{"text": "Mark done", "callback_data": "pd:" + PHONE_KEYS.put(g, {"do": "jobdone", "label": "done", **base})}])
+        what = "is blocked" if a.get("status") == "blocked" else "needs you"
+        text = f"Job {title} {what}: {a.get('line') or 'see its report'}\n{cc_phone.thread_link(host, a.get('thread'))}"
+        if _phone_send(key, text, {"inline_keyboard": rows}):
+            sent.append(key)
+    # 2. a card that has waited PHONE_WAIT seconds (cards raised in a phone turn already reached the phone)
+    for pm in (GATE.pending() if GATE else []):
+        pid = pm.id
+        key = f"card:{pid}"
+        if pid in TG_CARDS_TOLD or PHONE_ASKED.has(key):
+            continue
+        d, args = pm.public(), pm.args or {}
+        end = _expires_at(d)
+        if end is None:
+            continue
+        start = end - int(d.get("ttl_seconds") or PERMIT_TTL)
+        if now - start < PHONE_WAIT or now >= end:
+            continue
+        if pid not in ASKS and args.get("platform") == "box":
+            continue                                   # nobody waits on it (_card_tick's rule)
+        card = _card_payload(pid) or {"id": pid, "summary": args.get("summary") or "", "full": None}
+        card["id"] = pid
+        gate = _card_gate(card)
+        thread_title = " ".join(str(card.get("title") or "").split())[:60]
+        head = f"{thread_title} waits on a card" if thread_title else "A card waits"
+        if TG_APPROVE and not gate and len(card.get("full") or "") <= 3500:
+            text = f"{head}: {_tg_card_text(card)}\n{cc_phone.thread_link(host, card.get('thread'))}"
+            markup = cc_extras.Telegram.card_markup(pid)
+        else:
+            why = f" It is {gate}: that yes stays on the page." if gate else ""
+            text = f"{head}: {card.get('summary') or ''}.{why}\n{cc_phone.thread_link(host, card.get('thread'))}"
+            markup = None
+        if _phone_send(key, text, markup):
+            sent.append(key)
+    # 3. an answer that ended in choices and waited PHONE_WAIT seconds with no press, no new turn, no touch of the page
+    tg_thread = (tg.state() or {}).get("thread")
+    for r in list(RUNS.values()):
+        if not r.done or r.ended is None or r.source == "telegram" or not r.thread or r.thread == tg_thread:
+            continue
+        key = f"answer:{r.id}"
+        if now - r.ended < PHONE_WAIT or now - r.ended > 6 * 3600 or PHONE_ASKED.has(key):
+            continue
+        if TIDE.last_touch() > r.ended or any(o.thread == r.thread and o.started > r.started for o in list(RUNS.values())):
+            continue
+        parts = cc_phone.split((r.payload or {}).get("reply") or "")
+        if not parts["choices"]:
+            continue
+        title = " ".join(str(r.title or "a thread").split())[:80]
+        text = f"{title} waits on your answer: {cc_extras.last_sentence(parts['text'])}\n{cc_phone.thread_link(host, r.thread)}"
+        if _phone_send(key, text, _phone_buttons(owner, parts["choices"], r.thread)):
+            sent.append(key)
+    return sent
+
+
+def _phone_loop() -> None:
+    while True:
+        time.sleep(15)
+        try:
+            _phone_tick()
+        except Exception as e:  # noqa: BLE001
+            print(f"phone asks: {type(e).__name__}", flush=True)
 
 
 def _halt_from(word: str, where: str) -> str:
@@ -6572,6 +6903,8 @@ def _tg_handle(update: dict) -> None:
             TG.call("answerCallbackQuery", callback_query_id=ev["callback_id"], text="This brain is private.")
             return
         TIDE.touch()                     # his press on the phone (AUTO-UPDATE-1)
+        if _tg_phone_press(chat_id, ev["message_id"], ev["callback_id"], ev["data"] or ""):   # TG-CHOICES-1: a choice
+            return
         if _tg_model_press(chat_id, ev["message_id"], ev["callback_id"], ev["data"] or ""):   # MODELS-1: a model button
             return
         action, _, pid = (ev["data"] or "").partition(":")
@@ -7058,6 +7391,11 @@ def _rulings() -> dict:
 
 def _actions() -> dict:
     nxt = cc_extras.next_rows(Path(WORLD_DIR) / "ops" / "next.tsv") if WORLD_DIR else []
+    return {"next": nxt, "next_box": bool(WORLD_DIR) and (Path(WORLD_DIR) / "scripts" / "next.sh").exists(), "jobs": _job_asks()}
+
+
+def _job_asks() -> list:
+    """Finished jobs whose report asks the owner and that nobody ruled on yet (the page's list; the phone's too)."""
     ruled, titles = _rulings(), {t.get("brain"): t.get("title") for t in _threads_load()}
     asks = []
     for j in JOBS.list(40):
@@ -7068,7 +7406,7 @@ def _actions() -> dict:
             th = j.get("thread") if cc_extras.Jobs.known(j.get("thread")) else None
             asks.append({"id": j["id"], "title": j.get("title"), "ended": j.get("ended"), "rc": j.get("rc"),
                          "thread": th, "thread_title": titles.get(th) if th else None, **a})
-    return {"next": nxt, "next_box": bool(WORLD_DIR) and (Path(WORLD_DIR) / "scripts" / "next.sh").exists(), "jobs": asks}
+    return asks
 
 
 def _action_next(req: dict) -> tuple:
@@ -8205,6 +8543,8 @@ class Handler(BaseHTTPRequestHandler):
         if route not in ("/health", "/tasks", "/threads/brief") and not route.startswith("/jobs") and not self._operator_ok():
             self._send(403, {"error": "operator token missing: this door opens only through the console"})
             return
+        if route != "/health" and self._operator_ok():
+            _console_seen(self.headers)   # TG-CHOICES-1: the host phone links point at
         if route == "/autoupdate":
             self._send(200, _tide_view())
             return
@@ -9614,6 +9954,8 @@ def main() -> None:
         TG_LOOP["thread"] = threading.Thread(target=_tg_loop, daemon=True); TG_LOOP["thread"].start()
     if CARD_NOTICE_ON and GATE is not None:
         threading.Thread(target=_card_loop, daemon=True).start()
+    if PHONE_ON:
+        threading.Thread(target=_phone_loop, daemon=True).start()   # paused work reaches the phone (TG-CHOICES-1)
     threading.Thread(target=_restart_watch, daemon=True).start()
     # JOBS-SURVIVE 2026-11-16: jobs a previous bridge started and that still run are watched to their end here
     try:
