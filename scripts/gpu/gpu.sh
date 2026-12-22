@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # gpu.sh: start an open-weight model on a rented GPU for one sitting, and give it back (2026-10-23).
 #
-#   gpu.sh up <profile> [--model TAG] [--minutes N] [--dry-run]
+#   gpu.sh up <profile> [--model TAG] [--served NAME] [--minutes N] [--dry-run]
 #   gpu.sh down [<profile>]          # all running profiles when none is named
 #   gpu.sh status
 #
@@ -124,6 +124,7 @@ cmd_up() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --model) MODEL="$2"; shift 2;;
+      --served) SERVED="$2"; shift 2;;   # vLLM: the name the endpoint answers to (MODELS-1)
       --minutes) MAX_MIN="$2"; shift 2;;
       --dry-run) DRY=1; shift;;
       *) die "unknown option $1";;
