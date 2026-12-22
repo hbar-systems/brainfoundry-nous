@@ -2157,6 +2157,9 @@ class Telegram:
     buttons. Pure parts here, testable with a fake `api`; the bridge wires the turns."""
 
     LIMIT = 3900
+    # The Bot API's address. Tests point one instance at a stand-in server on 127.0.0.1 (TG-FIX-1, 2026-12-22);
+    # deliberately no env value, so nothing outside the code can send the bot's token somewhere else.
+    API = "https://api.telegram.org"
 
     def __init__(self, token: str, state_file: Path, owner: str = "", api=None):
         self.token = token
@@ -2168,7 +2171,7 @@ class Telegram:
     # -- http --
     def _http(self, method: str, _timeout: int, **params) -> dict:
         import urllib.request
-        req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}",
+        req = urllib.request.Request(f"{self.API}/bot{self.token}/{method}",
                                      data=json.dumps(params).encode(), method="POST",
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=_timeout) as r:
@@ -2211,7 +2214,7 @@ class Telegram:
         fname = p.name.replace('"', "'")
         head += f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{fname}"\r\nContent-Type: {ctype}\r\n\r\n'.encode()
         body = head + p.read_bytes() + f"\r\n--{b}--\r\n".encode()
-        req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/{method}", data=body, method="POST",
+        req = urllib.request.Request(f"{self.API}/bot{self.token}/{method}", data=body, method="POST",
                                      headers={"Content-Type": f"multipart/form-data; boundary={b}"})
         with urllib.request.urlopen(req, timeout=300) as r:
             return json.loads(r.read() or b"{}")
@@ -2231,7 +2234,7 @@ class Telegram:
         path = ((info.get("result") or {}).get("file_path") or "")
         if not path:
             raise RuntimeError("no file path")
-        with urllib.request.urlopen(f"https://api.telegram.org/file/bot{self.token}/{path}", timeout=120) as r:
+        with urllib.request.urlopen(f"{self.API}/file/bot{self.token}/{path}", timeout=120) as r:
             data = r.read()
         return data, (name or Path(path).name)
 
@@ -2355,7 +2358,7 @@ class Telegram:
         elif m.get("audio"):
             a = m["audio"]; ev.update(file_id=a.get("file_id"), file_name=a.get("file_name") or "audio.mp3", mime=a.get("mime_type"), is_voice=False)
         elif m.get("photo"):
-            best = max(m["photo"], key=lambda p: p.get("file_size") or 0)
+            best = max(m["photo"], key=lambda p: (p.get("file_size") or 0, (p.get("width") or 0) * (p.get("height") or 0)))   # file_size is optional in the Bot API (TG-FIX-1)
             ev.update(file_id=best.get("file_id"), file_name=f"photo-{m.get('message_id')}.jpg", mime="image/jpeg")
         elif m.get("document"):
             d = m["document"]; ev.update(file_id=d.get("file_id"), file_name=d.get("file_name") or "file", mime=d.get("mime_type"))

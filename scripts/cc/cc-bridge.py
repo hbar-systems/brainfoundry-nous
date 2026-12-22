@@ -6494,11 +6494,26 @@ def _tg_turn(chat_id, text: str) -> None:
     status, payload = _turn(text, thread=thread, new=thread is None, on_run=lambda run: run.attach(sink), source="telegram", **seat_kw)
     if pick:
         TG.save(pick=None)
+    retried = False
+    if payload.get("model_refused"):
+        # TG-FIX-1 (2026-12-22): the refused choice is already cleared (MODELS-1), so the same message runs once more on
+        # the seat's default and the answer still arrives; only a second refusal leaves him with the buttons alone.
+        # From 12-21 23:04Z every phone message got the CLI's error, and after MODELS-1 the first one would still be lost.
+        if payload.get("thread"):
+            TG.save(thread=payload.get("thread"))
+        again = payload.get("thread") or thread
+        status, payload = _turn(text, thread=again, new=again is None, on_run=lambda run: run.attach(sink), source="telegram")
+        retried = True
     if payload.get("model_refused"):   # MODELS-1: one plain line and the models that can answer, as buttons
         if payload.get("thread"):
             TG.save(thread=payload.get("thread"))
         _tg_send_choices(chat_id, cc_open.NOT_AVAILABLE + " Pick one:", _tg_model_items())
         return
+    if retried and status == 200:
+        TG.save(thread=payload.get("thread"))
+        seat, model = _tg_now()
+        _tg_send_choices(chat_id, f"The model chosen before was not available, so {cc_seats.label(seat, model, _seats_catalog())} "
+                                  "answered. To pick another:", _tg_model_items())
     if status != 200:
         _tg_send(chat_id, payload.get("reply") or payload.get("error") or "the bridge refused this turn")
         return
@@ -6534,6 +6549,17 @@ def _halt_from(word: str, where: str) -> str:
         out = f"cc-job {word} failed: {type(e).__name__}"
     print(f"{word} from {where}: {out.splitlines()[0][:200]}", flush=True)
     return out[:1500]
+
+
+# TG-FIX-1 (2026-12-22): a phone turns "--" into a dash. hbar wrote "—model fable 5-2" and "—model fable" on 12-21;
+# both went to the reasoner as plain text on the broken model, and nothing switched. A command word after "--" or any
+# dash at the start of a message is the slash command.
+TG_DASH_CMD = re.compile(r"^(?:--|[—–‒−])\s*(model|new|stop|status|posture)(?=$|[\s@])", re.IGNORECASE)
+
+
+def _tg_dash_command(text: str) -> str:
+    m = TG_DASH_CMD.match(text or "")
+    return "/" + m.group(1).lower() + text[m.end():] if m else text
 
 
 def _tg_handle(update: dict) -> None:
@@ -6594,6 +6620,7 @@ def _tg_handle(update: dict) -> None:
             TG.call("sendMessage", chat_id=chat_id, text=f"could not take the attachment ({type(e).__name__})"); return
     if not text:
         return
+    text = _tg_dash_command(text)
     if text.lower() in ("halt", "resume"):
         # The kill switch from the phone (2026-10-25): the whole message is the word, owner only (checked
         # above). Same path as the shell: cc-job halt / resume as the hands, which writes the HALT file.
