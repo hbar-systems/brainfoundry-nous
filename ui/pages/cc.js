@@ -19,7 +19,7 @@ import ListeningCard from '../components/ListeningCard'
 import FirstSignIn from '../components/FirstRun'
 import SignInSteps from '../components/SignInSteps'
 import SeatChoice from '../components/SeatChoice'
-import { useSeatSwitch, SEAT_WORD } from '../components/SeatSwitch'
+import { useSeatSwitch, SEAT_WORD, openMatch } from '../components/SeatSwitch'
 import { SlashList, RestWords, useCommands, filterCommands, slashQuery } from '../components/SlashList'
 import { currentStep, showFirstRun } from '../lib/firstRun'
 import { CARDS_WAIT, readJson, retryIn, underLive } from '../lib/opening'
@@ -118,7 +118,7 @@ const PANEL = {
 const SLASH = [
   { c: '/new', d: 'start a new thread' },
   { c: '/stop', d: 'stop the answer in progress; the thread keeps everything up to here (Esc does the same)' },
-  { c: '/model', d: 'who answers this thread and on which model: /model alone lists them; /model opus, /model codex, /model open, /model gpt-6 (a short or family name is enough); /model default' },
+  { c: '/model', d: 'who answers this thread and on which model: /model alone lists them (open models too); /model opus, /model codex, /model open, /model gpt-6 (a short or family name is enough); /model default' },
   { c: '/seat', d: 'who answers this thread, on its default model: /seat claude, /seat codex or /seat local (an open model); the same list as /model' },
   { c: '/posture', d: 'own-box actions: /posture cards (every edit and command asks), /posture auto (the vendor classifier decides), /posture judged (TypeSafe scores each action; harmless runs, the rest ask)' },
   { c: '/pane', d: 'open a pane beside the chat: /pane /graph' },
@@ -3719,7 +3719,13 @@ function CC() {
       const r = await fetch('/cc/seats/match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: arg, seat: seatRef.current }) }).catch(() => null)
       const d = r && r.ok ? await r.json().catch(() => ({})) : {}
       const p = d.pick
-      if (p && p.usable) {
+      const om = !(p && p.usable) ? openMatch(seatSw.cat && seatSw.cat.open, arg) : null
+      if (om && om.served) {   // MODELS-1: an open model that answers now switches like any model
+        pickSeat('local', om.id)
+        setTurns(t => [...t, { who: 'brain', text: `Now Open · ${om.label}, for this thread.` }])
+      } else if (om) {         // one that does not runs on a GPU: its card, nothing starts without Da
+        setSeatNote(''); seatSw.setFocus('local'); seatSw.setCard(om.id); setSeatOpen(true)
+      } else if (p && p.usable) {
         pickSeat(p.seat, p.model)
         setTurns(t => [...t, { who: 'brain', text: `Now ${p.label}${p.model ? '' : ' (its default model)'}, for this thread.` }])
       } else if (p) {
@@ -3978,6 +3984,13 @@ function CC() {
         delete runningRef.current[key]
         setSeatPick(p => (p && p.key === key ? { ...p, key: data.thread } : p))
         if (curRef.current === key) showThread(data.thread)
+      }
+      if (data && data.model_refused) {
+        // MODELS-1: the seat's CLI refused the model. The answer is one plain line; the thread is back on the seat's
+        // default (the bridge cleared it), and that seat's list opens so the next model is one press away.
+        setSeatPick(p => (p ? { ...p, model: '' } : p))
+        setSeatNote('Pick a model that answers here:')
+        seatSw.setFocus(data.reasoner || seatRef.current); setSeatOpen(true)
       }
       loadLatest()
       loadThreads()
