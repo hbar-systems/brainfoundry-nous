@@ -157,6 +157,25 @@ def claude_models(prices: dict | None) -> list[dict] | None:
     return out + [{**o, "older": True, "line": f"an older {o['family'].title()}"} for o in older]
 
 
+def claude_run_id(model: str, claude_list: list[dict] | None, refused: dict | None = None) -> str:
+    """The id a Claude turn is sent with (LASTDAY-MENDER, 2026-12-23). The picker labels a family alias with the
+    newest id of that family in the CLI's own price list (Opus 5.6), but the CLI resolves the alias itself, and
+    CLI 2.1.325 resolves "opus" and "sonnet" to the 5-5 ids (measured: every opus turn in 30 days ran
+    claude-opus-5-5; the full id claude-opus-5-6 runs). So an alias goes out as the full id the picker names. Kept as
+    the alias: anything that is not a bare family alias, an alias without a known full id, and a full id this account
+    was refused on (then the CLI's own alias still answers)."""
+    a = norm(model)
+    if not a or not claude_list:
+        return model
+    for r in claude_list:
+        if r.get("older") or r.get("id") != a:
+            continue
+        full = str(r.get("full") or "")
+        if full and MODEL_OK.match(full) and f"claude:{full}" not in (refused or {}):
+            return full
+    return model
+
+
 def codex_rows(rows, method: str = "", now: float | None = None) -> list[dict]:
     """The Codex CLI's own catalog (`codex debug models` or ~/.codex/models_cache.json rows): its "list" models by its
     priority, with its own one-line description. A model it says retires gets that date in its line; one past its date

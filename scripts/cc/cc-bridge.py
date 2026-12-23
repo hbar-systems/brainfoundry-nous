@@ -4526,7 +4526,7 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
         cmd += ["--add-dir", WORK_DIR]
     cmd += ["--add-dir", str(OUT_DIR), "--add-dir", str(IN_DIR)]
     if model or _model_current():   # the thread's own model (SEAT-SWITCH-1), else the brain's default
-        cmd += ["--model", model or _model_current()]
+        cmd += ["--model", _claude_cli_model(model or _model_current())]
     cmd += cc_commands.claude_flags(held)   # SEATS-2: the thread's effort (--effort <level>)
     plan = cc_commands.plan_on(held)        # SEATS-2: plan mode reads and plans, changes nothing: stricter than any posture
     if BOX_ENABLED and GATE is not None:
@@ -4882,6 +4882,16 @@ _CLAUDE_PRICES_PY = ("import json,os\n"
                      "print(json.dumps({k:(v or {}).get('outputTokens') for k,v in d.items() if isinstance(v,dict)}))")
 
 
+def _claude_cli_model(model: str) -> str:
+    """The id a Claude turn is sent with: a family alias as the full id the picker shows (cc_seats.claude_run_id)."""
+    if not model:
+        return model
+    try:
+        return cc_seats.claude_run_id(model, cc_seats.claude_models(_claude_prices()), _refused_load())
+    except Exception:  # noqa: BLE001  the alias still runs
+        return model
+
+
 def _claude_prices(fresh: bool = False) -> dict | None:
     """{full model id: output USD per million tokens}, the Claude CLI's own list (cached 10 min); None unreadable."""
     at, got = SEAT_LISTS["claude"]
@@ -4954,6 +4964,9 @@ def _refused_note(seat: str, model: str, reply: str, is_error: bool) -> str | No
     key = f"{seat}:{name}" if name else ""
     if why and name:
         d[key] = {"why": why, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        sent = _claude_cli_model(name) if seat == "claude" else name
+        if sent != name:   # the alias went out as its full id: remember that id, so the next turn sends the alias
+            d[f"{seat}:{sent}"] = d[key]
     elif not is_error and key in d:
         d.pop(key, None)
     else:
@@ -5527,7 +5540,7 @@ def _seat_command(brain: str, text: str) -> tuple[int, dict]:
     cmd = [REASONER, "-p", "--output-format", "json", "--max-turns", "1", "--permission-mode", "plan", "--resume", sid]
     held = ((th.get("models") or {}).get("claude")) or _model_current()
     if held:
-        cmd += ["--model", held]
+        cmd += ["--model", _claude_cli_model(held)]
     if BOX_ENABLED and GATE is not None:
         cmd += ["--settings", _hook_settings(), *cc_guard.setting_sources_args()]
     try:
@@ -8219,7 +8232,7 @@ def _compact_before(key: str | None, session_id: str | None, model: str, run=Non
             run.emit("tool", {"name": "compact", "brief": f"compacting the earlier talk first ({why}, {ctx // 1000}k tokens)"})
         cmd = [REASONER, "-p", "--output-format", "json", "--tools", "", "--mcp-config", _mcp_config(), "--strict-mcp-config"]
         if model or _model_current():
-            cmd += ["--model", model or _model_current()]
+            cmd += ["--model", _claude_cli_model(model or _model_current())]
         cmd += ["--resume", session_id]
         env = _run_env(run)
         t0 = time.time()

@@ -201,3 +201,39 @@ def test_a_refused_model_is_not_held_and_the_thread_goes_back_to_the_default(mon
     assert not (th.get("models") or {}).get("claude")
     m._turn_inner("again", thread="b1", new=False)
     assert calls[-1] == ""                                  # the next turn runs the seat's default
+
+
+# LASTDAY-MENDER 2026-12-23: the picker said "Opus 5.6" while every opus turn ran claude-opus-5-5 (CLI 2.1.325 resolves
+# the alias "opus" to 5-5; the full id claude-opus-5-6 runs). The alias now goes out as the full id the picker names.
+PRICES_56 = dict(PRICES, **{"claude-opus-5-6": 20, "claude-sonnet-5-6": 10})
+
+
+def test_an_alias_goes_out_as_the_full_id_the_picker_names():
+    rows = S.claude_models(PRICES_56)
+    assert next(r for r in rows if r["id"] == "opus")["full"] == "claude-opus-5-6"
+    assert S.claude_run_id("opus", rows) == "claude-opus-5-6"
+    assert S.claude_run_id("Sonnet", rows) == "claude-sonnet-5-6"
+    assert S.claude_run_id("fable", rows) == "claude-fable-5-2"
+    assert S.claude_run_id("claude-opus-5-5", rows) == "claude-opus-5-5"     # a full id is sent as it is
+    assert S.claude_run_id("opus[1m]", rows) == "opus[1m]"                   # not a bare alias: left to the CLI
+    assert S.claude_run_id("", rows) == ""
+    assert S.claude_run_id("opus", None) == "opus"                           # no price list: the CLI's alias
+    assert S.claude_run_id("opus", rows, {"claude:claude-opus-5-6": {"why": "x"}}) == "opus"   # refused: the alias
+
+
+def test_the_bridge_sends_the_full_id_and_falls_back_to_the_alias_after_a_refusal(monkeypatch, tmp_path):
+    m = _load(monkeypatch, tmp_path)
+    monkeypatch.setattr(m, "REFUSED_FILE", tmp_path / "refusals.json")
+    monkeypatch.setattr(m, "_claude_prices", lambda fresh=False: PRICES_56)
+    assert m._claude_cli_model("opus") == "claude-opus-5-6"
+    assert m._claude_cli_model("") == ""
+    said = "There's an issue with the selected model (claude-opus-5-6). It may not exist or you may not have access to it."
+    assert m._refused_note("claude", "opus", said, True)
+    d = json.loads((tmp_path / "refusals.json").read_text())
+    assert "claude:opus" in d and "claude:claude-opus-5-6" in d
+    assert m._claude_cli_model("opus") == "opus"                             # the next turn runs the CLI's own alias
+    assert m._refused_note("claude", "opus", "fine", False) is None
+    assert m._claude_cli_model("opus") == "opus"                             # the full id stays remembered as refused
+    monkeypatch.setattr(m, "_claude_prices", lambda fresh=False: None)
+    (tmp_path / "refusals.json").write_text("{}")
+    assert m._claude_cli_model("opus") == "opus"
