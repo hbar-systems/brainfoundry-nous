@@ -14,12 +14,13 @@ import { wantsThreads } from '../lib/home'
 import { uploadFiles, fmtMB } from '../lib/bigUpload'
 import { isQuiet, parseAsks, asksUrl, startOpens } from '../lib/quietHome'
 import MoveInCards from '../components/MoveInCards'
+import DotThread from '../components/DotThread'   // the companion thread, pinned first on the home (FIRST-RUN-2)
 import MapCard from '../components/MapCard'
 import ListeningCard from '../components/ListeningCard'
 import FirstSignIn from '../components/FirstRun'
 import SignInSteps from '../components/SignInSteps'
 import SeatChoice from '../components/SeatChoice'
-import { useSeatSwitch, SEAT_WORD } from '../components/SeatSwitch'
+import { useSeatSwitch, SEAT_WORD, openMatch } from '../components/SeatSwitch'
 import { SlashList, RestWords, useCommands, filterCommands, slashQuery } from '../components/SlashList'
 import { currentStep, showFirstRun } from '../lib/firstRun'
 import { CARDS_WAIT, readJson, retryIn, underLive } from '../lib/opening'
@@ -37,9 +38,11 @@ import Spiders from '../components/Spiders'
 import SurfaceCard, { SURFACE_CSS } from '../components/SurfaceCard'
 import { sayMatch, keyIndex } from '../lib/surfaces'
 import { isWallWord } from '../lib/wall'
+import AskOperator from '../components/AskOperator'
 import { pointOf, pointsIn, lineText, anchorSlot, findPoint, HOLD_MS } from '../lib/linetalk'
 import LineSlot, { LINE_SLOT_CSS } from '../components/LineSlot'
 import { pressSpans, quotedAt, isCommand, unquote, aboutLine, placeAbout, swapAbout, dropAbout } from '../lib/presstalk'
+import { forTerminal, blockRuns, inlineRuns, termKey, readState, clampFrac, place as termPlace } from '../lib/termdock'
 import YoursDock from '../components/YoursDock'
 import { threadState, stateLook, StateDot, LaneMark, Legend, STATE, THREADCOLOR_CSS } from '../lib/threadcolor'
 import { SKINS, FONT_SHAPES, fontFamily as shapeFamily, consoleTheme, consoleFont, showOwn, setConsoleTheme, setFont as setSkinFont, cachedLook, cacheLook, childLook, knownThread, THREAD_KEY } from '../lib/skin'
@@ -117,7 +120,7 @@ const PANEL = {
 const SLASH = [
   { c: '/new', d: 'start a new thread' },
   { c: '/stop', d: 'stop the answer in progress; the thread keeps everything up to here (Esc does the same)' },
-  { c: '/model', d: 'who answers this thread and on which model: /model alone lists them; /model opus, /model codex, /model open, /model gpt-6 (a short or family name is enough); /model default' },
+  { c: '/model', d: 'who answers this thread and on which model: /model alone lists them (open models too); /model opus, /model codex, /model open, /model gpt-6 (a short or family name is enough); /model default' },
   { c: '/seat', d: 'who answers this thread, on its default model: /seat claude, /seat codex or /seat local (an open model); the same list as /model' },
   { c: '/posture', d: 'own-box actions: /posture cards (every edit and command asks), /posture auto (the vendor classifier decides), /posture judged (TypeSafe scores each action; harmless runs, the rest ask)' },
   { c: '/pane', d: 'open a pane beside the chat: /pane /graph' },
@@ -199,6 +202,26 @@ function CopyLink({ text, label, style }) {
 // a small "learn" door. It opens a mini lesson made on demand by the bridge (POST /cc/learn: the reasoner on
 // the small model, outside any thread), guess first, then the answer, and "save to deck" (learning/deck.tsv).
 const LearnCtx = React.createContext({ on: false, thread: null })
+// The terminal door on this brain (TERM-PANE-1, 2026-12-22): true once /claude/ answers, so a code block may offer
+// "run in terminal"; never on a brain without the door, or with the terminal surface off in its layout.
+const TermCtx = React.createContext(false)
+// under a shell block: the press, alone on its line at the block's right edge (nothing when there is no terminal door)
+function TermRunRow({ text }) {
+  const on = React.useContext(TermCtx)
+  if (!on) return null
+  return <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '3px 8px 0 0' }}><RunInTerm text={text} /></div>
+}
+// Run in terminal: the words go into the shell's input line, the dock opens if it was folded; Enter stays his.
+function RunInTerm({ text, small, style }) {
+  const on = React.useContext(TermCtx)
+  const [done, setDone] = useState(false)
+  if (!on) return null
+  const go = (e) => { e.preventDefault(); e.stopPropagation(); ccEmit('cc-term-type', text); setDone(true); setTimeout(() => setDone(false), 1400) }
+  return <a data-nopick="1" data-term-run="1" onMouseDown={e => e.stopPropagation()} onClick={go}
+    title="Type this into the terminal below, without pressing Enter: read it there, then press Enter yourself"
+    style={{ ...mono, fontSize: '10px', letterSpacing: '0.1em', textTransform: 'uppercase', color: done ? C.gold : C.faint, cursor: 'pointer', textDecoration: 'underline', whiteSpace: 'nowrap', ...(style || {}) }}>
+    {done ? 'typed, Enter is yours' : (small ? '▸ terminal' : 'run in terminal')}</a>
+}
 function LearnDoor({ term }) {
   const learn = React.useContext(LearnCtx)
   const card = useCard()
@@ -295,7 +318,8 @@ function InlineCode({ node, children, ...props }) {
   return <><code {...props} data-nopick="1" aria-label={done ? 'copied' : 'press to copy'}
     onClick={(e) => { e.stopPropagation(); copyText(txt); setDone(true); setTimeout(() => setDone(false), 1200) }}
     style={{ ...mono, fontSize: '0.88em', backgroundColor: C.codeBg, color: done ? C.gold : C.codeFg, padding: '1px 5px', borderRadius: '4px', cursor: 'copy' }}>{children}</code>
-    {txt.length >= 2 && txt.length <= 80 && !txt.includes('\n') && !props.className && <LearnDoor term={txt} />}</>
+    {txt.length >= 2 && txt.length <= 80 && !txt.includes('\n') && !props.className && <LearnDoor term={txt} />}
+    {inlineRuns(txt) && <RunInTerm text={txt} small style={{ marginLeft: '6px' }} />}</>
 }
 // A path on the box in a message is a link (2026-10-09): click opens the Files pane (images shown
 // there inline), hover on an image shows it small beside the link.
@@ -601,9 +625,11 @@ const CODEX_LOGIN = { route: '/claude/?arg=codex-login', title: 'Sign in with Ch
 const codexCanSignIn = (cx) => !!(cx && cx.installed && !cx.signedIn)
 // Not installed (2026-11-08, Elena): the member cannot fix it, so the page says who can and names the
 // owner's one command (the bridge's codex.install, cc_codex.install_command), never a line for the member.
-const codexMissing = (cx) => 'Sign in with ChatGPT needs Codex, which is not installed for this brain yet. There is nothing for you to type: '
-  + 'the owner of this box installs it with one command on the box, ' + ((cx && cx.install) || 'bash scripts/cc/install-codex.sh')
-  + '. Then press recheck and the button shows here.'
+// ASK-OPERATOR-1 (2026-12-22): who installs it is a press now (components/AskOperator.js, kind codex-install); the
+// owner's command travels inside the ask, so the member is never handed a line they cannot run.
+const codexMissing = () => 'Sign in with ChatGPT needs Codex, which is not installed for this brain yet. There is nothing for you to type. '
+  + 'When it is installed, press recheck and the button shows here.'
+const CODEX_ASK = { ask: 'Ask {name} to install it', asked: 'Asked. You will see Sign in with ChatGPT here when it is installed.', owner: 'the owner of this box', sending: 'Sending' }
 // The doors view (2026-11-08, hbar: "threads, with an option of view: traditional (current) or their
 // respective doors depending on which activity they want to do"). Layout view "doors": an empty thread shows
 // a few large doors, generated by the bridge from the persona and the installed apps (GET /cc/layout/doors,
@@ -637,6 +663,10 @@ const SEATS = ['claude', 'codex', 'local']
 // PANES-FOCUS-1 (2026-11-27, hbar's screenshot: the strip took a third of each small pane on /systems): `small` (a pane
 // in the /systems grid, not in focus) shows only the "tools" mark until pressed; that press opens it for this pane
 // only and is not remembered, so the large panes and the console keep their own choice.
+// IJAZ-READY-1 (2026-12-22): the three postures in a member's words. auto keeps sudo, connected-app writes and
+// deletes on a card (cc_guard.ASK_DELETES); spending rests on the persona, not on the gate.
+const POSTURE_PLAIN = [['cards', 'Ask me before every step'], ['auto', 'Only before sends, spending and deletes'], ['judged', 'Let a judge decide']]
+
 function ToolLine({ look, setLook, text, density, onFont, defaults, onDefault, scope, setScope, posture, setPosture, extra, small }) {
   const [wide, setOpen] = useState(false)
   const [peek, setPeek] = useState(false)
@@ -714,7 +744,7 @@ function ToolLine({ look, setLook, text, density, onFont, defaults, onDefault, s
         {posture ? (
           <span style={{ display: 'inline-flex', gap: '4px', alignItems: 'center' }}>
             <span style={lbl}>posture</span>
-            {['cards', 'auto', 'judged'].map(p => <Chip key={p} on={posture === p} onClick={() => setPosture(p)} title="how much your own box asks (all conversations, from the next turn)">{p}</Chip>)}
+            {POSTURE_PLAIN.map(([p, words]) => <Chip key={p} on={posture === p} onClick={() => setPosture(p)} title={`${words} (${p}; every conversation, from the next turn)`}>{p}</Chip>)}
           </span>
         ) : null}
       </>}
@@ -793,6 +823,13 @@ function ChipThumb({ file }) {
 // browser moved the ends up to the parent, which selects the paragraph or several blocks above.
 // Now the components are built once per `base` (useMemo) and Md is memoised on its text, so a
 // message's DOM is reused in place and a dragged selection stays exactly as dragged.
+// the language a fenced block names (```bash -> 'bash'), from the <code> inside the <pre>; '' when none
+function codeLang(node) {
+  const c = node && Array.isArray(node.children) ? node.children.find(k => k && k.tagName === 'code') : null
+  const cls = c && c.properties && c.properties.className
+  const l = (Array.isArray(cls) ? cls : [cls]).map(x => String(x || '')).find(x => x.startsWith('language-'))
+  return l ? l.slice(9) : ''
+}
 function mdComponents(marks) {
   // the folder a bare name belongs to: the nearest one named before it in the message (LINK-FIX-1)
   const baseOf = (node) => baseAt(marks, node && node.position && node.position.start ? node.position.start.offset : undefined)
@@ -825,12 +862,19 @@ function mdComponents(marks) {
     // so the block look lives on pre and every <code> stays inline (observed 2026-09-20:
     // inline code rendered as full-width boxes and broke sentences apart).
     // every code block carries its own copy button (2026-09-29: "we need things to have a copyable button")
-    pre: ({ node, ...props }) => (
-      <div style={{ position: 'relative', margin: '4px 0 var(--cc-gap, 6px) 0' }}>
-        <pre {...props} style={{ ...mono, fontSize: '0.88em', backgroundColor: C.codeBg, color: C.codeFg, padding: '8px 52px 8px 10px', borderRadius: '6px', margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowX: 'auto' }} />
-        <CopyLink text={hastText(node)} style={{ position: 'absolute', top: '6px', right: '8px' }} />
-      </div>
-    ),
+    // TERM-PANE-1 (2026-12-22): a shell line also carries "run in terminal" beside copy (blockRuns: not for json, python, ...)
+    pre: ({ node, ...props }) => {
+      const text = hastText(node)
+      const runs = blockRuns(codeLang(node))
+      return (
+        <div style={{ position: 'relative', margin: '4px 0 var(--cc-gap, 6px) 0' }}>
+          <pre {...props} style={{ ...mono, fontSize: '0.88em', backgroundColor: C.codeBg, color: C.codeFg, padding: '8px 52px 8px 10px', borderRadius: '6px', margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', overflowX: 'auto' }} />
+          <CopyLink text={text} style={{ position: 'absolute', top: '6px', right: '8px' }} />
+          {/* on its own line under the block: two presses in the corner covered the command's first line */}
+          {runs && <TermRunRow text={text} />}
+        </div>
+      )
+    },
     code: ({ node, ...props }) => {
       // An absolute path on the box opens the Files pane at that file or folder.
       const s = typeof props.children === 'string' ? props.children : (Array.isArray(props.children) && typeof props.children[0] === 'string' ? props.children[0] : null)
@@ -1413,6 +1457,171 @@ function Pane({ pane, onClose, side, onSide, onRoute, panel, quiet }) {
   )
 }
 
+// The terminal dock (TERM-PANE-1, 2026-12-22, hbar: "I have to close it but then I lose where I am and I don't know how to
+// get back to the terminal"). Its own place, apart from the side pane: the shell's frame (/claude/, ttyd on one tmux
+// session) is never unmounted by "hide". Hidden, the whole dock moves off screen at the size it had, so the shell is
+// not resized, the socket stays, the scrollback and the folder are as he left them; the bar under the tools row brings
+// it back with one press. Open, it takes the lower half of the chat column (a side-by-side slot, a narrow window,
+// a phone; drag the divider) or sits beside the chat on the console's own wide page. "full screen" stays.
+// Copy out: ttyd copies a selection by itself (its own copy-on-select, a ✂ flashes); ⌘C after selecting copies too
+// (xterm's own copy); "copy selection" here copies the last selection with a real press (the way that always works,
+// Safari included). Copy in: "run in terminal" on a code block types it in through the shell page's window.term.
+function termOf(frame) {
+  try { const w = frame && frame.contentWindow; return w && w.term && typeof w.term.paste === 'function' ? w.term : null } catch { return null }
+}
+function TermDock({ state, where, side, frac, onFrac, colRef, feed, onHide, onClose, narrow }) {
+  const frameRef = useRef(null)
+  const boxRef = useRef(null)
+  const sizeRef = useRef({ w: 720, h: 420 })
+  const selRef = useRef('')
+  const fedRef = useRef(0)
+  const [door, setDoor] = useState(null)        // null unknown, true the door answers, false not installed
+  const [full, setFull] = useState(false)
+  const [w, setW] = useState(null)              // beside: the owner's width (cc.termW)
+  const [drag, setDrag] = useState(false)
+  const [note, setNote] = useState('')
+  const [menu, setMenu] = useState(false)
+  const hidden = state === 'hidden'
+  useEffect(() => { fetch('/claude/', { method: 'HEAD', cache: 'no-store' }).then(r => setDoor(r.ok)).catch(() => setDoor(false)) }, [])
+  useEffect(() => { try { const v = parseInt(localStorage.getItem('cc.termW') || '', 10); if (v >= 280) setW(v) } catch {} }, [])
+  // the size it has while shown, kept for the hidden state (off screen at the same size: no resize reaches the shell)
+  useEffect(() => {
+    const el = boxRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return undefined
+    const ro = new ResizeObserver(() => { if (state === 'open') { const r = el.getBoundingClientRect(); if (r.width > 40 && r.height > 40) sizeRef.current = { w: r.width, h: r.height } } })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [state])
+  useEffect(() => { if (hidden) { setFull(false); setMenu(false) } }, [hidden])
+  useEffect(() => {
+    if (!full) return undefined
+    const k = (e) => { if (e.key === 'Escape') setFull(false) }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [full])
+  const flash = (t) => { setNote(t); setTimeout(() => setNote(n => (n === t ? '' : n)), 3200) }
+  // the last selection made in the shell, kept for "copy selection" (a press outside the frame may clear it there)
+  const watch = () => {
+    let tries = 0
+    const hook = () => {
+      const t = termOf(frameRef.current)
+      if (t && t.onSelectionChange) { try { t.onSelectionChange(() => { const s = t.getSelection(); if (s) selRef.current = s }) } catch {} return }
+      if (++tries < 60) setTimeout(hook, 250)
+    }
+    hook()
+  }
+  // copy in: a fed text goes into the shell's input line once the shell page is ready (no Enter is sent)
+  useEffect(() => {
+    if (!feed || !feed.n || feed.n === fedRef.current || !feed.text) return undefined
+    fedRef.current = feed.n
+    let tries = 0, stop = false
+    const put = () => {
+      if (stop) return
+      const t = termOf(frameRef.current)
+      if (t) {
+        try { t.paste(feed.text); t.focus(); if (frameRef.current) frameRef.current.focus() } catch {}
+        flash('typed in. Read it, then press Enter in the terminal.')
+        return
+      }
+      if (++tries < 60) setTimeout(put, 200); else flash('the terminal did not answer; copy it instead')
+    }
+    put()
+    return () => { stop = true }
+  }, [feed && feed.n])
+  const copySel = async () => {
+    let s = ''
+    const t = termOf(frameRef.current)
+    try { s = (t && t.getSelection()) || '' } catch {}
+    s = s || selRef.current
+    if (!s) { flash('select text in the terminal first, then press copy selection'); return }
+    try { await navigator.clipboard.writeText(s); flash('copied ' + s.length + ' characters') } catch { flash('the browser refused; select, then ⌘C inside the terminal') }
+  }
+  const startDrag = (e) => {
+    e.preventDefault()
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch {}
+    setDrag(true)
+    if (where === 'below') {
+      const col = colRef && colRef.current
+      const r = col ? col.getBoundingClientRect() : { top: 0, height: window.innerHeight, bottom: window.innerHeight }
+      let last = frac
+      const move = (ev) => { last = clampFrac((r.bottom - ev.clientY) / Math.max(1, r.height)); onFrac(last, false) }
+      const up = () => { setDrag(false); onFrac(last, true); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up) }
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
+      return
+    }
+    const x0 = e.clientX, w0 = w || Math.min(window.innerWidth * 0.46, 720), dir = side === 'left' ? 1 : -1
+    let last = w0
+    const move = (ev) => { last = Math.round(Math.max(280, Math.min(window.innerWidth - 320, w0 + dir * (ev.clientX - x0)))); setW(last) }
+    const up = () => { setDrag(false); try { localStorage.setItem('cc.termW', String(last)) } catch {}; window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up) }
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up)
+  }
+  const box = hidden
+    ? { position: 'fixed', left: '-20000px', top: 0, width: sizeRef.current.w + 'px', height: sizeRef.current.h + 'px', visibility: 'hidden', pointerEvents: 'none', display: 'flex', flexDirection: 'column' }
+    : full
+    ? { position: 'fixed', inset: 0, zIndex: 1000, backgroundColor: C.brain, display: 'flex', flexDirection: 'column' }
+    : where === 'below'
+    ? { flex: `0 0 ${Math.round(clampFrac(frac) * 100)}%`, minHeight: '160px', display: 'flex', flexDirection: 'column', position: 'relative', marginTop: '4px', backgroundColor: C.brain, borderTop: `1px solid ${C.line}` }
+    : { width: w ? `${w}px` : 'min(46vw, 720px)', flexShrink: 0, backgroundColor: C.brain, display: 'flex', flexDirection: 'column', position: 'relative', height: 'calc(100vh - 60px)' }
+  const press = { ...mono, fontSize: '11px', color: C.dim, background: 'transparent', border: `1px solid ${C.line}`, borderRadius: '8px', padding: '3px 9px', cursor: 'pointer', whiteSpace: 'nowrap' }
+  return (
+    <div ref={boxRef} data-term-dock={hidden ? 'hidden' : full ? 'full' : where} aria-hidden={hidden ? 'true' : undefined} style={box}>
+      {!hidden && !full && where === 'below' && (
+        <div onPointerDown={startDrag} onDoubleClick={() => onFrac(0.5, true)} title="Drag to give the chat or the terminal more room; double-click for half and half"
+             style={{ position: 'absolute', left: 0, right: 0, top: '-6px', height: '11px', cursor: 'row-resize', zIndex: 5, touchAction: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ width: '42px', height: '3px', borderRadius: '2px', backgroundColor: drag ? C.gold : C.line }} />
+        </div>
+      )}
+      {!hidden && !full && where === 'beside' && (
+        <div onPointerDown={startDrag} onDoubleClick={() => { setW(null); try { localStorage.removeItem('cc.termW') } catch {} }} title="Drag to resize; double-click to reset"
+             style={{ position: 'absolute', top: 0, bottom: 0, [side === 'left' ? 'right' : 'left']: '-4px', width: '9px', cursor: 'col-resize', zIndex: 5, touchAction: 'none', display: 'flex', justifyContent: 'center' }}>
+          <div style={{ width: '1px', height: '100%', backgroundColor: drag ? C.gold : C.line }} />
+        </div>
+      )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: narrow ? '6px' : '8px', padding: narrow ? '5px 8px' : '6px 10px', borderBottom: `1px solid ${C.line}`, flexWrap: 'nowrap', position: 'relative' }}>
+        <span style={{ ...mono, color: C.gold, fontSize: '11px', letterSpacing: '0.15em', textTransform: 'uppercase' }}>terminal</span>
+        <span data-term-note="1" style={{ ...mono, fontSize: '11px', color: C.faint, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{note || (narrow ? '' : 'select to copy · ▸ terminal on a code block types it in')}</span>
+        <button type="button" data-term="copy" onMouseDown={e => e.preventDefault()} onClick={copySel} style={press} title="Copy what you selected in the terminal (works in Safari and Chrome)">{narrow ? 'copy' : 'copy selection'}</button>
+        <button type="button" data-term="hide" onClick={onHide} style={{ ...press, color: C.gold, borderColor: C.gold }} title="Fold it into a bar under the tools row; the shell, its scrollback and its folder stay (Ctrl+`)">hide</button>
+        <button type="button" data-term="full" onClick={() => setFull(x => !x)} style={press} title={full ? 'Back (Escape, outside the shell)' : 'The terminal alone, the whole screen'}>{full ? 'exit full' : 'full screen'}</button>
+        <button type="button" data-term="more" onClick={() => setMenu(m => !m)} style={press} aria-label="more" title="More: open in its own tab, close the window">···</button>
+        {menu && (
+          <div style={{ position: 'absolute', right: '10px', top: '100%', zIndex: 20, marginTop: '4px', backgroundColor: C.card, border: `1px solid ${C.line}`, borderRadius: '8px', padding: '6px', display: 'flex', flexDirection: 'column', gap: '4px', boxShadow: '0 4px 18px rgba(0,0,0,0.45)' }}>
+            <a href="/claude/" target="_blank" rel="noreferrer" onClick={() => setMenu(false)} style={{ ...mono, fontSize: '11px', color: C.dim, padding: '4px 8px', textDecoration: 'none' }}>open in its own tab</a>
+            <a data-term="close" onClick={() => { setMenu(false); onClose() }} title="Disconnects this window. The shell on the box keeps running in its tmux session and comes back on the next open; type exit in it to end it."
+               style={{ ...mono, fontSize: '11px', color: C.faint, padding: '4px 8px', cursor: 'pointer' }}>close the window</a>
+          </div>
+        )}
+      </div>
+      {door === false ? (
+        <p style={{ padding: '16px', fontSize: '14px', color: C.dim, margin: 0 }}>The terminal door is not installed on this brain. It comes with CC: bash scripts/cc/install.sh on the box (docs/CC.md).</p>
+      ) : (
+        <iframe ref={frameRef} src="/claude/" title="Terminal" onLoad={watch} tabIndex={hidden ? -1 : 0}
+                style={{ flex: 1, minHeight: 0, width: '100%', border: 0, backgroundColor: C.brain, pointerEvents: drag ? 'none' : 'auto' }} />
+      )}
+    </div>
+  )
+}
+// The folded terminal: one line under the tools row, one press brings the same shell back.
+function TermBar({ onShow, onClose }) {
+  const [menu, setMenu] = useState(false)
+  return (
+    <div data-term-bar="1" style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '3px 8px', marginBottom: '6px', border: `1px solid ${C.line}`, borderRadius: '8px', position: 'relative', flexShrink: 0 }}>
+      <a onClick={onShow} title="Bring the terminal back: the same shell, scrollback and folder (Ctrl+`)"
+         style={{ ...mono, fontSize: '11px', color: C.gold, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '7px', flex: 1, letterSpacing: '0.08em' }}>
+        <span style={{ width: '7px', height: '7px', borderRadius: '50%', backgroundColor: C.gold, display: 'inline-block' }} />
+        terminal · running ▸
+      </a>
+      <a onClick={() => setMenu(m => !m)} aria-label="more" title="More: close the window" style={{ ...mono, fontSize: '11px', color: C.faint, cursor: 'pointer', padding: '0 4px' }}>···</a>
+      {menu && (
+        <div style={{ position: 'absolute', right: '6px', top: '100%', zIndex: 20, marginTop: '4px', backgroundColor: C.card, border: `1px solid ${C.line}`, borderRadius: '8px', padding: '6px', boxShadow: '0 4px 18px rgba(0,0,0,0.45)' }}>
+          <a data-term="close" onClick={() => { setMenu(false); onClose() }} title="Disconnects this window. The shell on the box keeps running in its tmux session and comes back on the next open; type exit in it to end it."
+             style={{ ...mono, fontSize: '11px', color: C.faint, padding: '4px 8px', cursor: 'pointer', display: 'block' }}>close the window</a>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function FirstRun({ steps, onOpen, lang }) {
   // The first-use steps as sentences from the brain, on the home screen (D54). The
   // reasoner sign-in card covers the key step, so it is not repeated here.
@@ -1514,6 +1723,7 @@ function SignIn({ onDone, onRecheck, health, onOpenPane }) {
               {codexMissing(health.codex)}
             </p>
           )}
+          {health && health.codex && !health.codex.installed && <div style={{ marginTop: '8px' }}><AskOperator kind="codex-install" words={CODEX_ASK} /></div>}
           {!(health && health.signin_proxy) && (
             <p style={{ color: C.faint, fontSize: '12px', lineHeight: 1.6, margin: '10px 0 0 0' }}>
               A subscription signs in through the provider's own flow, in a panel beside this one: open the link it shows, sign in, paste the code where it asks. Nothing about your account passes through this page; when it says signed in, close the panel; this page looks again when it closes, or press recheck.
@@ -1939,6 +2149,34 @@ function CC() {
   const [auto, setAuto] = useState([])          // actions the owner allowed to run without a card
   const [showAuto, setShowAuto] = useState(false)
   const [pane, setPane] = useState(null)         // a summoned surface beside the conversation (D54)
+  // The terminal dock (TERM-PANE-1): null off, 'open', or 'hidden' (folded to the bar, the shell kept). Kept per window
+  // (each side-by-side slot its own) for the tab's life, so a reload comes back to the same state.
+  const [term, setTerm] = useState(null)
+  const [termFeed, setTermFeed] = useState({ n: 0, text: '' })
+  const [termFrac, setTermFrac] = useState(0.5)
+  const [termDoor, setTermDoor] = useState(false)
+  const [winW, setWinW] = useState(1440)
+  const colRef = useRef(null)
+  useEffect(() => {
+    let k = termKey(null)
+    try { k = termKey(new URLSearchParams(window.location.search).get('pane')) } catch {}
+    try { const v = readState(sessionStorage.getItem(k)); if (v) setTerm(v) } catch {}
+    // a phone's composer is tall: the terminal starts a little under half there, so the answer above stays readable
+    try { const f = parseFloat(localStorage.getItem('cc.termFrac') || ''); if (f) setTermFrac(clampFrac(f)); else if (window.innerWidth < 600) setTermFrac(0.42) } catch {}
+    fetch('/claude/', { method: 'HEAD', cache: 'no-store' }).then(r => setTermDoor(!!r.ok)).catch(() => setTermDoor(false))
+    const f = () => setWinW(window.innerWidth)
+    f(); window.addEventListener('resize', f)
+    // a code block's "run in terminal": open (or unfold) the dock and type the words in, never Enter
+    const onType = (e) => { const t = forTerminal(e.detail); if (!t) return; setTerm('open'); setTermFeed(x => ({ n: x.n + 1, text: t })) }
+    window.addEventListener('cc-term-type', onType)
+    return () => { window.removeEventListener('resize', f); window.removeEventListener('cc-term-type', onType) }
+  }, [])
+  useEffect(() => {
+    let k = termKey(null)
+    try { k = termKey(new URLSearchParams(window.location.search).get('pane')) } catch {}
+    try { if (term) sessionStorage.setItem(k, term); else sessionStorage.removeItem(k) } catch {}
+  }, [term])
+  const onTermFrac = (f, keep) => { setTermFrac(f); if (keep) { try { localStorage.setItem('cc.termFrac', String(f)) } catch {} } }
   const paneRoute = pane && pane.route
   // The private usage log (USAGE-1): every pane that opens, by its route without the query.
   useEffect(() => { if (paneRoute) press('pane', routeName(paneRoute), curRef.current) }, [paneRoute])
@@ -2792,12 +3030,16 @@ function CC() {
   }, [threads, cur])
   const tgDismiss = () => { if (tgNews) tgMarkSeen(tgNews.last); setTgNews(null) }
   const tgOpen = () => { const th = tgNews && threads.find(t => t.brain === tgNews.brain); tgDismiss(); if (th) switchThread(th) }
-  const openPane = (p) => { if (!p) return; if (typeof p === 'string') p = { route: p, title: p.replace(/^\//, '').split('?')[0] || 'pane' }; if (p.route) setPane(p) }
+  // /terminal never opens as a pane any more (TERM-PANE-1): every way to it (the header button, the pane's own list,
+  // a reasoner's <pane>, the seat's door) opens the terminal dock, which keeps the shell when folded.
+  const isTermRoute = (r) => /^\/terminal(\?|$)/.test(String(r || ''))
+  const openPane = (p) => { if (!p) return; if (typeof p === 'string') p = { route: p, title: p.replace(/^\//, '').split('?')[0] || 'pane' }; if (isTermRoute(p.route)) { setTerm('open'); return } if (p.route) setPane(p) }
   // The terminal beside the chat (hbar 2026-11-06: "open the terminal here on the side, we should have a button"):
-  // one press opens /terminal as the pane, the next press puts it away. Ctrl+` does the same while the
-  // focus is on this page (inside the terminal the shell keeps every key). Hidden with the tools strip.
-  const termOpen = !!(pane && pane.route === '/terminal')
-  const toggleTerminal = () => setPane(p => (p && p.route === '/terminal' ? null : { route: '/terminal', title: 'Terminal' }))
+  // one press opens it, the next folds it into the bar under the tools row (TERM-PANE-1, 2026-12-22: it used to
+  // close, and the shell's place was lost). Ctrl+` does the same while the focus is on this page (inside the
+  // terminal the shell keeps every key).
+  const termOpen = term === 'open'
+  const toggleTerminal = () => setTerm(t => (t === 'open' ? 'hidden' : 'open'))
   // threads, board, agents and export open in the side pane (PANE-1, hbar 2026-11-13); the header
   // button toggles its own pane, the pane's selector switches between them. Inside /panes (no side
   // pane there) threads stay a pop-over and the others open the pane page.
@@ -2808,16 +3050,16 @@ function CC() {
     setShowThreads(false)
     if (toggle) togglePaneRoute('#threads', 'Threads'); else setPane({ route: '#threads', title: 'Threads' })
   }
-  const onPaneRoute = (p) => { if (p && p.route === '#threads') loadThreads(); openPane(p) }
+  const onPaneRoute = (p) => { if (p && p.route === '#threads') loadThreads(); if (p && isTermRoute(p.route)) setPane(null); openPane(p) }
   // a new or switched conversation keeps the threads pane open (pressing a thread there is how he switches)
   // the quiet home's start page stays too (PARENTS-HOME-1): a first ask pressed beside it keeps it on a wide screen
   const keepListPane = () => setPane(p => (p && (p.route === '#threads' || (quietHome && layoutBase && p.route === layoutBase.start)) && !(typeof window !== 'undefined' && window.innerWidth < 960) ? p : null))
   useEffect(() => {
-    if (paneMode || hidden.tools) return undefined
+    if (hidden.tools) return undefined
     const k = (e) => { if (e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.code === 'Backquote') { e.preventDefault(); toggleTerminal() } }
     document.addEventListener('keydown', k)
     return () => document.removeEventListener('keydown', k)
-  }, [paneMode, hidden.tools])
+  }, [hidden.tools])
 
   // Jobs that outlive a turn: poll while any runs; a finished one lands as a small card, in the
   // conversation whose hands started it only (2026-10-11: the page names the thread it shows, the
@@ -3486,7 +3728,13 @@ function CC() {
       const r = await fetch('/cc/seats/match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: arg, seat: seatRef.current }) }).catch(() => null)
       const d = r && r.ok ? await r.json().catch(() => ({})) : {}
       const p = d.pick
-      if (p && p.usable) {
+      const om = !(p && p.usable) ? openMatch(seatSw.cat && seatSw.cat.open, arg) : null
+      if (om && om.served) {   // MODELS-1: an open model that answers now switches like any model
+        pickSeat('local', om.id)
+        setTurns(t => [...t, { who: 'brain', text: `Now Open · ${om.label}, for this thread.` }])
+      } else if (om) {         // one that does not runs on a GPU: its card, nothing starts without Da
+        setSeatNote(''); seatSw.setFocus('local'); seatSw.setCard(om.id); setSeatOpen(true)
+      } else if (p && p.usable) {
         pickSeat(p.seat, p.model)
         setTurns(t => [...t, { who: 'brain', text: `Now ${p.label}${p.model ? '' : ' (its default model)'}, for this thread.` }])
       } else if (p) {
@@ -3746,6 +3994,13 @@ function CC() {
         setSeatPick(p => (p && p.key === key ? { ...p, key: data.thread } : p))
         if (curRef.current === key) showThread(data.thread)
       }
+      if (data && data.model_refused) {
+        // MODELS-1: the seat's CLI refused the model. The answer is one plain line; the thread is back on the seat's
+        // default (the bridge cleared it), and that seat's list opens so the next model is one press away.
+        setSeatPick(p => (p ? { ...p, model: '' } : p))
+        setSeatNote('Pick a model that answers here:')
+        seatSw.setFocus(data.reasoner || seatRef.current); setSeatOpen(true)
+      }
       loadLatest()
       loadThreads()
     } catch (e) {
@@ -3970,8 +4225,15 @@ function CC() {
       )}
     </>
   )
+  // TERM-PANE-1: one dock element; below the chat in a slot or a narrow window, beside it on the wide console page
+  const termAvail = !!termDoor && surfaceOn(layoutBase, 'terminal')
+  const termWhere = termPlace(paneMode, winW)
+  const termBeside = term === 'open' && termWhere === 'beside'
+  const termDock = term ? <TermDock state={term} where={termWhere} side={paneSide} frac={termFrac} onFrac={onTermFrac} colRef={colRef} feed={termFeed}
+                                    onHide={() => setTerm('hidden')} onClose={() => setTerm(null)} narrow={winW < 520} /> : null
   return (
     <LearnCtx.Provider value={learnCtx}>
+    <TermCtx.Provider value={termAvail}>
       <Head><title>CC · BrainFoundry</title></Head>
       <style dangerouslySetInnerHTML={{ __html: LIGHT_CSS + ' ' + THREADCOLOR_CSS + ' ' + SURFACE_CSS }} />
       {/* as raw html: a '>' in the css text is escaped by the server and not by the client, a hydration mismatch (BOARD-4) */}
@@ -3983,7 +4245,7 @@ function CC() {
       {/* PRESS-TALK-1: what waits on him, in the corner; a word goes into this thread */}
       {!paneMode && loggedIn && <YoursDock top={68} phoneTop={84} onWord={(w) => { if (sendRef.current) sendRef.current(w) }} />}
       <div className={paneMode ? undefined : 'cc-shell'} style={{ display: 'flex', flexDirection: paneSide === 'left' ? 'row-reverse' : 'row', alignItems: 'stretch', minHeight: paneMode ? '100vh' : 'calc(100vh - 60px)' }}>
-      <div className={paneMode ? undefined : 'cc-col'} style={{ padding: paneMode ? '6px 10px 8px' : (slimHero ? '14px 32px 20px' : '28px 32px 20px'), maxWidth: pane || paneMode ? 'none' : width, margin: pane ? 0 : '0 auto', flex: 1, minWidth: 0,
+      <div ref={colRef} className={paneMode ? undefined : 'cc-col'} style={{ padding: paneMode ? '6px 10px 8px' : (slimHero ? '14px 32px 20px' : '28px 32px 20px'), maxWidth: pane || paneMode || termBeside ? 'none' : width, margin: pane || termBeside ? 0 : '0 auto', flex: 1, minWidth: 0,
                     fontFamily, display: 'flex', flexDirection: 'column', height: paneMode ? '100vh' : 'calc(100vh - 60px)', boxSizing: 'border-box' }}>
 
         <div className="cc-head" style={{ display: paneMode ? 'none' : 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '12px', marginBottom: slimHero ? '6px' : '14px' }}>
@@ -4010,7 +4272,7 @@ function CC() {
             )}
           </div>
           <div className="cc-chips cc-row" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px', alignItems: 'center', position: 'relative' }}>
-            {!paneMode && !hidden.tools && surfaceOn(layoutBase, 'terminal') && <Btn small accent={termOpen} onClick={toggleTerminal} title={termOpen ? 'Put the terminal away (Ctrl+`)' : 'A shell on your box, beside the conversation (Ctrl+`)'}>terminal</Btn>}
+            {!paneMode && !hidden.tools && surfaceOn(layoutBase, 'terminal') && <Btn small accent={termOpen} onClick={toggleTerminal} title={termOpen ? 'Fold the terminal into a bar; the shell stays as it is (Ctrl+`)' : 'A shell on your box, beside the conversation (Ctrl+`)'}>terminal</Btn>}
             {!hidden.nav && <>
             {/* the ways of working the layout picked for the home (SURFACES-PICK-1, 2026-11-13); unpicked ones keep their address */}
             {!paneMode && homeButtons(layoutBase, surfacePages).map(b => b.route.startsWith('/cc/files/raw/')
@@ -4083,9 +4345,11 @@ function CC() {
                 <Chip on={!!look.learn} onClick={() => setLook(look.learn ? (({ learn, ...r }) => r)(look) : { ...look, learn: true })}
                   title="learning mode: bold phrases and code terms get a 'learn' door with a mini lesson (one small side call each, nothing posted here)">learn {look.learn ? 'on' : 'off'}</Chip>
                 <Recall />
+                {paneMode && termAvail && term !== 'open' && <Chip on={false} onClick={() => setTerm('open')} title="A shell on your box, in the lower half of this pane (Ctrl+`)">terminal</Chip>}
               </span>} />
           </div>
         )}
+        {term === 'hidden' && <TermBar onShow={() => setTerm('open')} onClose={() => setTerm(null)} />}
 
         <div ref={convRef} className="cc-conv" onMouseDown={onConvDown} onMouseMove={onConvMove} onMouseUp={onConvUp} style={{ '--lt-ink': C.ink, '--lt-dim': C.dim, '--lt-accent': C.gold, '--lt-bg': `color-mix(in srgb, ${C.gold} 9%, transparent)`, flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', padding: '4px 2px', position: 'relative', '--cc-fs': look.text || (paneMode ? '15px' : textSize),
           ...(look.accent ? { '--accent': look.accent, borderRadius: '8px', backgroundColor: look.tint ? `color-mix(in srgb, ${look.accent} ${look.tint}%, transparent)` : undefined } : {}),
@@ -4112,6 +4376,7 @@ function CC() {
               </div>
             </div>
           ))}
+          {turns.length === 0 && loggedIn && quietHome && !paneMode && !firstStep && <DotThread lang={lang} onOpen={b => switchThread(threads.find(t => t.brain === b) || { brain: b })} />}
           {turns.length === 0 && loggedIn && pending.length === 0 && quietHome && !paneMode && !firstStep && (
             <MapCard lang={lang} />
           )}
@@ -4378,7 +4643,7 @@ function CC() {
           {!paneMode && !hidden.handsfree && loggedIn && canTalk ? <span><a onClick={() => setHandsfreeSaved(!handsfree)} title="What you say sends by itself; after the answer has finished speaking, listening restarts" style={{ color: handsfree ? C.gold : C.dim, cursor: 'pointer', textDecoration: 'underline' }}>hands-free {handsfree ? 'on' : 'off'}</a></span> : null}
           {showDetails && usage && usage.today ? <span><a onClick={() => openPane({ route: '/system', title: 'System' })} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>today {usage.today.turns} turn{usage.today.turns === 1 ? '' : 's'} · {kTok(usage.today.in)} in · {kTok(usage.today.out)} out{usage.today.cost !== null && usage.today.cost !== undefined ? ` · $${usage.today.cost.toFixed(2)}` : ''}</a></span> : null}
           {showDetails && health && health.hands ? <span>hands: {health.hands}{health.writes ? ' · writes need your Send' : ' · read only'}</span> : null}
-          {showDetails && health && health.box ? <span>this box: {health.posture === 'auto' ? 'auto posture, sudo and app writes ask' : health.posture === 'judged' ? 'judged posture, TypeSafe scores each action' : 'edits and commands need your Allow'}</span> : null}
+          {showDetails && health && health.box ? <span title="how much your brain asks before it acts on this box (every conversation, from the next message)">asks: {POSTURE_PLAIN.map(([p, words]) => <React.Fragment key={p}>{p === 'cards' ? '' : ' · '}<a onClick={() => setPosture(p)} style={{ color: (health.posture || 'cards') === p ? C.gold : C.faint, cursor: 'pointer', textDecoration: 'underline', fontWeight: (health.posture || 'cards') === p ? 600 : undefined }}>{words}</a></React.Fragment>)}</span> : null}
           {!paneMode && stripItems(otherJobs, [], hiddenJobs).length ? (() => { const items = stripItems(otherJobs, [], hiddenJobs); const first = items[0]; return <span title="A job started by another conversation finished; its tile is there, not here. The board lists every job.">{stripLabel(items)}{first.href ? <> · <a href={first.href} style={{ color: C.gold, cursor: 'pointer', textDecoration: 'underline' }}>open</a></> : null} · <a onClick={() => hideJob(first)} style={{ color: C.faint, cursor: 'pointer', textDecoration: 'underline' }}>dismiss</a>{items.length > 1 ? <> · <a onClick={() => openPane({ route: '/board', title: 'Board' })} style={{ color: C.dim, cursor: 'pointer', textDecoration: 'underline' }}>board</a></> : null}</span> })() : null}
           {!paneMode && health && (health.runs || []).some(r => r.thread !== cur) ? <span><a onClick={() => openThreads(false)} style={{ color: C.gold, cursor: 'pointer', textDecoration: 'underline' }}>{(() => { const n = (health.runs || []).filter(r => r.thread !== cur).length; return n === 1 ? 'another conversation is answering' : `${n} other conversations are answering` })()}</a></span> : null}
           {health && health.cards_waiting > 0 ? <span><a onClick={openWaitingCard} title="open the card: its conversation, or the board beside the chat for a thread still starting" style={{ color: '#d4b86a', cursor: 'pointer', textDecoration: 'underline', fontWeight: 600 }}>{health.cards_waiting === 1 ? 'a card waits for you' : `${health.cards_waiting} cards wait for you`}</a></span> : null}
@@ -4419,10 +4684,13 @@ function CC() {
           </ul>
         )}
         </div>
+        {term && termWhere === 'below' && termDock}
       </div>
+      {term && termWhere === 'beside' && termDock}
       {pane && <Pane pane={pane} quiet={quietHome ? { title: layoutBase && pane.route === layoutBase.start ? (startLabel || W.menu.start) : (pane.title || W.menu.start), words: W } : null} side={paneSide} onSide={flipSide} onRoute={onPaneRoute} onClose={() => { setPane(null); loadHealth(true) }}
                      panel={pane.route === '#threads' ? <div style={{ padding: '6px' }}>{threadList}</div> : pane.route === '#export' ? <ExportPanel turns={turns} title={curThread && curThread.title} /> : null} />}
       </div>
+    </TermCtx.Provider>
     </LearnCtx.Provider>
   )
 }

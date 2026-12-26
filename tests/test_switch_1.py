@@ -335,7 +335,8 @@ def test_first_run_order_and_picks():
       m.startPicks(null, ['chat','decisions','talkthrough']), m.startPicks({surfaces:['chat','systems']}, []),
       m.togglePick(['chat','talkthrough'], 'chat', ['chat','talkthrough']), m.togglePick(['chat','talkthrough'], 'talkthrough', ['chat','talkthrough']),
       Object.keys(m.FIRST_TEXT.en).filter(k => !(k in m.FIRST_TEXT.ru)), Object.keys(m.FIRST_TEXT.ru.about)]))""")
-    assert out[:5] == ["seat", "ways", "ways", "home", None]
+    # FIRST-RUN-2: moving in comes first (the first effect needs no seat)
+    assert out[:5] == ["movein", "movein", "movein", "home", None]
     assert out[5:8] == [True, False, False]
     assert out[8] == ["chat", "talkthrough"] and out[9] == ["chat", "systems"]
     assert out[10] == ["chat", "talkthrough"] and out[11] == ["chat"]
@@ -348,7 +349,7 @@ def test_first_run_seat_card_says_sign_in_first():
     """MEMBERS-13 walk 2026-11-23: member brains have no Local seat (add-member.sh sets no CC_LOCAL_*), so the old
     line "runs on a small free model (llama3.2)" was false there and a start pressed before sign-in failed."""
     out = _node("firstRun.js", "console.log(JSON.stringify([m.FIRST_TEXT.en.seatLocal, m.FIRST_TEXT.ru.seatLocal]))")
-    assert "llama3.2" not in out[0] and out[0].startswith("Sign in first") and "Moving in (step 3) works already" in out[0]
+    assert "llama3.2" not in out[0] and out[0].startswith("Sign in first") and "step 3" not in out[0]  # FIRST-RUN-2: moving in is step 1 now
     assert "llama3.2" not in out[1] and out[1].startswith("Сначала войдите")
 
 

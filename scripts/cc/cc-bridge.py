@@ -32,6 +32,10 @@ Endpoints (JSON):
   POST /cc/seat/private   {"on": true|false} -> {"ok","local"}: the person chooses the private brain (SEAT-3)
   GET  /cc/seats[?thread=] the switchboard (SEAT-SWITCH-1): every seat and its models, usable or with the one step that enables it; the thread's hold
   POST /cc/seats/match    {"q", "seat"?} -> {"pick": {seat, model, label, usable, ...}} or {"pick": null, "nearest", "line"} (/model <q>)
+  GET  /cc/open           {"open": [{id,label,licence,gpu,usd_per_hour,served,...}], "sitting"} (MODELS-1, the box's open models)
+  POST /cc/open/card      {"id"} -> the conditions: what starts, price per hour, how it stops, where the data stays, can_start
+  POST /cc/open/start     {"id", "yes": true, "thread"?} -> gpu.sh up <profile> as the hands (the Da press; nothing starts without it)
+  POST /cc/open/stop      {} -> gpu.sh down; the Local seat goes back to what it was
   POST /cc/seats/hold     {"thread", "seat", "model"} -> {"ok","thread"}: the thread answers on that seat and model from its next turn
   GET  /cc/codex/status   {"installed","signedIn","method","mode","label"}  (?fresh=1 skips the 20 s cache)
   POST /cc/new            fresh thread
@@ -617,6 +621,8 @@ import cc_tailnet_door  # noqa: E402   the read-only tailnet page door (TAILNET-
 import cc_codex_gate  # noqa: E402   the Codex seat's gated write mode (2026-11-03, CC_CODEX_WRITE=1)
 import cc_local  # noqa: E402   the Local seat (2026-10-25): Codex's machinery, a self-hosted model
 import cc_seats  # noqa: E402   the switchboard (SEAT-SWITCH-1): seats, models, /model matching, the per-thread hold
+import cc_open  # noqa: E402    MODELS-1: open models on a GPU (the card, the sitting), the plain refusal line
+import cc_phone  # noqa: E402    TG-CHOICES-1: the phone's presses (blocks as buttons, keys, asks sent once)
 import cc_private  # noqa: E402   the private seat's lean engine (SEAT-3, 2026-11-23): Ollama direct, three read-only tools
 import cc_general  # noqa: E402   the general seat (SEATS-2): any Chat Completions address from Settings, docs/seats.md
 import cc_commands  # noqa: E402   the "/" list per seat, the seat's own commands, effort and plan per thread (SEATS-2)
@@ -1224,6 +1230,8 @@ class Run:
         # final result carries only the LAST text; the page and the brain's record keep all of it.
         self.items: list = []
         self.seat = ""                    # the seat answering this run; "local" pins its cards (OPEN-SEAT-1)
+        self.source = "page"              # where the turn came from (page, telegram, queue, steer...): TG-CHOICES-1
+        self.ended: float | None = None   # when it finished; an answer that waits on him pings the phone after PHONE_WAIT
         self.ctx = 0                      # tokens the last main-line call of this turn carried (THREAD-SWAP-1)
 
     def emit(self, kind: str, payload: dict) -> None:
@@ -1235,6 +1243,7 @@ class Run:
             if kind == "done":
                 self.done = True
                 self.payload = payload
+                self.ended = time.time()
             if kind == "text" and payload.get("t"):
                 self.partial.append(payload["t"])
                 if not self.items or self.items[-1][0] != "text":
@@ -3150,6 +3159,33 @@ def _brain_api_why(method: str, path: str, body: dict | None = None):
         return None
 
 
+# "Ask <operator> to ..." is a press (ASK-OPERATOR-1, 2026-12-22): the member's console posts one fixed kind,
+# the bridge sends it through its own brain's signed help door to the helper brain (hbar's Federation, Help),
+# with the member's handle and the one command that grants it. scripts/cc/cc_ask_operator.py.
+def _ask_operator_done() -> dict:
+    return {"private-on": bool(_local_status(live=False).get("configured")),
+            "codex-install": bool(_codex_status().get("installed"))}
+
+
+def _ask_operator(kind: str | None = None) -> tuple[int, dict]:
+    import cc_ask_operator
+    asks = cc_ask_operator.Asks(STATE_DIR / "asks.json")
+    hs = _brain_api("GET", "/v1/help/status")
+    hs = hs if isinstance(hs, dict) and "ready" in hs else None
+    done = _ask_operator_done()
+    if kind is None:
+        return 200, cc_ask_operator.state(asks, hs, done)
+
+    def send(body):
+        r = _brain_api_why("POST", "/v1/help/ask", body)
+        return bool(isinstance(r, dict) and r.get("rid")), r
+
+    code, out = cc_ask_operator.ask(asks, kind, member=MEMBER, brain=os.environ.get("BRAIN_ID", ""), done=done,
+                                    help_status=hs, send=send, codex_install=_codex_status().get("install") or "")
+    print(f"ask-operator {kind}: {'sent ' + str(out['ask'].get('rid')) if out.get('ok') and not out.get('already') else out.get('error') or 'open already'}", flush=True)
+    return code, out
+
+
 # Asking a peer brain (2026-10-20): `cc-job ask <https://peer> "<question>"` (or the console, with the
 # operator token) posts here; the bridge calls the brain's owner route POST /v1/ask-peer with its key,
 # and the brain signs with its own federation key. Agents and the reasoner never hold either key.
@@ -3476,7 +3512,7 @@ def _spoke_look(door=None) -> tuple[int, dict]:
 # pick-list), moving in (connect this computer, bring AI chats), the quiet home. Each step is done or skipped;
 # the state is the owner's, kept beside the layout, so a second browser does not start over.
 FIRST_RUN_FILE = STATE_DIR / "first-run.json"
-FIRST_RUN_STEPS = ("seat", "ways", "movein", "home")
+FIRST_RUN_STEPS = ("movein", "seat", "ways", "home")  # FIRST-RUN-2: moving in first
 
 
 def _first_run_get() -> dict:
@@ -4490,7 +4526,7 @@ def _run_turn(message: str, session_id: str | None, _retry: bool = False, on_eve
         cmd += ["--add-dir", WORK_DIR]
     cmd += ["--add-dir", str(OUT_DIR), "--add-dir", str(IN_DIR)]
     if model or _model_current():   # the thread's own model (SEAT-SWITCH-1), else the brain's default
-        cmd += ["--model", model or _model_current()]
+        cmd += ["--model", _claude_cli_model(model or _model_current())]
     cmd += cc_commands.claude_flags(held)   # SEATS-2: the thread's effort (--effort <level>)
     plan = cc_commands.plan_on(held)        # SEATS-2: plan mode reads and plans, changes nothing: stricter than any posture
     if BOX_ENABLED and GATE is not None:
@@ -4770,7 +4806,9 @@ def _codex_auto_allows(tool: str, inp: dict, seat: str = "codex") -> bool:
     if not CODEX_GATE["ok"] or _posture_current() != "auto" or tool in BOX_ALWAYS_ASK:
         return False
     if tool == "Bash":
-        return not _SUDO_ANY.search(str((inp or {}).get("command", "")))
+        cmd = str((inp or {}).get("command", ""))
+        # IJAZ-READY-1: auto is "only before sends, spending and deletes": a delete still asks
+        return not _SUDO_ANY.search(cmd) and not cc_guard.DELETE_COMMAND.search(cmd)
     return True
 
 
@@ -4842,6 +4880,16 @@ _CLAUDE_PRICES_PY = ("import json,os\n"
                      "p=os.environ.get('CLAUDE_CONFIG_DIR') and os.path.join(os.environ['CLAUDE_CONFIG_DIR'],'.claude.json') or os.path.expanduser('~/.claude.json')\n"
                      "try:\n d=json.load(open(p)).get('additionalModelCostsCache') or {}\nexcept Exception:\n d={}\n"
                      "print(json.dumps({k:(v or {}).get('outputTokens') for k,v in d.items() if isinstance(v,dict)}))")
+
+
+def _claude_cli_model(model: str) -> str:
+    """The id a Claude turn is sent with: a family alias as the full id the picker shows (cc_seats.claude_run_id)."""
+    if not model:
+        return model
+    try:
+        return cc_seats.claude_run_id(model, cc_seats.claude_models(_claude_prices()), _refused_load())
+    except Exception:  # noqa: BLE001  the alias still runs
+        return model
 
 
 def _claude_prices(fresh: bool = False) -> dict | None:
@@ -4916,6 +4964,9 @@ def _refused_note(seat: str, model: str, reply: str, is_error: bool) -> str | No
     key = f"{seat}:{name}" if name else ""
     if why and name:
         d[key] = {"why": why, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+        sent = _claude_cli_model(name) if seat == "claude" else name
+        if sent != name:   # the alias went out as its full id: remember that id, so the next turn sends the alias
+            d[f"{seat}:{sent}"] = d[key]
     elif not is_error and key in d:
         d.pop(key, None)
     else:
@@ -4931,6 +4982,418 @@ def _refused_note(seat: str, model: str, reply: str, is_error: bool) -> str | No
 
 # ---- the general seat (SEATS-2, 2026-12-21; scripts/cc/cc_general.py, docs/seats.md) ----
 ENDPOINTS_FILE = STATE_DIR / cc_general.FILE    # mode 0600, keys included; never in the repo, never sent to the page
+
+
+# ---- MODELS-1 (2026-12-22): a refused model is cleared; open models start on a GPU behind a card ----
+def _model_refused_clear(seat: str, tmodel: str) -> None:
+    """The broken choice goes back to the default so the next message works: the turn's own model is not held (the
+    caller drops it); a brain-wide default that names the refused model (CC_MODEL, CC_NEW_MODEL) is unset too."""
+    name = tmodel or (_model_current() if seat == "claude" else "")
+    if seat != "claude" or not name:
+        return
+    for k in ("CC_MODEL", "CC_NEW_MODEL"):
+        if os.environ.get(k, "").strip() == name:
+            try:
+                _env_file_unset(k)
+            except OSError:
+                pass
+            os.environ.pop(k, None)
+            print(f"models: {k} cleared after the CLI refused it", flush=True)
+    SEATS_CACHE["cat"] = None
+
+
+OPEN_FILE = STATE_DIR / "open-sitting.json"    # the open model this bridge started: {id, profile, state, started, last, ...}
+OPEN_LOG = STATE_DIR / "open-sitting.log"      # gpu.sh up's own lines for the sitting (no key: gpu.sh never prints it)
+OPEN: dict = {"proc": None, "watch": None, "env_before": None, "lock": threading.Lock(), "dropped_said": False}
+OPEN_ENV_KEYS = ("CC_LOCAL_BASE_URL", "CC_LOCAL_MODEL", "CC_LOCAL_ENGINE", "CC_LOCAL_API_KEY")
+OPEN_POLL_S = 20.0
+
+
+def _open_conf() -> dict:
+    conf = cc_open.load(cc_open.config_path(os.environ, STATE_DIR))
+    if conf["dropped"] and not OPEN["dropped_said"]:
+        OPEN["dropped_said"] = True
+        for mid, why in conf["dropped"]:
+            print(f"open models: {mid} left out ({why})", flush=True)
+    return conf
+
+
+def _open_sitting() -> dict:
+    try:
+        d = json.loads(OPEN_FILE.read_text())
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _open_save(d: dict) -> None:
+    STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = OPEN_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=1))
+    os.replace(tmp, OPEN_FILE)
+    SEATS_CACHE["cat"] = None
+
+
+def _open_served(cat: dict | None = None) -> set:
+    """The open names the Local seat answers with now: the configured endpoint's listed models while it answers."""
+    cat = cat or _seats_catalog()
+    s = next((x for x in cat.get("seats") or [] if x.get("seat") == "local"), None)
+    if not s or not s.get("usable"):
+        return set()
+    return {m["id"] for m in s.get("models") or [] if m.get("usable", True)}
+
+
+def _open_listing(cat: dict | None = None) -> list:
+    return cc_open.listing(_open_conf(), _open_served(cat), _open_sitting())
+
+
+def _open_script() -> Path:
+    return cc_open.gpu_sh(CWD, os.environ)
+
+
+def _open_can_start(m: dict) -> tuple[bool, str, dict | None]:
+    """(can start, why not, the sitting in the way). Checks only what is on this box; nothing is rented."""
+    sit = _open_sitting()
+    if sit.get("state") in ("starting", "up", "stopping"):
+        if sit.get("id") == m["id"]:
+            return False, f"it is already {sit['state']}", sit
+        return False, f"{sit.get('label') or sit.get('id')} is {sit['state']} on a GPU; stop it first", sit
+    script = _open_script()
+    if not script.is_file():
+        return False, "this brain has no GPU sitting script (scripts/gpu/gpu.sh)", None
+    if not (script.parent / "profiles" / f"{m['profile']}.env").is_file():
+        return False, f"no GPU profile called {m['profile']} on this brain", None
+    try:   # the key file is checked for being there, never read
+        r = subprocess.run(_as_hands(["sh", "-c", 'test -s "${GPU_KEY_FILE:-$HOME/.config/runpod/api-key}"']),
+                           capture_output=True, timeout=10)
+        has_key = r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        has_key = False
+    if not has_key:
+        return False, "this box has no GPU account yet (the box owner puts a RunPod key in ~/.config/runpod/api-key)", None
+    return True, "", None
+
+
+def _open_card(mid: str) -> dict | None:
+    conf = _open_conf()
+    m = cc_open.find(conf, mid)
+    if not m:
+        return None
+    ok, why, busy = _open_can_start(m)
+    return cc_open.card(m, conf, ok, why, busy)
+
+
+def _open_env_apply(sit: dict) -> None:
+    """Point the Local seat at the sitting (this process only; the env file is never written)."""
+    if OPEN["env_before"] is None:
+        OPEN["env_before"] = {k: os.environ.get(k) for k in OPEN_ENV_KEYS}
+    for k, v in cc_open.bridge_env_for(sit).items():
+        os.environ[k] = v
+    os.environ.pop("CC_LOCAL_API_KEY", None)
+    if sit.get("engine") == "vllm":   # gpu.sh's per-sitting key (600, the hands' state folder): read as the hands, kept in memory
+        try:
+            r = subprocess.run(_as_hands(["sh", "-c", 'cat "${GPU_STATE_DIR:-$HOME/.local/state/gpu}/$1.key"', "sh", sit["profile"]]),
+                               capture_output=True, text=True, timeout=10)
+            k = (r.stdout or "").strip() if r.returncode == 0 else ""
+            if k:
+                os.environ["CC_LOCAL_API_KEY"] = k
+        except (OSError, subprocess.SubprocessError):
+            pass
+    SEATS_CACHE["cat"] = None
+
+
+def _open_env_restore() -> None:
+    before = OPEN["env_before"]
+    if before is None:
+        return
+    for k, v in before.items():
+        if v is None:
+            os.environ.pop(k, None)
+        else:
+            os.environ[k] = v
+    OPEN["env_before"] = None
+    SEATS_CACHE["cat"] = None
+
+
+def _open_log_tail(n: int = 4000) -> str:
+    try:
+        return OPEN_LOG.read_text(errors="replace")[-n:]
+    except OSError:
+        return ""
+
+
+def _open_start(mid: str, yes: bool, thread: str | None = None, tg_chat=None) -> tuple[int, dict]:
+    """The Da press: gpu.sh up <profile> as the hands, in the background. Nothing starts without yes=True."""
+    if yes is not True:
+        return 400, {"ok": False, "error": "nothing starts without the Da press"}
+    conf = _open_conf()
+    m = cc_open.find(conf, mid)
+    if not m:
+        return 404, {"ok": False, "error": "no such open model on this brain"}
+    with OPEN["lock"]:
+        ok, why, _busy = _open_can_start(m)
+        if not ok:
+            return 409, {"ok": False, "error": why}
+        cmd = cc_open.up_cmd(_open_script(), m)
+        STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            log = open(OPEN_LOG, "w")
+            OPEN["proc"] = subprocess.Popen(_as_hands(cmd), stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                                            start_new_session=True, cwd=str(Path(CWD)) if Path(CWD).is_dir() else None)
+            log.close()
+        except OSError as e:
+            return 500, {"ok": False, "error": f"the sitting script did not start ({type(e).__name__})"}
+        sit = {"id": m["id"], "label": m["label"], "profile": m["profile"], "served": m.get("served") or "",
+               "usd_per_hour": m.get("usd_per_hour"), "state": "starting", "started": time.time(), "thread": thread or "",
+               "tg_chat": tg_chat, "idle_minutes": conf["idle_minutes"], "cap_minutes": m["cap_minutes"]}
+        _open_save(sit)
+    print(f"open models: {m['id']} starting on a GPU (profile {m['profile']}, cap {m['cap_minutes']} min), pressed Da", flush=True)
+    _open_watch_start()
+    return 200, {"ok": True, "sitting": _open_public(sit),
+                 "line": f"Starting {m['label']} on {m['gpu']}; ready in about {m['start_minutes']} min. It stops itself after {conf['idle_minutes']} idle minutes."}
+
+
+def _open_public(sit: dict) -> dict:
+    return {k: sit.get(k) for k in ("id", "label", "state", "started", "up_at", "last", "line", "idle_minutes", "cap_minutes", "usd_per_hour") if sit.get(k) is not None}
+
+
+def _open_stop(why: str = "stopped") -> dict:
+    """gpu.sh down <profile> as the hands; the Local seat goes back to what it was. Safe to call twice."""
+    with OPEN["lock"]:
+        sit = _open_sitting()
+        if sit.get("state") not in ("starting", "up"):
+            return {"ok": True, "line": "no open model is running"}
+        sit["state"] = "stopping"
+        _open_save(sit)
+    proc = OPEN.get("proc")
+    if proc is not None and proc.poll() is None:
+        try:
+            os.killpg(proc.pid, 15)
+        except OSError:
+            pass
+    try:
+        r = subprocess.run(_as_hands(cc_open.down_cmd(_open_script(), sit["profile"])), capture_output=True, text=True, timeout=180)
+        said = ((r.stdout or "") + (r.stderr or "")).strip().splitlines()
+    except (OSError, subprocess.SubprocessError) as e:
+        said = [f"gpu.sh down failed: {type(e).__name__}"]
+    _open_env_restore()
+    mins = (time.time() - float(sit.get("started") or time.time())) / 60
+    if sit.get("usd_per_hour") is not None:
+        _spend("open model sitting", "GPU", usd=round(float(sit["usd_per_hour"]) * mins / 60, 2), minutes=mins, estimate=True)
+    sit.update(state="stopped", stopped=time.time(), line=f"{sit.get('label')}: {why} after {int(mins)} min",
+               said=(said[-1] if said else "")[:200])
+    _open_save(sit)
+    print(f"open models: {sit.get('id')} {why} after {int(mins)} min", flush=True)
+    _open_tell(sit, f"{sit.get('label')} stopped ({why}, {int(mins)} min). This conversation is back on its other seats.")
+    return {"ok": True, "line": sit["line"]}
+
+
+def _open_tell(sit: dict, text: str) -> None:
+    chat = sit.get("tg_chat")
+    if chat and TG is not None:
+        try:
+            TG.call("sendMessage", chat_id=chat, text=text)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _open_touch() -> None:
+    sit = _open_sitting()
+    if sit.get("state") == "up":
+        sit["last"] = time.time()
+        _open_save(sit)
+
+
+def _open_tick(now: float | None = None) -> str:
+    """One look at the sitting: starting -> up (or failed) from gpu.sh's own lines; up -> stopped when idle, or when
+    gpu.sh's watchdog ended it. Returns the state after the look."""
+    now = time.time() if now is None else now
+    sit = _open_sitting()
+    st = sit.get("state")
+    if st == "starting":
+        proc = OPEN.get("proc")
+        rc = proc.poll() if proc is not None else None
+        got = cc_open.parse_up(_open_log_tail())
+        if got and (rc is None or rc == 0):
+            if not sit.get("served") and got.get("served"):
+                sit["served"] = got["served"]
+            sit.update(state="up", up_at=now, last=now, base=got["base"], engine=got["engine"])
+            sit["served"] = got.get("served") or sit.get("served") or sit["id"]
+            _open_save(sit)
+            _open_env_apply(sit)
+            if sit.get("thread"):
+                _seats_hold(sit["thread"], "local", sit["served"])
+            print(f"open models: {sit['id']} answers at {got['base']}", flush=True)
+            _open_tell(sit, f"{sit.get('label')} is answering. This conversation now uses it.")
+            return "up"
+        limit = float(sit.get("started") or now) + 60 * 60
+        if rc not in (None, 0) or (rc is None and proc is None and now > limit):
+            tail = [x for x in _open_log_tail(1500).splitlines() if x.strip()]
+            sit.update(state="failed", line=(tail[-1] if tail else "the sitting did not start")[:200], stopped=now)
+            _open_save(sit)
+            _open_tell(sit, f"{sit.get('label')} did not start: {sit['line']}. Nothing is running.")
+            return "failed"
+        if rc == 0 and not got:   # gpu.sh finished without saying it answers: give it back
+            _open_stop("did not answer after starting")
+            return "stopped"
+        return "starting"
+    if st == "up":
+        if cc_open.idle_over(sit, int(sit.get("idle_minutes") or cc_open.IDLE_DEFAULT), now):
+            _open_stop(f"{sit.get('idle_minutes')} idle minutes")
+            return "stopped"
+        if now >= float(sit.get("up_at") or now) + 60 * float(sit.get("cap_minutes") or cc_open.CAP_DEFAULT) + 120:
+            _open_stop("time cap")
+            return "stopped"
+    return st or ""
+
+
+def _open_watch_start() -> None:
+    w = OPEN.get("watch")
+    if w is not None and w.is_alive():
+        return
+
+    def loop():
+        while True:
+            try:
+                st = _open_tick()
+            except Exception as e:  # noqa: BLE001
+                print(f"open models: watch failed: {type(e).__name__}: {e}"[:200], flush=True)
+                st = "up"
+            if st not in ("starting", "up"):
+                return
+            time.sleep(OPEN_POLL_S)
+    OPEN["watch"] = threading.Thread(target=loop, daemon=True)
+    OPEN["watch"].start()
+
+
+def _open_resume() -> None:
+    """After a bridge restart: a sitting that was up is pointed at again (its pod keeps its own timers either way);
+    one that was starting is watched until gpu.sh says it is up or gave up."""
+    sit = _open_sitting()
+    if sit.get("state") == "up" and sit.get("base"):
+        _open_env_apply(sit)
+        _open_watch_start()
+    elif sit.get("state") == "starting":
+        _open_watch_start()
+
+
+# ---- MODELS-1: /model on Telegram is a list of buttons (no flags to type) ----
+TG_PICKS: dict = {}          # short key -> {"kind", "seat", "model", "at"}; a Telegram button carries 64 bytes at most
+TG_PICKS_MAX = 400
+
+
+def _tg_pick_key(item: dict) -> str:
+    import secrets as _s
+    if len(TG_PICKS) > TG_PICKS_MAX:
+        for k in sorted(TG_PICKS, key=lambda x: TG_PICKS[x]["at"])[: TG_PICKS_MAX // 2]:
+            TG_PICKS.pop(k, None)
+    k = _s.token_hex(5)
+    TG_PICKS[k] = {"kind": item["kind"], "seat": item["seat"], "model": item["model"], "at": time.time()}
+    return k
+
+
+def _tg_now() -> tuple[str, str]:
+    """The seat and model this Telegram conversation answers on next."""
+    th = TG.state().get("thread") if TG else None
+    e = next((x for x in _threads_load() if x.get("brain") == th), None) if th else None
+    if e and e.get("reasoner") in REASONERS:
+        return e["reasoner"], ((e.get("models") or {}).get(e["reasoner"]) or "")
+    pick = (TG.state().get("pick") if TG else None) or {}
+    if pick.get("seat") in REASONERS:
+        return pick["seat"], str(pick.get("model") or "")
+    seat = _default_seat()
+    return seat, (_model_new() if seat == "claude" else "")
+
+
+def _tg_switch(seat: str, model: str) -> str:
+    th = TG.state().get("thread")
+    if th and _seats_hold(th, seat, model):
+        pass
+    else:
+        TG.save(pick={"seat": seat, "model": model})
+    return cc_seats.label(seat, model, _seats_catalog())
+
+
+def _tg_model_items(cat: dict | None = None) -> list:
+    cat = cat or _seats_catalog()
+    seat, model = _tg_now()
+    return cc_open.choices(cat, _open_listing(cat), seat, model)
+
+
+def _tg_send_choices(chat_id, text: str, items: list) -> None:
+    markup = cc_open.keyboard(items, lambda it: ("o:" if it["kind"] == "open" else "m:") + _tg_pick_key(it)) if items else None
+    TG.call("sendMessage", chat_id=chat_id, text=text, **({"reply_markup": markup} if markup else {}))
+
+
+def _tg_model(chat_id, q: str) -> None:
+    """/model alone: every model as a button. /model <words>: the page's match; a miss answers with the nearest as
+    buttons, never a blind name. An open model that is not running answers with its card."""
+    cat = _seats_catalog()
+    items = _tg_model_items(cat)
+    seat, model = _tg_now()
+    if not q:
+        _tg_send_choices(chat_id, cc_open.head(cc_seats.label(seat, model, cat)), items)
+        return
+    res = cc_seats.match(q, cat, seat)
+    p = res.get("pick")
+    if p and p.get("usable"):
+        TG.call("sendMessage", chat_id=chat_id, text=f"Now {_tg_switch(p['seat'], p['model'])}, for this conversation."); return
+    if cc_seats.norm(q) in cc_seats.SEAT_WORDS and cc_seats.SEAT_WORDS[cc_seats.norm(q)] == "local":
+        opens = [it for it in items if it["seat"] == "local"]   # "/model open": the open models, served or on a GPU
+        if opens:
+            _tg_send_choices(chat_id, "Open models. One marked GPU shows its conditions before anything starts:", opens); return
+    hit = cc_open.nearest(items, q, open_only=True)
+    if hit and hit[0]["kind"] == "open" and cc_open.close(hit[0], q) and cc_seats.norm(q) not in cc_seats.SEAT_WORDS:
+        _tg_open_card(chat_id, hit[0]["model"]); return
+    if p:   # known but not usable here: its reason, and what is usable
+        _tg_send_choices(chat_id, f"{p['label']} cannot answer here: {p.get('why') or 'not set up'}. These can:", items); return
+    near = cc_open.nearest(items, q) or items
+    _tg_send_choices(chat_id, cc_open.head("", q), near[:6])
+
+
+def _tg_open_card(chat_id, mid: str) -> None:
+    c = _open_card(mid)
+    if not c:
+        TG.call("sendMessage", chat_id=chat_id, text="That open model is no longer on this brain's list."); return
+    k = _tg_pick_key({"kind": "open", "seat": "local", "model": mid})
+    row = ([{"text": c["yes"], "callback_data": f"oy:{k}"}] if c["can_start"] else []) + [{"text": c["no"], "callback_data": f"on:{k}"}]
+    TG.call("sendMessage", chat_id=chat_id, text=cc_open.card_text(c), reply_markup={"inline_keyboard": [row]})
+
+
+def _tg_model_press(chat_id, message_id, callback_id, data: str) -> bool:
+    """A press on a /model button or an open-model card. False when the data is not ours (a permit card's)."""
+    kind, _, k = data.partition(":")
+    if kind not in ("m", "o", "oy", "on"):
+        return False
+    it = TG_PICKS.get(k)
+    if not it:
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text="that list is old; send /model again")
+        return True
+
+    def done(word: str, text: str | None = None) -> None:
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text=word[:190])
+        try:
+            TG.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message_id, reply_markup={"inline_keyboard": []})
+        except Exception:  # noqa: BLE001
+            pass
+        if text:
+            TG.call("sendMessage", chat_id=chat_id, text=text)
+    if kind == "m" or (kind == "o" and it["kind"] == "model"):
+        lab = _tg_switch(it["seat"], it["model"])
+        done(lab, f"Now {lab}, for this conversation.")
+    elif kind == "o":
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text="the conditions")
+        _tg_open_card(chat_id, it["model"])
+    elif kind == "on":
+        done("nothing started", "Nothing started.")
+    else:
+        status, out = _open_start(it["model"], True, thread=TG.state().get("thread"), tg_chat=chat_id)
+        done("starting" if out.get("ok") else "not started", out.get("line") if out.get("ok") else f"Not started: {out.get('error')}")
+        if out.get("ok") and not TG.state().get("thread"):
+            TG.save(pick={"seat": "local", "model": out["sitting"]["id"]})
+    if kind in ("oy", "on"):
+        TG_PICKS.pop(k, None)
+    return True
 
 
 def _endpoints() -> list:
@@ -5077,7 +5540,7 @@ def _seat_command(brain: str, text: str) -> tuple[int, dict]:
     cmd = [REASONER, "-p", "--output-format", "json", "--max-turns", "1", "--permission-mode", "plan", "--resume", sid]
     held = ((th.get("models") or {}).get("claude")) or _model_current()
     if held:
-        cmd += ["--model", held]
+        cmd += ["--model", _claude_cli_model(held)]
     if BOX_ENABLED and GATE is not None:
         cmd += ["--settings", _hook_settings(), *cc_guard.setting_sources_args()]
     try:
@@ -5512,6 +5975,7 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                 return status, payload
             return 409, {"error": "busy", "reply": f"{len(active)} conversations are answering already; wait for one to finish."}
         run = Run(key, message, title=state.get("title"))
+        run.source = source
         RUNS[run.id] = run
     if on_run:
         on_run(run)
@@ -5544,8 +6008,15 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
             if META.get("window"):
                 state["window"] = META["window"]   # SEATS-2: the model's window, for "N% context" at rest
         refused = _refused_note(seat, tmodel, reply, bool(is_error)) if seat in ("claude", "codex") else None
-        if refused and tmodel:   # SEATS-3: the thread goes back to the seat's default instead of holding a refused model
-            reply = (reply or "").rstrip() + f"\n\n{cc_seats.label(seat, tmodel)}: {refused}. This thread is back on {cc_seats.SEAT_LABEL.get(seat, seat)}'s default model; the list shows it faded."
+        model_refused = bool(is_error and (refused or cc_open.is_raw_model_error(reply)))
+        if seat == "local" and not is_error:
+            _open_touch()   # MODELS-1: a turn on the open model keeps its sitting from the idle stop
+        if model_refused:
+            # MODELS-1: the CLI's own words ("There's an issue with the selected model ... Run --model to pick a different
+            # model") never reach a person. One plain line, the choices ride with the payload (the page opens the seat's
+            # list, Telegram shows buttons), and the broken choice is cleared so the next message works.
+            reply = cc_open.NOT_AVAILABLE
+            _model_refused_clear(seat, tmodel)
             tmodel = ""
         cc_seats.hold(state, seat, tmodel)   # state["reasoner"] = seat, and the model it ran (held for the thread)
         if sid:
@@ -5638,6 +6109,8 @@ def _turn_inner(message: str, *, thread: str | None, new: bool, on_run=None, sou
                "thread": run.thread, "title": run.title, "run": run.id, "sources": list(LAST_SOURCES),
                "stopped": bool(run.stopped), "reasoner": seat, "seat_model": tmodel,
                "seat_label": cc_seats.label(seat, tmodel)}
+    if model_refused:   # MODELS-1: the page opens this seat's list; Telegram answers with buttons
+        payload["model_refused"] = True
     run.emit("done", payload)
     _runs_prune()
     return 200, payload
@@ -5836,11 +6309,12 @@ NOTIFY_SENT: list = []          # send times of /notify lines in the last hour
 NOTIFY_LOCK = threading.Lock()
 
 
-def _notify(text: str) -> tuple:
+def _notify(text: str, markup: dict | None = None, lines: bool = False) -> tuple:
     """A line from a program on this box to the owner's Telegram: 10 an hour, then one flood note. The line
     that meets the cap is refused (429) while the note goes out, so its sender keeps it and tries again
     (NOTIFY-1 2026-12-02: it used to answer 200, so that line was counted as sent and never seen)."""
-    text = " ".join(text.split())[:400]
+    # TG-CHOICES-1: the bridge's own asks keep their lines (a link under the line) and may carry buttons
+    text = "\n".join(" ".join(x.split()) for x in str(text).strip().splitlines() if x.strip())[:1500] if lines else " ".join(text.split())[:400]
     if not text:
         return 400, {"ok": False, "error": "empty text"}
     if TG is None or TG.owner() is None:
@@ -5856,7 +6330,7 @@ def _notify(text: str) -> tuple:
         text = "More alerts this hour than 10; the rest wait in the box's watch log."
     print(f"notify: {text[:80]}", flush=True)
     try:
-        out = _tg_send(TG.owner(), text) or {}
+        out = _tg_send(TG.owner(), text, **({"reply_markup": markup} if markup and n < 10 else {})) or {}
     except Exception as e:  # noqa: BLE001
         return 502, {"ok": False, "error": f"Telegram did not take it ({type(e).__name__})"}
     if n == 10:
@@ -6016,11 +6490,147 @@ def _tg_card_text(payload: dict) -> str:
     return str(payload.get("summary", ""))
 
 
-def _tg_turn(chat_id, text: str) -> None:
+# ---- TG-CHOICES-1 (2026-12-22): answer from the phone with one press ----
+# hbar 2026-12-22: "add more interactivity via telegram, example choosing choices you offer; say if an autonomous process
+# pauses for a time, i can respond on the go." Before, an answer's <choices> reached the phone as raw JSON and a job
+# that stopped on him waited for the console. Now:
+#   - an answer comes without its blocks; <choices> are buttons (label + p%): "reply" sends `send` as his next message
+#     in the same thread, "agent" starts it as a thread of its own (parent = this thread, as the page's startBody);
+#     <tree> gives one line and its "yours" branches as buttons; <pane> a full console link; <steer> a Send / Skip pair
+#     that runs _steer (the page's door); a proposal card Send / Skip on the card's own Allow / Refuse path.
+#   - paused work reaches the phone once (_phone_tick): a job that ended needs-you or blocked, a card that waited
+#     PHONE_WAIT seconds, an answer with choices nobody pressed for PHONE_WAIT seconds. Each counts in /notify's 10 an
+#     hour and is kept in PHONE_ASKED so it is never sent twice.
+#   - a press is checked like Allow / Refuse: the paired owner chat only (_tg_handle), and the key must have been sent
+#     to that chat. Sudo, pushes, deletes, public copy and Update keep their yes on the page: those messages only link.
+# The pure parts are scripts/cc/cc_phone.py; tests/test_tg_choices.py runs it all on the stand-in Bot API (TG-FIX-1).
+PHONE_ON = os.environ.get("CC_PHONE_ASKS", "1").strip() != "0"
+PHONE_WAIT = 120                 # seconds a card or an answer waits before the phone is told
+PHONE_JOB_WINDOW = 2 * 3600      # a job that ended longer ago than this is not pinged (the page's /actions still has it)
+PHONE_KEYS = cc_phone.Keys()
+PHONE_ASKED = cc_phone.Asked(STATE_DIR / "phone-asked.json")
+TG_CARDS_TOLD: set = set()       # cards the phone already got during its own turn (buttons or a link)
+CONSOLE_HOST_FILE = STATE_DIR / "console-host"
+_CONSOLE_HOST = [None]
+_TG_SAME = object()
+
+
+def _console_seen(headers) -> None:
+    """The host the owner's console reached the bridge by (the proxy's X-Forwarded-Host), kept so the phone's links
+    are full addresses. CC_CONSOLE_HOST, when set, wins."""
+    h = (headers.get("X-Forwarded-Host") or "").split(",")[0].strip().split(":")[0].lower()
+    if not re.fullmatch(r"[a-z0-9]([a-z0-9-]{0,62}\.)+[a-z]{2,}", h) or h == _CONSOLE_HOST[0]:
+        return
+    _CONSOLE_HOST[0] = h
+    try:
+        STATE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        CONSOLE_HOST_FILE.write_text(h)
+    except OSError:
+        pass
+
+
+def _console_host() -> str:
+    env = os.environ.get("CC_CONSOLE_HOST", "").strip()
+    if env:
+        return env
+    if _CONSOLE_HOST[0] is None:
+        try:
+            _CONSOLE_HOST[0] = CONSOLE_HOST_FILE.read_text().strip() or ""
+        except OSError:
+            _CONSOLE_HOST[0] = ""
+    return _CONSOLE_HOST[0] or ""
+
+
+def _tg_send_end(chat_id, text: str, markup: dict | None = None) -> dict | None:
+    """Like _tg_send, with the buttons on the last piece, under the text they answer."""
+    pieces = cc_extras.Telegram.chunks(text or "(no answer)")
+    out = None
+    for n, piece in enumerate(pieces):
+        extra = {"reply_markup": markup} if markup and n == len(pieces) - 1 else {}
+        out = TG.call("sendMessage", chat_id=chat_id, text=piece, **extra)
+    return out
+
+
+def _phone_buttons(chat_id, items: list, thread, extra: dict | None = None) -> dict:
+    """Choices as one button a row (labels are sentences on a phone). Each press is a key of one group."""
+    g = PHONE_KEYS.group()
+    rows = [[{"text": cc_phone.button_text(c), "callback_data": "pc:" + PHONE_KEYS.put(g, {
+        "do": c.get("mode") or "reply", "send": c["send"], "label": c["label"], "thread": thread, "chat": chat_id, **(extra or {})})}]
+        for c in items]
+    return {"inline_keyboard": rows}
+
+
+def _card_gate(payload: dict) -> str | None:
+    return cc_phone.security_gate(payload.get("summary"), payload.get("full"), payload.get("action_id"))
+
+
+def _card_on_phone(chat_id, payload: dict, head: str = "May I? ") -> None:
+    """A card on the phone: Allow / Refuse (the card's own path), or only a link when it is a security gate, too long
+    for Telegram, or approvals are console-only on this brain."""
+    pid = payload.get("id") or ""
+    TG_CARDS_TOLD.add(pid)
+    gate = _card_gate(payload)
+    if TG_APPROVE and not gate and len(payload.get("full") or "") <= 3500 and pid:
+        TG.call("sendMessage", chat_id=chat_id, text=head + _tg_card_text(payload), reply_markup=cc_extras.Telegram.card_markup(pid))
+        return
+    why = f" It is {gate}: that yes stays on the page." if gate else ""
+    TG.call("sendMessage", chat_id=chat_id, text=f"A card waits for your yes in the console: {payload.get('summary', '')}.{why}\n"
+                                                 f"{cc_phone.link(_console_host(), '/permits')}")
+
+
+def _tg_answer(chat_id, payload: dict, steps: list | None = None) -> None:
+    """An answer on the phone: its text without the blocks, then what the blocks offer, each as presses."""
+    thread = payload.get("thread")
+    host = _console_host()
+    parts = cc_phone.split(payload.get("reply") or "")
+    body = parts["text"] or "(no answer)"
+    if steps:
+        body += "\n\n" + "\n".join(f"· {x}" for x in steps[-12:])
+    pane = (payload.get("pane") or {}).get("route") if isinstance(payload.get("pane"), dict) else None
+    lines = [f"Opens beside the chat on the page: {cc_phone.link(host, r)}"
+             for r in ([pane] if pane else []) + [r for r in parts["panes"] if r != pane]][:2]
+    if parts["proposal"]:
+        lines.append(f"A proposal waits on the page: {cc_phone.thread_link(host, thread)}")
+    if lines:
+        body += "\n\n" + "\n".join(lines)
+    _tg_send_end(chat_id, body, _phone_buttons(chat_id, parts["choices"], thread) if parts["choices"] else None)
+    tree = parts["tree"]
+    if tree and sum((tree.get("counts") or {}).values()):
+        yours = tree["yours"][:cc_phone.MAX_TREE_BUTTONS]
+        line = cc_phone.tree_line(tree) + ("" if yours else f"\n{cc_phone.thread_link(host, thread)}")
+        TG.call("sendMessage", chat_id=chat_id, text=line, **({"reply_markup": _phone_buttons(chat_id, yours, thread)} if yours else {}))
+    for st in parts["steers"]:
+        g = PHONE_KEYS.group()
+        rec = {"thread": thread, "chat": chat_id, "system": st["system"], "say": st["say"], "label": st["system"]}
+        TG.call("sendMessage", chat_id=chat_id, text=f"Tell {st['system']}: {st['say'][:900]}",
+                reply_markup={"inline_keyboard": [[{"text": "Send", "callback_data": "ps:" + PHONE_KEYS.put(g, {"do": "steer", **rec})},
+                                                   {"text": "Skip", "callback_data": "px:" + PHONE_KEYS.put(g, {"do": "skip", **rec})}]]})
+    card = payload.get("proposal")
+    if card and not card.get("auto") and card.get("id"):
+        TG_CARDS_TOLD.add(card["id"])
+        gate = _card_gate(card)
+        if TG_APPROVE and not gate:
+            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed: {card.get('summary', '')}",
+                    reply_markup={"inline_keyboard": [[{"text": "Send", "callback_data": f"allow:{card['id']}"},
+                                                       {"text": "Skip", "callback_data": f"deny:{card['id']}"}]]})
+        else:
+            why = f" It is {gate}: that yes stays on the page." if gate else ""
+            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed, waiting for your yes in the console: {card.get('summary', '')}.{why}\n"
+                                                         f"{cc_phone.thread_link(host, thread)}")
+
+
+def _tg_turn(chat_id, text: str, *, thread=_TG_SAME, new: bool | None = None, parent: str | None = None,
+             label: str = "", keep: bool = True) -> None:
+    """One turn from the phone. By default in the phone's own conversation (TG state), kept there. A press can aim
+    elsewhere (TG-CHOICES-1): `thread` another conversation ("reply" on a console answer), or None with new=True and a
+    `parent` (an "agent" choice); keep=False leaves the phone's own conversation where it was."""
     st = TG.state()
-    thread = st.get("thread")
+    if thread is _TG_SAME:
+        thread = st.get("thread")
     if thread and not any(x.get("brain") == thread for x in _threads_load()):
         thread = None
+    if new is None:
+        new = thread is None
     steps: list = []
     def sink(kind, payload):
         if kind == "tool":
@@ -6028,29 +6638,242 @@ def _tg_turn(chat_id, text: str) -> None:
         elif kind == "ask":
             if payload.get("auto"):
                 TG.call("sendMessage", chat_id=chat_id, text=f"did without asking: {payload.get('summary', '')}\n({payload.get('why', '')})")
-            elif TG_APPROVE and len(payload.get("full") or "") <= 3500:
-                TG.call("sendMessage", chat_id=chat_id, text="May I? " + _tg_card_text(payload),
-                        reply_markup=cc_extras.Telegram.card_markup(payload.get("id", "")))
             else:
-                TG.call("sendMessage", chat_id=chat_id, text=f"A card waits for your yes in the console: {payload.get('summary', '')}")
+                _card_on_phone(chat_id, payload)
     TG.call("sendChatAction", chat_id=chat_id, action="typing")
-    status, payload = _turn(text, thread=thread, new=thread is None, on_run=lambda run: run.attach(sink), source="telegram")
+    pick = (st.get("pick") or {}) if (keep and thread is None) else {}   # MODELS-1: a model chosen before this conversation began
+    seat_kw = {"reasoner": pick["seat"], "model": str(pick.get("model") or "")} if pick.get("seat") in REASONERS else {}
+    rel = {"parent": parent, "label": label[:120]} if (parent and new) else {}
+    status, payload = _turn(text, thread=thread, new=new, on_run=lambda run: run.attach(sink), source="telegram", **seat_kw, **rel)
+    if pick:
+        TG.save(pick=None)
+    retried = False
+    if payload.get("model_refused"):
+        # TG-FIX-1 (2026-12-22): the refused choice is already cleared (MODELS-1), so the same message runs once more on
+        # the seat's default and the answer still arrives; only a second refusal leaves him with the buttons alone.
+        # From 12-21 23:04Z every phone message got the CLI's error, and after MODELS-1 the first one would still be lost.
+        if keep and payload.get("thread"):
+            TG.save(thread=payload.get("thread"))
+        again = payload.get("thread") or thread
+        status, payload = _turn(text, thread=again, new=again is None, on_run=lambda run: run.attach(sink), source="telegram",
+                                **(rel if again is None else {}))
+        retried = True
+    if payload.get("model_refused"):   # MODELS-1: one plain line and the models that can answer, as buttons
+        if keep and payload.get("thread"):
+            TG.save(thread=payload.get("thread"))
+        _tg_send_choices(chat_id, cc_open.NOT_AVAILABLE + " Pick one:", _tg_model_items())
+        return
+    if retried and status == 200:
+        if keep:
+            TG.save(thread=payload.get("thread"))
+        seat, model = _tg_now()
+        _tg_send_choices(chat_id, f"The model chosen before was not available, so {cc_seats.label(seat, model, _seats_catalog())} "
+                                  "answered. To pick another:", _tg_model_items())
     if status != 200:
         _tg_send(chat_id, payload.get("reply") or payload.get("error") or "the bridge refused this turn")
         return
-    TG.save(thread=payload.get("thread"))
-    reply = payload.get("reply") or "(no answer)"
-    if steps:
-        reply = reply + "\n\n" + "\n".join(f"· {x}" for x in steps[-12:])
-    card = payload.get("proposal")
-    if card and not card.get("auto") and card.get("id"):
-        _tg_send(chat_id, reply)
-        if TG_APPROVE:
-            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed: {card.get('summary', '')}", reply_markup=cc_extras.Telegram.card_markup(card["id"]))
+    if keep:
+        TG.save(thread=payload.get("thread"))
+    elif payload.get("thread") and payload.get("thread") != TG.state().get("thread"):
+        title = " ".join(str(payload.get("title") or "").split())[:80]
+        steps = steps + [f"in {title or 'another thread'}: {cc_phone.thread_link(_console_host(), payload.get('thread'))}"]
+    _tg_answer(chat_id, payload, steps)
+
+
+def _tg_phone_press(chat_id, message_id, callback_id, data: str) -> bool:
+    """A press on a choice, a tree branch, a steer's Send / Skip, or a paused job's ruling. False when the data is not
+    ours. The caller has already checked the chat is the paired owner (as for Allow / Refuse)."""
+    kind, _, k = (data or "").partition(":")
+    if kind not in ("pc", "ps", "px", "pj", "pd"):
+        return False
+
+    def answer(word: str) -> None:
+        TG.call("answerCallbackQuery", callback_query_id=callback_id, text=word[:190])
+
+    rec = PHONE_KEYS.peek(k)
+    if not rec:
+        answer("That choice is old; nothing was sent.")
+        return True
+    if str(rec.get("chat")) != str(chat_id):
+        answer("That choice was not sent to this chat; nothing was sent.")
+        return True
+    do, th = rec.get("do"), rec.get("thread")
+    tid = None
+    if do == "reply" and th and _run_for_thread(th):
+        answer("That thread is still answering; press again when it is done.")
+        return True
+    if do == "steer":
+        sid = _systems_id(rec.get("system"))
+        if sid is None:
+            answer(f"{rec.get('system')} is not a system on this brain; nothing was sent.")
+            return True
+        tid, _created = _systems_thread(sid)
+        if not tid:
+            answer("The system's thread did not open; press again in a moment.")
+            return True
+        if _run_for_thread(tid) or QUEUES.get(tid):
+            answer(f"{sid} is answering now; press Send again when it is free.")
+            return True
+    if do in ("job", "jobdone") and rec.get("job") in _rulings():
+        PHONE_KEYS.spend(k)
+        answer("Already ruled on the page.")
+        _tg_strip(chat_id, message_id)
+        return True
+    rec = PHONE_KEYS.spend(k)
+    if not rec:
+        answer("That choice is old; nothing was sent.")
+        return True
+    TIDE.touch()
+    _tg_strip(chat_id, message_id)
+    label = rec.get("label") or ""
+    if do == "skip":
+        answer("skipped")
+        TG.call("sendMessage", chat_id=chat_id, text=f"Skipped: nothing was sent to {label}." if label else "Skipped.")
+    elif do == "reply":
+        answer(label)
+        TG.call("sendMessage", chat_id=chat_id, text=f"You chose: {label}")
+        if not th or th == TG.state().get("thread"):
+            threading.Thread(target=_tg_turn, args=(chat_id, rec["send"]), daemon=True).start()
         else:
-            TG.call("sendMessage", chat_id=chat_id, text=f"Proposed, waiting for your yes in the console: {card.get('summary', '')}")
-    else:
-        _tg_send(chat_id, reply)
+            threading.Thread(target=_tg_turn, args=(chat_id, rec["send"]), kwargs={"thread": th, "new": False, "keep": False},
+                             daemon=True).start()
+    elif do == "agent":
+        answer("starting")
+        TG.call("sendMessage", chat_id=chat_id, text=f"Started a thread of its own: {label}. Its answer comes here when it is done; "
+                                                     "this conversation stays where it was.")
+        threading.Thread(target=_tg_turn, args=(chat_id, rec["send"]),
+                         kwargs={"thread": None, "new": True, "parent": th, "label": label, "keep": False}, daemon=True).start()
+    elif do == "steer":
+        frm = th if th and th != tid else None
+        code, out = _steer(tid, {"message": rec["say"], "from": frm})
+        ok = code == 202
+        answer("sent" if ok else "not sent")
+        TG.call("sendMessage", chat_id=chat_id, text=(f"Sent to {out.get('system')}." + (" It reports back to this conversation when its turn ends." if frm else ""))
+                if ok else f"Not sent: {out.get('error')}")
+    else:   # a paused job: the page's ruling, POST /actions/job
+        req = {"id": rec["job"], "act": "rule", "choice": label} if do == "job" else {"id": rec["job"], "act": "done"}
+        code, out = _action_job(req)
+        title = rec.get("title") or rec["job"]
+        if code != 200:
+            answer("not done")
+            TG.call("sendMessage", chat_id=chat_id, text=f"Not done: {out.get('error')}")
+        elif do == "jobdone":
+            answer("marked done")
+            TG.call("sendMessage", chat_id=chat_id, text=f"Marked done: {title}.")
+        else:
+            answer("ruled")
+            TG.call("sendMessage", chat_id=chat_id, text=f"Ruled on {title}: {label}. " + (
+                f"It goes on in its thread: {cc_phone.thread_link(_console_host(), out['sent_to'])}" if out.get("sent_to")
+                else "The job has no known thread; the ruling is recorded."))
+    return True
+
+
+def _tg_strip(chat_id, message_id) -> None:
+    try:
+        TG.call("editMessageReplyMarkup", chat_id=chat_id, message_id=message_id, reply_markup={"inline_keyboard": []})
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _phone_send(key: str, text: str, markup: dict | None) -> bool:
+    """One ask to the owner's phone, once (PHONE_ASKED), inside /notify's hourly budget. False when it did not go."""
+    if PHONE_ASKED.has(key):
+        return False
+    code, _out = _notify(text, markup=markup, lines=True)
+    if code == 200:
+        PHONE_ASKED.mark(key)
+        return True
+    return False
+
+
+def _card_payload(pid: str) -> dict | None:
+    """The card as its run showed it to the page (summary, full command)."""
+    for r in list(RUNS.values()):
+        with r.lock:
+            for k, pl in reversed(r.events):
+                if k == "ask" and pl.get("id") == pid:
+                    return dict(pl, thread=r.thread, title=r.title)
+    return None
+
+
+def _phone_tick(now: float | None = None) -> list:
+    """One look at paused work. Returns the keys it sent. Reads; decides nothing."""
+    tg = TG
+    if not PHONE_ON or tg is None or tg.owner() is None:
+        return []
+    now = time.time() if now is None else now
+    owner, host, sent = tg.owner(), _console_host(), []
+    # 1. a finished job whose report asks him (the page's /actions list)
+    for a in _job_asks():
+        key = f"job:{a['id']}"
+        if now - float(a.get("ended") or 0) > PHONE_JOB_WINDOW or PHONE_ASKED.has(key):
+            continue
+        title = " ".join(str(a.get("title") or a["id"]).split())[:80]
+        g = PHONE_KEYS.group()
+        base = {"job": a["id"], "title": title, "chat": owner}
+        rows = [[{"text": cc_phone.button_text({"label": o}), "callback_data": "pj:" + PHONE_KEYS.put(g, {"do": "job", "label": o, **base})}]
+                for o in (a.get("options") or [])[:cc_phone.MAX_CHOICES]]
+        rows.append([{"text": "Mark done", "callback_data": "pd:" + PHONE_KEYS.put(g, {"do": "jobdone", "label": "done", **base})}])
+        what = "is blocked" if a.get("status") == "blocked" else "needs you"
+        text = f"Job {title} {what}: {a.get('line') or 'see its report'}\n{cc_phone.thread_link(host, a.get('thread'))}"
+        if _phone_send(key, text, {"inline_keyboard": rows}):
+            sent.append(key)
+    # 2. a card that has waited PHONE_WAIT seconds (cards raised in a phone turn already reached the phone)
+    for pm in (GATE.pending() if GATE else []):
+        pid = pm.id
+        key = f"card:{pid}"
+        if pid in TG_CARDS_TOLD or PHONE_ASKED.has(key):
+            continue
+        d, args = pm.public(), pm.args or {}
+        end = _expires_at(d)
+        if end is None:
+            continue
+        start = end - int(d.get("ttl_seconds") or PERMIT_TTL)
+        if now - start < PHONE_WAIT or now >= end:
+            continue
+        if pid not in ASKS and args.get("platform") == "box":
+            continue                                   # nobody waits on it (_card_tick's rule)
+        card = _card_payload(pid) or {"id": pid, "summary": args.get("summary") or "", "full": None}
+        card["id"] = pid
+        gate = _card_gate(card)
+        thread_title = " ".join(str(card.get("title") or "").split())[:60]
+        head = f"{thread_title} waits on a card" if thread_title else "A card waits"
+        if TG_APPROVE and not gate and len(card.get("full") or "") <= 3500:
+            text = f"{head}: {_tg_card_text(card)}\n{cc_phone.thread_link(host, card.get('thread'))}"
+            markup = cc_extras.Telegram.card_markup(pid)
+        else:
+            why = f" It is {gate}: that yes stays on the page." if gate else ""
+            text = f"{head}: {card.get('summary') or ''}.{why}\n{cc_phone.thread_link(host, card.get('thread'))}"
+            markup = None
+        if _phone_send(key, text, markup):
+            sent.append(key)
+    # 3. an answer that ended in choices and waited PHONE_WAIT seconds with no press, no new turn, no touch of the page
+    tg_thread = (tg.state() or {}).get("thread")
+    for r in list(RUNS.values()):
+        if not r.done or r.ended is None or r.source == "telegram" or not r.thread or r.thread == tg_thread:
+            continue
+        key = f"answer:{r.id}"
+        if now - r.ended < PHONE_WAIT or now - r.ended > 6 * 3600 or PHONE_ASKED.has(key):
+            continue
+        if TIDE.last_touch() > r.ended or any(o.thread == r.thread and o.started > r.started for o in list(RUNS.values())):
+            continue
+        parts = cc_phone.split((r.payload or {}).get("reply") or "")
+        if not parts["choices"]:
+            continue
+        title = " ".join(str(r.title or "a thread").split())[:80]
+        text = f"{title} waits on your answer: {cc_extras.last_sentence(parts['text'])}\n{cc_phone.thread_link(host, r.thread)}"
+        if _phone_send(key, text, _phone_buttons(owner, parts["choices"], r.thread)):
+            sent.append(key)
+    return sent
+
+
+def _phone_loop() -> None:
+    while True:
+        time.sleep(15)
+        try:
+            _phone_tick()
+        except Exception as e:  # noqa: BLE001
+            print(f"phone asks: {type(e).__name__}", flush=True)
 
 
 def _halt_from(word: str, where: str) -> str:
@@ -6072,6 +6895,17 @@ def _halt_from(word: str, where: str) -> str:
     return out[:1500]
 
 
+# TG-FIX-1 (2026-12-22): a phone turns "--" into a dash. hbar wrote "—model fable 5-2" and "—model fable" on 12-21;
+# both went to the reasoner as plain text on the broken model, and nothing switched. A command word after "--" or any
+# dash at the start of a message is the slash command.
+TG_DASH_CMD = re.compile(r"^(?:--|[—–‒−])\s*(model|new|stop|status|posture)(?=$|[\s@])", re.IGNORECASE)
+
+
+def _tg_dash_command(text: str) -> str:
+    m = TG_DASH_CMD.match(text or "")
+    return "/" + m.group(1).lower() + text[m.end():] if m else text
+
+
 def _tg_handle(update: dict) -> None:
     ev = cc_extras.Telegram.parse_update(update)
     if not ev:
@@ -6082,6 +6916,10 @@ def _tg_handle(update: dict) -> None:
             TG.call("answerCallbackQuery", callback_query_id=ev["callback_id"], text="This brain is private.")
             return
         TIDE.touch()                     # his press on the phone (AUTO-UPDATE-1)
+        if _tg_phone_press(chat_id, ev["message_id"], ev["callback_id"], ev["data"] or ""):   # TG-CHOICES-1: a choice
+            return
+        if _tg_model_press(chat_id, ev["message_id"], ev["callback_id"], ev["data"] or ""):   # MODELS-1: a model button
+            return
         action, _, pid = (ev["data"] or "").partition(":")
         if not TG_APPROVE and action == "allow":
             TG.call("answerCallbackQuery", callback_query_id=ev["callback_id"], text="approvals are console-only on this brain")
@@ -6128,6 +6966,7 @@ def _tg_handle(update: dict) -> None:
             TG.call("sendMessage", chat_id=chat_id, text=f"could not take the attachment ({type(e).__name__})"); return
     if not text:
         return
+    text = _tg_dash_command(text)
     if text.lower() in ("halt", "resume"):
         # The kill switch from the phone (2026-10-25): the whole message is the word, owner only (checked
         # above). Same path as the shell: cc-job halt / resume as the hands, which writes the HALT file.
@@ -6144,18 +6983,13 @@ def _tg_handle(update: dict) -> None:
         return
     if text.startswith("/start"):
         TG.call("sendMessage", chat_id=chat_id, text="Here. Write, or send a voice note."); return
-    if text.startswith("/model"):
-        # the same switch as the page's /model: a name sets it, none shows it, "default" clears it
-        m = text[len("/model"):].strip()
-        if not m:
-            TG.call("sendMessage", chat_id=chat_id, text=f"model: {_model_current() or 'default'} (send /model sonnet, /model opus, or /model default)"); return
-        if m == "default":
-            _env_file_unset("CC_MODEL"); os.environ.pop("CC_MODEL", None)
-        elif len(m) > 80 or any(c in m for c in " \n\t\"'"):
-            TG.call("sendMessage", chat_id=chat_id, text="not a model name"); return
-        else:
-            _env_file_set("CC_MODEL", m); os.environ["CC_MODEL"] = m
-        TG.call("sendMessage", chat_id=chat_id, text=f"model: {_model_current() or 'default'}"); return
+    if text == "/model" or text.startswith("/model ") or text.startswith("/model@"):
+        # MODELS-1: the page's switch, as buttons. /model alone lists every model; /model <words> matches like the page
+        # and answers a miss with the nearest as buttons. Held on this conversation, never a blind brain-wide string.
+        q = text[len("/model"):].strip()
+        if q.startswith("@"):   # /model@thisbot in a group
+            q = q.partition(" ")[2].strip()
+        _tg_model(chat_id, q[:120]); return
     if text.startswith("/posture"):
         want = text[len("/posture"):].strip().lower()
         if want in ("cards", "auto", "judged"):
@@ -6570,6 +7404,11 @@ def _rulings() -> dict:
 
 def _actions() -> dict:
     nxt = cc_extras.next_rows(Path(WORLD_DIR) / "ops" / "next.tsv") if WORLD_DIR else []
+    return {"next": nxt, "next_box": bool(WORLD_DIR) and (Path(WORLD_DIR) / "scripts" / "next.sh").exists(), "jobs": _job_asks()}
+
+
+def _job_asks() -> list:
+    """Finished jobs whose report asks the owner and that nobody ruled on yet (the page's list; the phone's too)."""
     ruled, titles = _rulings(), {t.get("brain"): t.get("title") for t in _threads_load()}
     asks = []
     for j in JOBS.list(40):
@@ -6580,7 +7419,7 @@ def _actions() -> dict:
             th = j.get("thread") if cc_extras.Jobs.known(j.get("thread")) else None
             asks.append({"id": j["id"], "title": j.get("title"), "ended": j.get("ended"), "rc": j.get("rc"),
                          "thread": th, "thread_title": titles.get(th) if th else None, **a})
-    return {"next": nxt, "next_box": bool(WORLD_DIR) and (Path(WORLD_DIR) / "scripts" / "next.sh").exists(), "jobs": asks}
+    return asks
 
 
 def _action_next(req: dict) -> tuple:
@@ -7393,7 +8232,7 @@ def _compact_before(key: str | None, session_id: str | None, model: str, run=Non
             run.emit("tool", {"name": "compact", "brief": f"compacting the earlier talk first ({why}, {ctx // 1000}k tokens)"})
         cmd = [REASONER, "-p", "--output-format", "json", "--tools", "", "--mcp-config", _mcp_config(), "--strict-mcp-config"]
         if model or _model_current():
-            cmd += ["--model", model or _model_current()]
+            cmd += ["--model", _claude_cli_model(model or _model_current())]
         cmd += ["--resume", session_id]
         env = _run_env(run)
         t0 = time.time()
@@ -7706,6 +8545,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, cc_steward.console_state({"lang": LAYOUT.lang(), "current": LAYOUT.get()}, {"auth": _auth_status(), "codex": _codex_status()},
                                                      len(_persona() or ""), _setup_turns()))
             return
+        if route == "/dot":   # the companion thread (FIRST-RUN-2, DOT block)
+            _dot_get(self, route)
+            return
         if route == "/judge/shadow":
             # EFFICIENCY-2: the shadow scores beside what was decided; the operator, or a job with the ask key,
             # nothing else (no tokenless local read). Its own door, so the guard below stays as it was.
@@ -7717,6 +8559,8 @@ class Handler(BaseHTTPRequestHandler):
         if route not in ("/health", "/tasks", "/threads/brief") and not route.startswith("/jobs") and not self._operator_ok():
             self._send(403, {"error": "operator token missing: this door opens only through the console"})
             return
+        if route != "/health" and self._operator_ok():
+            _console_seen(self.headers)   # TG-CHOICES-1: the host phone links point at
         if route == "/autoupdate":
             self._send(200, _tide_view())
             return
@@ -7754,7 +8598,15 @@ class Handler(BaseHTTPRequestHandler):
                 cat["held"] = {"seat": th.get("reasoner") or "", "model": ((th.get("models") or {}).get(th.get("reasoner") or "") or "")}
             else:
                 cat = cc_seats.with_default(cat, "claude", _model_new())   # a thread not started yet starts on the new-thread model
+            cat["open"] = _open_listing(cat)    # MODELS-1: the box's open models; one not running opens its card
+            sit = _open_sitting()
+            if sit.get("state") in ("starting", "up", "failed"):
+                cat["open_sitting"] = _open_public(sit)
             self._send(200, cat)
+            return
+        if route == "/open":
+            sit = _open_sitting()
+            self._send(200, {"open": _open_listing(), "sitting": _open_public(sit) if sit else None})
             return
         if route == "/health":
             _st = _load_state()
@@ -7813,6 +8665,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
+        elif route == "/ask-operator":
+            self._send(*_ask_operator())
         elif route == "/local/status":
             self._send(200, _local_status())
         elif route == "/codex/status":
@@ -8169,6 +9023,9 @@ class Handler(BaseHTTPRequestHandler):
             body = self._json(limit=8000)
             self._send(*cc_steward.ask(body if isinstance(body, dict) else {}, _turn, lambda: LAST_SOURCES,
                                        lambda a: SETUP_API("POST", "/setup/log/append", {"action": a})))
+            return
+        if route.startswith("/dot/"):   # the companion thread (FIRST-RUN-2, DOT block)
+            _dot_post(self, route)
             return
         if route not in ("/ask", "/jobs/start", "/spend/append", "/tasks/add", "/tasks/done", "/ask-peer", "/radio/link", "/orfeo/post", "/notify", "/send-file", "/spoke", "/knowledge/recall", "/knowledge/docs", "/music/generate", "/music/balance", "/music/fetch", "/music/courier", "/music/courier-status") and not self._operator_ok():
             self._send(403, {"error": "operator token missing: this door opens only through the console"})
@@ -8566,6 +9423,18 @@ class Handler(BaseHTTPRequestHandler):
             print(f"posture set to {want}", flush=True)
             self._send(200, {"ok": True, "posture": want})
             return
+        if route == "/open/card":     # MODELS-1: the conditions before anything starts
+            c = _open_card(str(req.get("id", ""))[:80])
+            self._send(200 if c else 404, c or {"ok": False, "error": "no such open model on this brain"})
+            return
+        if route == "/open/start":    # MODELS-1: the Da press, the money gate (one sitting)
+            th = str(req.get("thread", "")).strip()
+            status, out = _open_start(str(req.get("id", ""))[:80], req.get("yes") is True, thread=th if th and not th.startswith("new") else None)
+            self._send(status, out)
+            return
+        if route == "/open/stop":
+            self._send(200, _open_stop("stopped by you"))
+            return
         if route == "/seats/match":
             q = str(req.get("q", ""))[:120]
             cur = req.get("seat") if req.get("seat") in REASONERS else "claude"
@@ -8771,6 +9640,9 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/telegram/unpair":
             out = _tg_unpair()
             self._send(200 if out.get("ok") else 409, out)
+            return
+        if route == "/ask-operator":
+            self._send(*_ask_operator(str(req.get("kind") or "")))
             return
         if route == "/seat/private":
             # the third seat on the sign-in screen (SEAT-3): the person chooses the private brain, or leaves it
@@ -9086,6 +9958,239 @@ def _refresh_cc_job() -> None:
             print(f"cc-job at {dst}: not refreshed: {e}", flush=True)
 
 
+# ======================================================================================================== DOT
+# The companion thread (FIRST-RUN-2 item 6, "our Dot", 2026-12-22; docs/DOT.md). One named standing thread, pinned
+# on the home, that writes first: at most three findings a day (a real fault in the person's own work, the fix ready
+# to paste), each one press from a task or a proposal; the same message on Telegram; silence when nothing is real.
+# Findings come from this brain's programs (POST /cc/dot/finding, the /notify caller rule) and from the daily link
+# check of the person's own documents. Pure parts: scripts/cc/cc_dot.py. Off: CC_DOT=0; the link check: CC_DOT_LINKS=0.
+import cc_dot  # noqa: E402
+
+DOT_ON = os.environ.get("CC_DOT", "1").strip() != "0"
+DOT_LINKS_ON = os.environ.get("CC_DOT_LINKS", "1").strip() != "0"
+try:
+    DOT_HOUR = max(0, min(23, int(os.environ.get("CC_DOT_HOUR", "9"))))   # local hour from which the day's message may go
+except ValueError:
+    DOT_HOUR = 9
+DOT = cc_dot.DotStore(STATE_DIR / "dot.json")
+DOT_CHECK = cc_dot.http_status          # the anonymous reader's status of one URL (tests put a stand-in here)
+DOT_QUERIES = ("https:// link address", "code and data available at github repository", "see http www website")
+
+
+def _dot_lang() -> str:
+    try:
+        return "ru" if str(LAYOUT.lang() or "").lower().startswith("ru") else "en"
+    except Exception:  # noqa: BLE001
+        return "en"
+
+
+def _dot_brain_name() -> str:
+    """The brain's own name: its identity's display name, else BRAIN_NAME, else BRAIN_ID, else Dot."""
+    try:
+        ident = _brain_api("GET", "/identity") or {}
+        n = str(ident.get("display_name") or "").strip() if isinstance(ident, dict) else ""
+        if n and not n.startswith("${"):
+            return n
+    except Exception:  # noqa: BLE001
+        pass
+    return (os.environ.get("BRAIN_NAME") or os.environ.get("BRAIN_ID") or cc_dot.DEFAULT_NAME).strip() or cc_dot.DEFAULT_NAME
+
+
+def _dot_name() -> str:
+    if not DOT.load().get("name"):
+        DOT.set_name_once(_dot_brain_name())
+    return DOT.name()
+
+
+def _dot_thread(create: bool = True) -> str | None:
+    """The standing thread (a brain chat session, pinned in the thread list); made on first need."""
+    tid = DOT.thread()
+    items = _threads_load()
+    if tid and any(x.get("brain") == tid for x in items):
+        return tid
+    if not create:
+        return None
+    name = _dot_name()
+    created = _brain_api("POST", "/sessions", {"model_name": "cc", "title": name})
+    if not isinstance(created, dict) or not created.get("session_id"):
+        return None
+    tid = created["session_id"]
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    items = _threads_load()
+    items.append({"claude": None, "brain": tid, "title": name, "started": now, "last": now, "via": "dot", "pinned": True, "dot": True})
+    _threads_save(items)
+    DOT.set_thread(tid)
+    return tid
+
+
+def _dot_chunks() -> list:
+    """Chunks of the person's own documents that carry addresses (search, local-only chunks never asked for)."""
+    out, seen = [], set()
+    for q in DOT_QUERIES:
+        d = _brain_api("POST", "/documents/search", {"query": q, "limit": 40})
+        for c in (d or {}).get("results") or [] if isinstance(d, dict) else []:
+            k = (c.get("document_name"), (c.get("content") or "")[:80])
+            if k not in seen:
+                seen.add(k)
+                out.append(c)
+    return out
+
+
+def _dot_phone(found: list, tid: str, lang: str) -> bool:
+    """The day's message on Telegram: the text with its fixes, the thread's link, one "Task:" press per finding (a
+    press goes on in the Dot thread, TG-CHOICES-1's reply path). Inside /notify's 10 an hour."""
+    if TG is None or TG.owner() is None:
+        return False
+    w = cc_dot.words(lang)
+    text = cc_dot.phone_text(found, lang, cc_phone.thread_link(_console_host(), tid))
+    name = DOT.name()
+    items = [{"label": w["phone_task"] + f["title"], "mode": "reply",
+              "send": f"Add this as a task with cc-job task add, exactly this text, nothing else: {cc_dot.task_text(f, name, lang)}"}
+             for f in found]
+    try:
+        code, _ = _notify(text, _phone_buttons(TG.owner(), items, tid) if PHONE_ON else None, lines=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"dot: phone line not sent: {type(e).__name__}", flush=True)
+        return False
+    return code == 200
+
+
+def _dot_pass(now: float | None = None, force: bool = False) -> list:
+    """One pass: the link check (once a day), then today's message when something real waits. Returns what was said."""
+    if not DOT_ON:
+        return []
+    now = now or time.time()
+    lt = time.localtime(now)
+    day = time.strftime("%Y-%m-%d", lt)
+    if not force and lt.tm_hour < DOT_HOUR:
+        return []
+    lang = _dot_lang()
+    if DOT_LINKS_ON and BRAIN_API_KEY and DOT.links_day() != day:
+        DOT.set_links_day(day)
+        try:
+            for f in cc_dot.link_findings(_dot_chunks(), DOT_CHECK, day, lang):
+                DOT.add(f, now)
+        except Exception as e:  # noqa: BLE001
+            print(f"dot: link check stopped: {type(e).__name__}", flush=True)
+    due = DOT.due(day)
+    if not due:
+        return []                                       # nothing real: nothing said, nothing sent
+    tid = _dot_thread()
+    if not tid:
+        return []
+    text = cc_dot.message(due, lang)
+    if _brain_api("POST", f"/sessions/{tid}/messages", {"role": "assistant", "content": text}) is None:
+        return []                                       # the brain did not take it: tried again next pass
+    DOT.mark_said([f["id"] for f in due], day, now)
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    items = _threads_load()
+    for th in items:
+        if th.get("brain") == tid:
+            th["last"] = stamp
+            th["archived"] = False
+    _threads_save(items)
+    _dot_phone(due, tid, lang)
+    print(f"dot: said {len(due)} finding(s) in {tid[:8]}", flush=True)
+    return due
+
+
+def _dot_loop() -> None:
+    while True:
+        try:
+            _dot_pass()
+        except Exception as e:  # noqa: BLE001
+            print(f"dot: pass failed: {type(e).__name__}", flush=True)
+        time.sleep(600)
+
+
+def _dot_view() -> dict:
+    day = time.strftime("%Y-%m-%d", time.localtime())
+    _dot_name()
+    v = DOT.view(day)
+    v["thread"] = _dot_thread(create=False)
+    v["on"] = DOT_ON
+    v["lang"] = _dot_lang()
+    return v
+
+
+def _dot_act(body: dict) -> tuple[int, dict]:
+    """POST /cc/dot/act {id, as: task|proposal}: a task on the brain's list, or a turn in the Dot thread that asks the
+    reasoner for a proposal (its card is the usual Allow / Refuse; nothing changes before that yes)."""
+    f = DOT.get(str((body or {}).get("id") or ""))
+    if not f:
+        return 404, {"ok": False, "error": "no such finding"}
+    how = str((body or {}).get("as") or "")
+    lang = _dot_lang()
+    if how == "task":
+        d = _brain_api("POST", "/tasks", {"text": cc_dot.task_text(f, DOT.name(), lang), "due": None,
+                                          "source": DOT.name(), "thread": DOT.thread()})
+        if not isinstance(d, dict) or not d.get("ok"):
+            return 502, {"ok": False, "error": "the brain did not take the task"}
+        DOT.mark(f["id"], "task")
+        return 200, {"ok": True, "task": d.get("task")}
+    if how == "proposal":
+        tid = _dot_thread()
+        if not tid:
+            return 502, {"ok": False, "error": "the companion thread did not open"}
+        if _run_for_thread(tid):
+            return 409, {"ok": False, "busy": True, "error": "the companion is answering now; press again when it is done"}
+        ask = cc_dot.proposal_ask(f, lang)
+        threading.Thread(target=lambda: _turn(ask, thread=tid, new=False, source="dot"), daemon=True).start()
+        DOT.mark(f["id"], "proposal")
+        return 202, {"ok": True, "thread": tid}
+    return 400, {"ok": False, "error": "as must be task or proposal"}
+
+
+def _dot_rename(body: dict) -> tuple[int, dict]:
+    n = DOT.rename((body or {}).get("name"))
+    if not n:
+        return 400, {"ok": False, "error": "a name of 1 to 40 letters"}
+    tid = DOT.thread()
+    if tid:
+        items = _threads_load()
+        for th in items:
+            if th.get("brain") == tid:
+                th["title"] = n
+        _threads_save(items)
+    return 200, {"ok": True, "name": n}
+
+
+def _dot_get(h, route: str) -> None:
+    if not h._operator_ok():
+        h._send(403, {"error": "operator token missing: this door opens only through the console"})
+        return
+    h._send(200, _dot_view())
+
+
+def _dot_post(h, route: str) -> None:
+    if route == "/dot/finding":
+        # the /notify rule: the console, the ask token, or this brain's own programs on this box
+        if not (h._direct_local() or h._operator_ok() or _hmac.compare_digest(h.headers.get("X-CC-Ask", ""), ASK_TOKEN)):
+            h._send(403, {"ok": False, "error": "only programs on this server may add a finding"})
+            return
+        f = cc_dot.clean_finding(h._json(limit=16000))
+        if isinstance(f, str):
+            h._send(400, {"ok": False, "error": f})
+            return
+        h._send(*DOT.add(f))
+        return
+    if not h._operator_ok():
+        h._send(403, {"error": "operator token missing: this door opens only through the console"})
+        return
+    body = h._json(limit=8000)
+    body = body if isinstance(body, dict) else {}
+    if route == "/dot/name":
+        h._send(*_dot_rename(body))
+    elif route == "/dot/act":
+        h._send(*_dot_act(body))
+    elif route == "/dot/run":
+        said = _dot_pass(force=True)
+        h._send(200, {"ok": True, "said": len(said)})
+    else:
+        h._send(404, {"error": "no such dot route"})
+# ==================================================================================================== DOT end
+
+
 def main() -> None:
     if not Path(REASONER).exists():
         print(f"reasoner binary not found at {REASONER}", file=sys.stderr)
@@ -9101,6 +10206,8 @@ def main() -> None:
         TG_LOOP["thread"] = threading.Thread(target=_tg_loop, daemon=True); TG_LOOP["thread"].start()
     if CARD_NOTICE_ON and GATE is not None:
         threading.Thread(target=_card_loop, daemon=True).start()
+    if PHONE_ON:
+        threading.Thread(target=_phone_loop, daemon=True).start()   # paused work reaches the phone (TG-CHOICES-1)
     threading.Thread(target=_restart_watch, daemon=True).start()
     # JOBS-SURVIVE 2026-11-16: jobs a previous bridge started and that still run are watched to their end here
     try:
@@ -9115,10 +10222,16 @@ def main() -> None:
         threading.Thread(target=_tick_loop, daemon=True).start()
     if AGENTS_ON:
         threading.Thread(target=_agents_loop, daemon=True).start()
+    if DOT_ON:
+        threading.Thread(target=_dot_loop, daemon=True).start()   # the companion's daily pass (FIRST-RUN-2)
     if CODEX_WRITE:
         threading.Thread(target=_codex_gate_refresh, daemon=True).start()
     if LOCAL_WRITE:
         threading.Thread(target=_local_gate_refresh, daemon=True).start()
+    try:
+        _open_resume()   # MODELS-1: an open-model sitting from before the restart is pointed at again and watched
+    except Exception as e:  # noqa: BLE001
+        print(f"open models: resume skipped: {type(e).__name__}", flush=True)
     signal.signal(signal.SIGHUP, lambda *_: _restart_request("reload signal (Update)"))
     TAILNET_DOOR.boot()   # the tailnet page door, only when the owner left it on (TAILNET-DOOR-1)
     if TAILNET_DOOR.running():

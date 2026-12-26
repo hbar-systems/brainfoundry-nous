@@ -87,18 +87,27 @@ def test_agent_sh_end_to_end_matches_the_python_survey(server, tmp_path):
                                                    "Documents/plan.md", "notes.txt", "iCloud Drive/Notes/idea.md",
                                                    "Google Drive/Work/brief.txt", "Dropbox/shared/sheet.csv"])
     assert "laptop/Downloads/old.pdf" not in names                    # proposed to leave, not chosen
-    media = (next((tmp_path / "in").glob("*/import/media.tsv"))).read_text()
-    audio = (next((tmp_path / "in").glob("*/import/audio.tsv"))).read_text()
-    assert "Pictures/beach.jpg" in media and "Music/song.wav" in audio
+    # FIRST-RUN-2: music, pictures and video stay on the computer; the brain has one card each, with the hash
+    # the Python helper would have made, and the courier's own list on the computer names the same three
+    cards = {x["name"]: x for x in c.get("/index-cards").json()["cards"]}
+    assert sorted(cards) == ["Downloads/film.mp4", "Music/song.wav", "Pictures/beach.jpg"]
+    for n, x in cards.items():
+        assert x["hash"] == h.fingerprint(home / n, (home / n).stat().st_size) and x["size"] == (home / n).stat().st_size
+    cidx = home / ".local/share/brain-courier/index.tsv"
+    assert sorted(l.split("\t")[0] for l in cidx.read_text().splitlines()) == sorted(cards)
+    assert oct(cidx.stat().st_mode & 0o777) == "0o600" and not list((tmp_path / "in").glob("*/import/*.tsv"))
     texts = " ".join(p.read_text() for p in (server.tmp / "proposal_texts").glob("*.txt"))
     for secret in ("sk-x", "OPENSSH", "hunter2", "From x", "key"):
         assert secret not in texts
-    assert "[10/10]" in out and "Done: 10 sent, 0 not taken." in out
+    assert "[8/8]" in out and "Done: 8 sent, 0 not taken." in out and "3 large or media files stay on this computer" in out
 
     # one run: the key is closed, nothing stays behind
     assert c.get("/documents/import-laptop/check", headers={"Authorization": f"Bearer {tok}"}).status_code == 401
     assert list(agent_tmp.iterdir()) == []
-    assert sorted(str(p.relative_to(home)) for p in home.rglob("*")) == before   # no receipt, no file left
+    # no receipt, no file left; FIRST-RUN-2: only the courier's list of what stays here (its folder and index.tsv)
+    after = sorted(str(p.relative_to(home)) for p in home.rglob("*"))
+    assert sorted(set(after) - set(before)) == [".local", ".local/share", ".local/share/brain-courier",
+                                                ".local/share/brain-courier/index.tsv"]
 
 
 @needs_shell
@@ -266,7 +275,7 @@ def test_lines_form_of_the_check(server):
     assert c.get("/documents/import-laptop/check?form=lines", headers=hd).text == "state waiting\n"
     c.post("/documents/import-laptop/plan", json={"take": "proposed"})
     lines = c.get("/documents/import-laptop/check?form=lines", headers=hd).text.splitlines()
-    assert lines[0] == "state chosen" and sorted(lines[1:]) == ["files\tMusic/b.wav", "knowledge\tDocuments/a.md"]
+    assert lines[0] == "state chosen" and sorted(lines[1:]) == ["index\tMusic/b.wav", "knowledge\tDocuments/a.md"]  # FIRST-RUN-2
     assert c.get("/documents/import-laptop/check", headers=hd).json()["plan"] == "chosen"  # JSON unchanged
     assert la.lines_form("chosen", {"paths": [["a\tb.md", "knowledge"], ["ok.md", "knowledge"]]}) == "state chosen\nknowledge\tok.md\n"
 
@@ -342,6 +351,6 @@ def test_agent_sh_look_only_sends_nothing(server, tmp_path):
     agent_tmp.mkdir()
     r = _run_line(server.url, "--look", home, agent_tmp)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert "Found 11 files" in r.stdout and "  Documents: 3" in r.stdout and "nothing was sent" in r.stdout
+    assert "Found 12 files" in r.stdout and "  Documents: 3" in r.stdout and "nothing was sent" in r.stdout
     assert server.m._LAPTOP_TOKENS.latest() is None and server.proposals == []
     assert list(agent_tmp.iterdir()) == []

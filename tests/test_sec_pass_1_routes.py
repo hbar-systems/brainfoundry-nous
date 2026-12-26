@@ -41,6 +41,9 @@ PUBLIC_DOORS = {
                              "(api/federation_help.py), an answer only for a request this brain sent; awaiting hbar's review",
     "/documents/import-laptop/file": "one-run laptop-import bearer token minted by the owner",
     "/documents/import-laptop/finish": "one-run laptop-import bearer token minted by the owner",
+    # FIRST-RUN-2 2026-12-22: index cards (names, sizes, hashes) under the same survey token; only paths of
+    # this run's chosen index groups are kept (api/first_run.py IndexCards.add, tests/test_first_run_2.py)
+    "/documents/import-laptop/index": "one-run laptop-import bearer token minted by the owner",
     "/documents/import-laptop/refused": "IMPORT-PACE-1 2026-11-24: the run's refused file names and codes under its survey-only one-run token; "
                                         "only names the run listed are kept; 8 MB cap; awaiting hbar's review",
     "/documents/import-laptop/check": "POST: the survey's inventory (names, sizes, dates; no content) under a survey-only one-run token minted by the owner; 64 MB cap, paths cleaned; MOVE-IN-2 2026-11-16, awaiting hbar's review",

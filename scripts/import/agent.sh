@@ -52,6 +52,15 @@ export BA_MAX_NAME=400
 IMAGES=' @@IMAGES@@ '
 # the coding agents' history: label|folder under the home|deepest file (path parts, 0 any)
 HISTORY_ROOTS=(@@HISTORY@@)
+# FIRST-RUN-2: video, audio and pictures of any size, and any file over 25 MB, are listed to stay here (the
+# brain keeps a card); "How I work": exact instruction files only (label|folder|name|depth), never settings,
+# MCP, config or auth files; the AI tools' folders are only sized (key|folder), nothing in them is read.
+export BA_MEDIA=' @@MEDIA@@ '
+export BA_HOW_MAX=@@HOW_MAX@@
+export BA_HOW_NEVER='@@HOW_NEVER@@'
+HOW_ROOTS=(@@HOW@@)
+APPS_DARWIN=(@@APPS_DARWIN@@)
+APPS_LINUX=(@@APPS_LINUX@@)
 
 LOOK=0
 [ "$TOKEN" = "--look" ] && LOOK=1  # look only: walk and count here, send nothing, no key needed
@@ -154,19 +163,22 @@ TAB='	'
 say "$W_LOOKING"
 [ "$(uname -s)" = Darwin ] && say "$W_MACASK"
 : > "$TMP/rows"; : > "$TMP/places"; : > "$TMP/skipped"; : > "$TMP/private"
-walk() {  # walk <label> <root> [history depth]
-  local label="$1" root="$2" hist="${3:-}" cloudprune=()
+walk() {  # walk <label> <root> [history depth] [how: name pattern] [how: depth]
+  local label="$1" root="$2" hist="${3:-}" howpat="${4:-}" howdepth="${5:-0}" cloudprune=() limit=() match=()
   if [ -z "$label" ]; then  # the cloud folders inside the home are walked as their own roots
     while IFS="$TAB" read -r _l cp; do cloudprune+=(-o -path "$cp"); done < "$TMP/roots2"
   fi
-  find "$root" -mindepth 1 \( -type d \( "${PRUNE[@]}" ${cloudprune[@]+"${cloudprune[@]}"} \) -prune \) -o \
-    \( -type f ! -path "*$NL*" ! -path "*$TAB*" ! -path '*\\*' -exec "${STAT[@]}" {} + \) 2>>"$TMP/finderr" |
-  BA_ROOT="$root" BA_LABEL="$label" BA_HIST="$hist" awk -F '\t' -v have="$(awk 'END { print NR }' "$TMP/places")" -v rows="$TMP/rows" -v places="$TMP/places" -v skipped="$TMP/skipped" '
+  if [ -n "$howpat" ]; then limit=(-maxdepth "$howdepth"); match=(-name "$howpat"); fi
+  find "$root" -mindepth 1 ${limit[@]+"${limit[@]}"} \( -type d \( "${PRUNE[@]}" ${cloudprune[@]+"${cloudprune[@]}"} \) -prune \) -o \
+    \( -type f ${match[@]+"${match[@]}"} ! -path "*$NL*" ! -path "*$TAB*" ! -path '*\\*' -exec "${STAT[@]}" {} + \) 2>>"$TMP/finderr" |
+  BA_ROOT="$root" BA_LABEL="$label" BA_HIST="$hist" BA_HOW="$howpat" BA_HOWDEPTH="$howdepth" awk -F '\t' -v have="$(awk 'END { print NR }' "$TMP/places")" -v rows="$TMP/rows" -v places="$TMP/places" -v skipped="$TMP/skipped" '
     function jq(s) { gsub(/"/, "\\\"", s); return "\"" s "\"" }
     BEGIN { root = ENVIRON["BA_ROOT"]; label = ENVIRON["BA_LABEL"]; sre = ENVIRON["BA_SECRET_RE"]
       readable = ENVIRON["BA_READABLE"]; audio = ENVIRON["BA_AUDIO"]; maxf = ENVIRON["BA_MAX_FILE"] + 0
       maxa = ENVIRON["BA_MAX_AUDIO"] + 0; maxn = ENVIRON["BA_MAX_ENTRIES"] + 0; maxname = ENVIRON["BA_MAX_NAME"] + 0
-      hist = ENVIRON["BA_HIST"]; have += 0 }
+      hist = ENVIRON["BA_HIST"]; have += 0; media = ENVIRON["BA_MEDIA"]
+      how = ENVIRON["BA_HOW"]; howdepth = ENVIRON["BA_HOWDEPTH"]
+      hownever = ENVIRON["BA_HOW_NEVER"]; gsub(/ /, "|", hownever) }
     {
       size = $1 + 0; mtime = $2 + 0; path = $0; sub(/^[^\t]*\t[^\t]*\t/, "", path)
       if (substr(path, 1, length(root) + 1) != root "/") next
@@ -185,11 +197,18 @@ walk() {  # walk <label> <root> [history depth]
         else if (size == 0) why = "empty"
         else if (length(name) > maxname) why = "name too long or odd"
       }
-      else if (ext == "" || (index(readable, " " ext " ") == 0 && index(audio, " " ext " ") == 0)) why = "not readable by Knowledge"
-      else if (index(audio, " " ext " ") && size > maxa) why = "over 200 MB"
-      else if (!index(audio, " " ext " ") && size > maxf) why = "over 25 MB"
+      else if (how != "") {  # "How I work": the exact name at the exact depth, small, no secret word
+        if (split(rel, _parts, "/") != howdepth + 0) why = "not an instructions file"
+        else if (low ~ hownever) why = "secret"
+        else if (size == 0) why = "empty"
+        else if (size > ENVIRON["BA_HOW_MAX"] + 0) why = "over 256 KB"
+        else if (length(name) > maxname) why = "name too long or odd"
+      }
       else if (size == 0) why = "empty"
-      else if (length(name) > maxname || name ~ /^[A-Za-z]:/) why = "name too long or odd"
+      else if (index(media, " " ext " ") || size > maxf) why = ""   # FIRST-RUN-2: an index card, the file stays
+      else if (ext == "" || index(readable, " " ext " ") == 0) why = "not readable by Knowledge"
+      if (why == "" && hist == "" && how == "" && (length(name) > maxname || name ~ /^[A-Za-z]:/)) why = "name too long or odd"
+      if (why == "not an instructions file") next
       if (why != "") { skip[key ": " why]++; next }
       if (have >= maxn) { skip[key ": over the list limit"]++; next }
       have++
@@ -207,6 +226,23 @@ while IFS="$TAB" read -r label root depth; do
   sayf "$W_ROOT" "$label"
   walk "$label" "$root" "$depth"
 done < "$TMP/hist"
+# "How I work" (FIRST-RUN-2): each folder only if it and its parent are real folders (no link followed)
+: > "$TMP/how"
+for h in "${HOW_ROOTS[@]}"; do
+  label="${h%%|*}"; rest="${h#*|}"; sub="${rest%%|*}"; rest="${rest#*|}"; pat="${rest%%|*}"; depth="${rest##*|}"
+  top="$HOME_DIR/${sub%%/*}"
+  [ -d "$top" ] && [ ! -L "$top" ] && [ -d "$HOME_DIR/$sub" ] && [ ! -L "$HOME_DIR/$sub" ] || continue
+  walk "$label" "$HOME_DIR/$sub" "" "$pat" "$depth"
+  printf '%s\n' "$label" >> "$TMP/how"
+done
+# the AI tools' folders, sized only (FIRST-RUN-2 detect card): key<TAB>bytes<TAB>files
+: > "$TMP/found"
+if [ "$(uname -s)" = Darwin ]; then APPS=(${APPS_DARWIN[@]+"${APPS_DARWIN[@]}"}); else APPS=(${APPS_LINUX[@]+"${APPS_LINUX[@]}"}); fi
+for a in ${APPS[@]+"${APPS[@]}"}; do
+  key="${a%%|*}"; d="$HOME_DIR/${a#*|}"
+  [ -d "$d" ] && [ ! -L "$d" ] || continue
+  find "$d" -type f -exec "${STAT[@]}" {} + 2>/dev/null | awk -F '\t' -v k="$key" '{ s += $1; n++ } END { printf "%s\t%d\t%d\n", k, s, n }' >> "$TMP/found"
+done
 
 # folders the system kept private (macOS privacy, or no permission): named, not looked into
 sed -n -e 's/^find: \(.*\): Operation not permitted$/\1/p' -e 's/^find: \(.*\): Permission denied$/\1/p' "$TMP/finderr" |
@@ -224,6 +260,10 @@ clouds="$(cut -f1 "$TMP/roots2" | awk 'NR > 1 { printf ", " } { printf "%s", $0 
 if [ -n "$clouds" ]; then sayf "$W_CLOUDS" "$clouds"; else say "$W_NOCLOUDS"; fi
 hists="$(cut -f1 "$TMP/hist" | awk 'NR > 1 { printf ", " } { printf "%s", $0 }')"
 [ -n "$hists" ] && sayf "$W_HISTORY" "$hists"
+apps="$(awk -F '\t' '{ k[$1] += $2 } END { for (x in k) printf "%s%s %s", (n++ ? ", " : ""), x, k[x] }' "$TMP/found")"
+[ -n "$apps" ] && sayf "$W_APPS" "$apps"
+n_how="$(awk -F '\t' 'index($1, "How I work/") == 1' "$TMP/places" | awk 'END { print NR }')"
+[ "$n_how" -gt 0 ] && sayf "$W_HOWFOUND" "$n_how"
 n_skip="$(awk -F '\t' '{ s += $2 } END { printf "%d", s }' "$TMP/skipped")"
 [ "$n_skip" -gt 0 ] && sayf "$W_NEVER" "$n_skip"
 if [ -s "$TMP/private" ]; then
@@ -248,8 +288,10 @@ jesc() { awk '{ gsub(/"/, "\\\""); printf "\"%s\"", $0 }'; }
     awk '{ k = $0 ": kept private by the system"; gsub(/"/, "\\\"", k); printf "%s\"%s\":0", (NR > 1 ? "," : ""), k }' "$TMP/private"
   }
   printf '},"roots":['
-  { cut -f1 "$TMP/roots2"; cut -f1 "$TMP/hist"; } | awk '{ k = $0; gsub(/"/, "\\\"", k); printf "%s\"%s\"", (NR > 1 ? "," : ""), k }'
-  printf ']}'
+  { cut -f1 "$TMP/roots2"; cut -f1 "$TMP/hist"; [ -s "$TMP/how" ] && echo "How I work"; } | awk '{ k = $0; gsub(/"/, "\\\"", k); printf "%s\"%s\"", (NR > 1 ? "," : ""), k }'
+  printf '],"found":{'
+  awk -F '\t' '{ b[$1] += $2; f[$1] += $3 } END { for (k in b) printf "%s\"%s\":[%d,%d]", (n++ ? "," : ""), k, b[k], f[k] }' "$TMP/found"
+  printf '}}'
 } | gzip -c > "$TMP/inv.gz"
 code="$(api POST /documents/import-laptop/check -H 'Content-Type: application/json' -H 'Content-Encoding: gzip' --data-binary @"$TMP/inv.gz")"
 if [ "$code" != 200 ]; then sayf "$W_REFUSED" "$code" "$(detail)"; finish; exit 5; fi
@@ -272,6 +314,35 @@ tail -n +2 "$TMP/out" > "$TMP/take"
 # ── 6. bring exactly what was chosen, and only names this run listed itself ──
 awk -F '\t' 'NR == FNR { p[$1] = $2; z[$1] = $3; next } ($2 in p) { print $1 "\t" $2 "\t" p[$2] "\t" z[$2]; next } { miss++ }
   END { printf "%d\n", miss > "/dev/stderr" }' "$TMP/places" "$TMP/take" > "$TMP/send" 2>"$TMP/miss"
+# FIRST-RUN-2: the index tier stays here; the brain gets one card each (name, size, date, hash), and the
+# courier's own list on this computer gets the same names, so a press on the brain can only ask for these
+awk -F '\t' '$1 == "index"' "$TMP/send" > "$TMP/idx"
+awk -F '\t' '$1 != "index"' "$TMP/send" > "$TMP/send2"; mv "$TMP/send2" "$TMP/send"
+if [ -s "$TMP/idx" ]; then
+  if command -v shasum >/dev/null 2>&1; then SHA=(shasum -a 256); else SHA=(sha256sum); fi
+  if stat --version >/dev/null 2>&1; then MT=(stat -c %Y); else MT=(stat -f %m); fi
+  : > "$TMP/cards"; : > "$TMP/cidx"
+  while IFS="$TAB" read -r _k name path size; do
+    [ -f "$path" ] && [ ! -L "$path" ] || continue
+    mt="$("${MT[@]}" "$path" 2>/dev/null)" || continue
+    if [ "$size" -le "$BA_MAX_FILE" ]; then h="$("${SHA[@]}" < "$path" | cut -d' ' -f1)"
+    else h="fp1:$({ head -c 65536 "$path"; tail -c 65536 "$path"; printf '%s' "$size"; } | "${SHA[@]}" | cut -d' ' -f1)"; fi
+    printf '%s\t%s\t%s\t%s\n' "$name" "$size" "$mt" "$h" >> "$TMP/cards"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$path" "$size" "$mt" >> "$TMP/cidx"
+  done < "$TMP/idx"
+  code="$(api POST /documents/import-laptop/index -H 'Content-Type: text/plain' --data-binary @"$TMP/cards")"
+  if [ "$code" = 200 ]; then
+    if [ "$(uname -s)" = Darwin ]; then CDIR="$HOME_DIR/Library/Application Support/BrainCourier"
+    else CDIR="${XDG_DATA_HOME:-$HOME_DIR/.local/share}/brain-courier"; fi
+    CDIR="${BRAIN_COURIER_DIR:-$CDIR}"
+    mkdir -p "$CDIR" && chmod 700 "$CDIR"
+    [ -f "$CDIR/index.tsv" ] && awk -F '\t' 'NR == FNR { n[$1] = 1; next } !($1 in n)' "$TMP/cidx" "$CDIR/index.tsv" >> "$TMP/cidx"
+    cp "$TMP/cidx" "$CDIR/index.tsv.tmp" && chmod 600 "$CDIR/index.tsv.tmp" && mv "$CDIR/index.tsv.tmp" "$CDIR/index.tsv"
+    sayf "$W_INDEXED" "$(awk 'END { print NR }' "$TMP/cards")"
+  else
+    sayf "$W_REFUSED" "$code" "$(detail)"
+  fi
+fi
 n_send="$(awk 'END { print NR }' "$TMP/send")"
 n_miss="$(cat "$TMP/miss")"
 send_total="$(awk -F '\t' '{ s += $4 } END { printf "%d", s }' "$TMP/send")"

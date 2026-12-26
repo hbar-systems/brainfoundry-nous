@@ -5450,8 +5450,13 @@ def import_laptop_status(api_key: str = Depends(get_api_key)):
         if data is None:
             survey = {"state": "waiting"}
         else:
-            proposed = [g["id"] for g in data["groups"] if g["proposal"] != "leave"]
+            proposed = [g["id"] for g in data["groups"] if g["proposal"] not in ("leave", "ask")]
             survey = {"state": "chosen" if data.get("chosen") is not None else "plan", "at": data["at"],
+                      # FIRST-RUN-2: the detect card, the first map, the storage offer (api/first_run.py)
+                      "detect": _first_run.detect(data.get("found") or {}, data["groups"]),
+                      "map": data.get("map") or [], "map_verdicts": data.get("map_verdicts") or {},
+                      "storage": _first_run.storage_offer(data["groups"], _free_bytes(), bool(data.get("storage_ask"))),
+                      "as_files": data.get("as_files") or [],
                       "groups": _laptop_survey.public(data["groups"]), "skipped": data["skipped"],
                       "roots": data["roots"], "os": data.get("os", ""), "chosen": data.get("chosen"),
                       "proposed": _laptop_survey.totals(data["groups"], proposed),
@@ -5474,19 +5479,157 @@ async def import_laptop_plan(request: Request, api_key: str = Depends(get_api_ke
     # IMPORT-PACE-1: folders the person named are read first; books ("big") now or overnight (default)
     named = [x for x in (body.get("named") or []) if isinstance(x, str)][:40] if isinstance(body, dict) else []
     big_now = isinstance(body, dict) and body.get("big") == "now"
+    # FIRST-RUN-2: index groups the person wants as files after all (media under the per-file caps)
+    as_files = [x for x in (body.get("files") or []) if isinstance(x, str)][:200] if isinstance(body, dict) else []
     if take != "proposed" and not isinstance(take, list):
         raise HTTPException(status_code=400, detail='take must be a list of group ids or "proposed"')
     run = _LAPTOP_TOKENS.latest()
     if not run or not run.get("survey") or not run.get("open"):
         raise HTTPException(status_code=409, detail="no open whole-computer run; start one on the home")
     try:
-        t = _LAPTOP_SURVEYS.choose(_LAPTOP_TOKENS.latest_hash() or "", take, run, named=named, big_now=big_now)
+        t = _LAPTOP_SURVEYS.choose(_LAPTOP_TOKENS.latest_hash() or "", take, run, named=named, big_now=big_now,
+                                   as_files=as_files)
     except LookupError as e:
         raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=413, detail=str(e))
     print(f"[import-laptop] survey choice: {t['groups']} groups, {t['files']} files, {t['bytes']} bytes", flush=True)
     return t
+
+
+# ── FIRST-RUN-2 (2026-12-22, api/first_run.py, docs/IMPORT.md "First run 2") ──
+from api import first_run as _first_run
+_INDEX_CARDS = _first_run.IndexCards(RUNTIME_DIR / "index_cards.json")
+_HOW = _first_run.HowStore(RUNTIME_DIR / "how_i_work.json")
+
+
+def _free_bytes():
+    import shutil as _shutil
+    try:
+        return _shutil.disk_usage(str(_LAPTOP_AUDIO_DIR if _LAPTOP_AUDIO_DIR.exists() else RUNTIME_DIR)).free
+    except OSError:
+        return None
+
+
+async def _json_body(request: Request) -> dict:
+    try:
+        body = json.loads(await request.body() or b"{}")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="body must be JSON")
+    return body if isinstance(body, dict) else {}
+
+
+@app.post("/documents/import-laptop/map")
+async def import_laptop_map(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only. "Looks right?" on the first map: {"id": "<area id>" | "all", "verdict": "yes"|"no", "name"?}.
+    Nothing is moved or labelled by it; the verdicts and names go to the reasoner's first turn and the map."""
+    body = await _json_body(request)
+    run = _LAPTOP_TOKENS.latest()
+    h = _LAPTOP_TOKENS.latest_hash() or ""
+    data = _LAPTOP_SURVEYS.get(h) if run and run.get("survey") else None
+    if data is None:
+        raise HTTPException(status_code=409, detail="no map yet: bring in this computer first")
+    verdict = body.get("verdict")
+    if verdict not in ("yes", "no"):
+        raise HTTPException(status_code=400, detail='verdict must be "yes" or "no"')
+    ids = [a["id"] for a in data.get("map") or []]
+    aid = body.get("id")
+    if aid != "all" and aid not in ids:
+        raise HTTPException(status_code=404, detail="no such area on the map")
+    name = re.sub(r"[\x00-\x1f<>]", "", str(body.get("name") or ""))[:80].strip()
+    v = dict(data.get("map_verdicts") or {})
+    for i in (ids if aid == "all" else [aid]):
+        v[i] = {"verdict": verdict, **({"name": name} if name and aid != "all" else {}), "at": int(time.time())}
+    _LAPTOP_SURVEYS.note(h, "map_verdicts", v)
+    return {"map_verdicts": v}
+
+
+@app.post("/documents/import-laptop/storage")
+async def import_laptop_storage(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only. {"ask": true}: the person wants large things kept while the laptop is off: the offer shows."""
+    body = await _json_body(request)
+    h = _LAPTOP_TOKENS.latest_hash() or ""
+    try:
+        _LAPTOP_SURVEYS.note(h, "storage_ask", bool(body.get("ask")))
+    except LookupError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    data = _LAPTOP_SURVEYS.get(h)
+    return _first_run.storage_offer(data["groups"], _free_bytes(), bool(data.get("storage_ask")))
+
+
+@app.post("/documents/import-laptop/index")
+async def import_laptop_index(request: Request, authorization: str = _Header("")):
+    """The helper's index cards for the chosen large and media files (survey token): text lines
+    'name<TAB>size<TAB>mtime<TAB>hash', names only from this run's chosen index paths. No content travels."""
+    raw = _laptop_import.bearer(authorization)
+    try:
+        rec = _LAPTOP_TOKENS.check(raw)
+    except _laptop_import.TokenError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    if not rec.get("survey"):
+        raise HTTPException(status_code=409, detail="index cards come with a whole-computer run")
+    body = (await request.body())[: 64 * 1024 ** 2].decode("utf-8", "replace")
+    rows = [line.split("\t") for line in body.splitlines() if line.strip()]
+    allowed = _LAPTOP_SURVEYS.index_paths(_LAPTOP_TOKENS.hash_of(raw))
+    out = _INDEX_CARDS.add(rows, allowed)
+    print(f"[import-laptop] index cards: {out['cards']} kept, {out['refused']} refused", flush=True)
+    return out
+
+
+@app.get("/index-cards")
+def index_cards(q: str = "", limit: int = 200, api_key: str = Depends(get_api_key)):
+    """Owner only. The large and media files that stay on the person's computer, one card each."""
+    return _INDEX_CARDS.list(q, limit)
+
+
+@app.post("/index-cards/fetch")
+async def index_cards_fetch(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only. {"id": "<card id>"}: the courier on the person's computer sends that one file (only if its
+    own list, written by the run they pasted, holds it unchanged). Without a courier: the answer says so."""
+    body = await _json_body(request)
+    c = _INDEX_CARDS.get(str(body.get("id") or ""))
+    if c is None:
+        raise HTTPException(status_code=404, detail="no such card")
+    try:
+        r = _COURIER.queue_file(c)
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    st = _COURIER.status()
+    return {"request": _courier.public_request(r, st["installed"], st["checked_in"]),
+            "installed": st["installed"], "checked_in": st["checked_in"]}
+
+
+@app.get("/how-i-work")
+def how_i_work(api_key: str = Depends(get_api_key)):
+    """Owner only. The "How I work" proposal: the block that would go into the persona, and its files."""
+    return {"proposal": _HOW.proposal()}
+
+
+@app.post("/how-i-work/apply")
+async def how_i_work_apply(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only: the person's yes. {"id"} must be the proposal shown (refused when it changed). The block is
+    written between its markers in the persona; text outside them is never touched."""
+    body = await _json_body(request)
+    pr = _HOW.proposal()
+    if pr is None or body.get("id") != pr["id"]:
+        raise HTTPException(status_code=409, detail="the proposal changed or is gone; look at it again")
+    cur = PERSONA_LOCAL_PATH.read_text(encoding="utf-8") if PERSONA_LOCAL_PATH.exists() else load_persona_text()
+    try:
+        new = _first_run.set_block(cur, pr["block"])
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    put_persona(PersonaUpdateRequest(persona=new), api_key)
+    _HOW.mark(pr["id"], "applied")
+    return {"applied": pr["id"]}
+
+
+@app.post("/how-i-work/drop")
+async def how_i_work_drop(request: Request, api_key: str = Depends(get_api_key)):
+    """Owner only: "not now". The proposal stays off; nothing is written."""
+    pr = _HOW.proposal()
+    if pr:
+        _HOW.mark(pr["id"], "dropped")
+    return {"dropped": pr["id"] if pr else None}
 
 
 @app.get("/documents/import-laptop/helper.py")
@@ -5637,6 +5780,57 @@ def music_courier_fail(authorization: str = _Header(""), id: str = Form(...), er
     return {"id": r["id"], "state": r["state"]}
 
 
+async def _courier_file_upload(file, raw: str, rid: str, req: dict):
+    """FIRST-RUN-2: a file asked back from an index card. Kept in LAPTOP_AUDIO_DIR/fetched/<date>/<name> (a member's
+    ~/in/fetched/ on the host), size must equal the card's; its hash (or fingerprint) is checked against the card."""
+    import hashlib as _hashlib
+    f = req["file"]
+    name = f["name"].rsplit("/", 1)[-1]
+    try:
+        place = _laptop_import.AudioPlace(_LAPTOP_AUDIO_DIR, name, time.time(), top="fetched")
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=507, detail=f"no place for the file on the brain: {str(e)[:200]}")
+    sha, size = _hashlib.sha256(), 0
+    head, tail = b"", b""
+    fp = _first_run.FP_PART
+    try:
+        with place.open_tmp() as out:
+            while chunk := await file.read(1 << 20):
+                size += len(chunk)
+                if size > f["size"]:
+                    raise _courier.CourierError(413, "the file is bigger than its card: it changed on the computer")
+                if len(head) < fp:
+                    head += chunk[:fp - len(head)]
+                tail = (tail + chunk)[-fp:]
+                sha.update(chunk)
+                out.write(chunk)
+            if size != f["size"]:
+                raise _courier.CourierError(409, "the file's size differs from its card: it changed on the computer")
+            where = place.keep(out, size, sha.hexdigest(), listing="fetched.tsv")
+    except _courier.CourierError as e:
+        try:
+            _COURIER.fail(raw, rid, e.detail)
+        except _courier.CourierError:
+            pass
+        _courier_raise(e)
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=507, detail=f"could not keep the file: {str(e)[:200]}")
+    finally:
+        place.close()
+    if f["hash"].startswith("fp1:"):
+        got = "fp1:" + _hashlib.sha256(head + tail + str(size).encode()).hexdigest()
+    else:
+        got = sha.hexdigest()
+    match = got == f["hash"]
+    _INDEX_CARDS.fetched(f["card"], where, match)
+    try:
+        _COURIER.done(raw, rid, {"where": where, "match": match, "card": f["card"]})
+    except _courier.CourierError as e:
+        _courier_raise(e)
+    print(f"[courier] index file kept {where} ({size} bytes, hash {'matches' if match else 'differs'})", flush=True)
+    return {"id": rid, "state": "done", "where": where, "match": match}
+
+
 @app.post("/music/courier/c/upload")
 async def music_courier_upload(
     file: UploadFile = File(...),
@@ -5655,6 +5849,8 @@ async def music_courier_upload(
         req = _COURIER.check_held(raw, id)
     except _courier.CourierError as e:
         _courier_raise(e)
+    if req.get("file"):
+        return await _courier_file_upload(file, raw, id, req)
     ext = _laptop_import.extension(file.filename or "")
     if ext not in _courier.EXTS:
         raise HTTPException(status_code=415, detail=f"not an audio file the inbox keeps (.{ext or '?'})")
@@ -5790,6 +5986,8 @@ async def import_laptop_file(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     ext = _laptop_import.extension(rel)
+    if rel.split("/", 1)[0] == _first_run.HOW_LABEL or rel.rsplit("/", 1)[-1] in _first_run.HOW_PROJECT_NAMES:
+        return await _import_laptop_how(file, rel, raw)
     if ext in _laptop_import.AUDIO_EXT:
         return await _import_laptop_audio(file, rel, raw)
     if keep == "file" and ext in _laptop_import.IMAGE_EXT:
@@ -5826,6 +6024,25 @@ async def import_laptop_file(
     _remember_follow({"proposal_id": res["proposal_id"], "source_refs": {"filename": f"laptop/{rel}"}}, raw)
     return {"path": rel, "status": res["status"], "proposal_id": res["proposal_id"],
             "injection_risk": (res.get("injection_scan") or {}).get("risk")}
+
+
+async def _import_laptop_how(file, rel: str, raw: str):
+    """FIRST-RUN-2 "How I work": an instructions file (CLAUDE.md, AGENTS.md, a skill's SKILL.md, a Cursor rule)
+    is kept for the ONE profile proposal (api/first_run.py HowStore), never read into Knowledge, never applied
+    before the person's yes. Anything outside the allowlist (settings, MCP, config, auth) is refused (415)."""
+    content = await file.read(_first_run.HOW_MAX_BYTES + 1)
+    if not _first_run.how_kind(rel, len(content)):
+        raise HTTPException(status_code=415, detail="not an instructions file the brain takes (CLAUDE.md, AGENTS.md, SKILL.md, a Cursor rule)")
+    try:
+        _LAPTOP_TOKENS.charge(raw, len(content))
+    except _laptop_import.TokenError as e:
+        raise HTTPException(status_code=e.status, detail=e.detail)
+    try:
+        n = _HOW.put(rel, _laptop_import.decode_text(content))
+    except ValueError as e:
+        raise HTTPException(status_code=413, detail=str(e))
+    _LAPTOP_TOKENS.note(raw, {"path": rel, "kind": "profile"})
+    return {"path": rel, "status": "kept for your yes", "how_files": n}
 
 
 def _laptop_extract(ext: str, content: bytes):

@@ -124,7 +124,23 @@ def config() -> Dict[str, Any]:
     helper = (os.getenv("BRAIN_HELP_PEER") or cfg.get("helper") or "").strip()
     helper = helper if helper and ID_RE.match(helper) else None
     button = cfg.get("button")
-    return {"helper": helper, "button": bool(helper) if not isinstance(button, bool) else button}
+    return {"helper": helper, "button": bool(helper) if not isinstance(button, bool) else button,
+            "name": helper_name(cfg, helper)}
+
+
+def helper_name(cfg: Dict[str, Any], helper: Optional[str]) -> Optional[str]:
+    """Who the member asks, by name (ASK-OPERATOR-1, 2026-12-22): the console says "Ask <name>".
+    From config, never from the code: BRAIN_HELP_NAME, else data/help.json "name", else the name the
+    helper's brain disclosed when it was introduced (data/peers.json). None: the console says it plainly."""
+    name = (os.getenv("BRAIN_HELP_NAME") or str(cfg.get("name") or "")).strip()
+    if not name and helper:
+        try:
+            from api.hbar_commands import find_peer_by_brain_id
+            name = str((find_peer_by_brain_id(helper) or {}).get("name") or "").strip()
+        except Exception:
+            name = ""
+    name = " ".join(name.split())[:40]
+    return name or None
 
 
 # ---------------------------------------------------------------- the member's side
@@ -153,7 +169,7 @@ def status(door: Door) -> Dict[str, Any]:
                           "last_error": None if "receipt" in s else s.get("last_error"),
                           "answer": answers.get(r["rid"])})
     asked.sort(key=lambda a: a["iat"], reverse=True)
-    return {"helper": helper, "ready": ready, "message": message, "button": cfg["button"], "asked": asked}
+    return {"helper": helper, "name": cfg["name"], "ready": ready, "message": message, "button": cfg["button"], "asked": asked}
 
 
 def ask(door: Door, *, screen: str, pressed: List[str], words: str, lang: str, console_version: str) -> Dict[str, Any]:

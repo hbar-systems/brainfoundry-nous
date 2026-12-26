@@ -231,7 +231,12 @@ def test_held_model_reaches_the_command_lines(monkeypatch, tmp_path):
             monkeypatch.setattr(m, name, fake_stream)
     monkeypatch.setattr(m.subprocess, "Popen", lambda cmd, *a, **kw: (seen.setdefault("cmd", cmd), (_ for _ in ()).throw(RuntimeError("stop")))[1])
     monkeypatch.setattr(m.subprocess, "run", lambda cmd, *a, **kw: (seen.setdefault("cmd", cmd), (_ for _ in ()).throw(RuntimeError("stop")))[1])
-    for model, want in (("opus", "opus"), ("", "fable")):
+    prices = {"value": None}   # LASTDAY-MENDER: the CLI's price list, which turns an alias into its full id
+    monkeypatch.setattr(m, "_claude_prices", lambda fresh=False: prices["value"])
+    for model, want, listed in (("opus", "opus", None), ("", "fable", None),
+                                ("opus", "claude-opus-5-6", {"claude-opus-5-5": 20, "claude-opus-5-6": 20, "claude-fable-5-2": 40}),
+                                ("", "claude-fable-5-2", {"claude-opus-5-6": 20, "claude-fable-5-2": 40})):
+        prices["value"] = listed
         seen.clear()
         try:
             m._run_turn("hi", None, model=model)

@@ -314,10 +314,10 @@ def test_button_off_without_a_helper_on_with_one_override_wins(tmp_path, monkeyp
     cfg = tmp_path / "help.json"
     monkeypatch.setenv("HELP_CONFIG_PATH", str(cfg))
     monkeypatch.delenv("BRAIN_HELP_PEER", raising=False)
-    assert fh.config() == {"helper": None, "button": False}
+    assert fh.config() == {"helper": None, "button": False, "name": None}
     cfg.write_text(json.dumps({"button": True}))
     assert fh.config()["button"] is True
     cfg.write_text(json.dumps({"helper": "brain-helper-test"}))
-    assert fh.config() == {"helper": "brain-helper-test", "button": True}
+    assert fh.config() == {"helper": "brain-helper-test", "button": True, "name": None}
     cfg.write_text(json.dumps({"helper": "brain-helper-test", "button": False}))
     assert fh.config()["button"] is False

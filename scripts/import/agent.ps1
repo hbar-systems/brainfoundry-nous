@@ -41,6 +41,13 @@ $MaxName = 400
 # the coding agents' history: label, folder under the user folder, deepest file (path parts, 0 any)
 $HistoryRoots = @(@@HISTORY@@)
 $HistoryExt = '@@HISTORY_EXT@@'
+# FIRST-RUN-2: media and anything over 25 MB stay here as index cards; "How I work": exact instruction files
+# only (never settings, MCP, config or auth); the AI tools' folders are only sized, nothing in them is read
+$Media = ' @@MEDIA@@ '
+$HowMax = [int64]@@HOW_MAX@@
+$HowNever = '@@HOW_NEVER@@'.Split(' ')
+$HowRoots = @(@@HOW@@)
+$Apps = @(@@APPS@@)
 
 $token = $env:BRAIN_TOKEN
 if (-not $token) { $token = Read-Host $W.ASKTOKEN }
@@ -98,12 +105,20 @@ function Why([string]$base_, [string]$name, [int64]$size) {
     $low = $base_.ToLowerInvariant()
     foreach ($p in $SkipFiles) { if ($low -like $p) { return 'secret' } }
     $e = Ext $base_
-    $isAudio = $e -and $Audio.Contains(" $e ")
-    if (-not $e -or (-not $Readable.Contains(" $e ") -and -not $isAudio)) { return 'not readable by Knowledge' }
-    if ($isAudio -and $size -gt $MaxAudio) { return 'over 200 MB' }
-    if (-not $isAudio -and $size -gt $MaxFile) { return 'over 25 MB' }
     if ($size -eq 0) { return 'empty' }
+    $isMedia = $e -and $Media.Contains(" $e ")
+    if (-not $isMedia -and $size -le $MaxFile -and (-not $e -or -not $Readable.Contains(" $e "))) { return 'not readable by Knowledge' }
     if ($name.Length -gt $MaxName -or $name -match '[\x00-\x1f]') { return 'name too long or odd' }
+    return ''
+}
+function HowWhy([string]$base_, [string]$rel, [string]$name, [int64]$size, [string]$pat, [int]$depth) {
+    if ($rel.Split('/').Count -ne $depth -or -not ($base_ -clike $pat)) { return 'not an instructions file' }
+    if ($base_.StartsWith('.')) { return 'hidden' }
+    $low = $base_.ToLowerInvariant()
+    foreach ($p in $SkipFiles) { if ($low -like $p) { return 'secret' } }
+    foreach ($w in $HowNever) { if ($low.Contains($w)) { return 'secret' } }
+    if ($size -eq 0) { return 'empty' }
+    if ($size -gt $HowMax) { return 'over 256 KB' }
     return ''
 }
 function HistWhy([string]$base_, [string]$rel, [string]$name, [int64]$size, [int]$depth) {
@@ -187,7 +202,7 @@ try {
     $skipped = @{}
     $private = New-Object System.Collections.Generic.SortedSet[string]
     $st = @{ count = 0; total = [int64]0 }
-    function Walk([string]$label, [string]$root, [int]$histDepth = -1) {
+    function Walk([string]$label, [string]$root, [int]$histDepth = -1, [string]$howPat = '', [int]$howDepth = 0) {
         $stack = New-Object System.Collections.Stack
         $stack.Push($root)
         while ($stack.Count -gt 0) {
@@ -202,6 +217,7 @@ try {
                 [void]$private.Add($(if ($label) { "$label/$top" } else { $top }))
                 continue
             }
+            if ($howPat -and ($dir.Substring([Math]::Min($dir.Length, $root.Length)).Trim('\', '/').Split('\/'.ToCharArray(), [StringSplitOptions]::RemoveEmptyEntries).Count + 1) -ge $howDepth) { $subs = @() }
             foreach ($s in $subs) {
                 if (SkipDir $s.Name) { continue }
                 if (IsLink $s) { continue }
@@ -214,7 +230,8 @@ try {
                 $top = if ($rel.Contains('/')) { $rel.Substring(0, $rel.IndexOf('/')) } else { '(home)' }
                 $key = if ($label) { "$label/$top" } else { $top }
                 $name = if ($label) { "$label/$rel" } else { $rel }
-                $why = if ($histDepth -ge 0) { HistWhy $f.Name $rel $name $f.Length $histDepth } else { Why $f.Name $name $f.Length }
+                $why = if ($howPat) { HowWhy $f.Name $rel $name $f.Length $howPat $howDepth } elseif ($histDepth -ge 0) { HistWhy $f.Name $rel $name $f.Length $histDepth } else { Why $f.Name $name $f.Length }
+                if ($why -eq 'not an instructions file') { continue }
                 if (-not $why -and $st.count -ge $MaxEntries) { $why = 'over the list limit' }
                 if ($why) { $k = "$($key): $why"; $skipped[$k] = 1 + [int]$skipped[$k]; continue }
                 $mtime = [DateTimeOffset]::new($f.LastWriteTimeUtc).ToUnixTimeSeconds()
@@ -230,6 +247,25 @@ try {
     Walk '' $homeDir
     foreach ($x in $roots) { Say ROOT $x.label; Walk $x.label $x.path }
     foreach ($x in $hist) { Say ROOT $x.label; Walk $x.label $x.path $x.depth }
+    $hows = 0
+    foreach ($x in $HowRoots) {
+        $top = Join-Path $homeDir ($x.sub.Split('\')[0]); $d = Join-Path $homeDir $x.sub
+        $ti = New-Object System.IO.DirectoryInfo $top; $di = New-Object System.IO.DirectoryInfo $d
+        if (-not $ti.Exists -or (IsLink $ti) -or -not $di.Exists -or (IsLink $di)) { continue }
+        Walk $x.label $d -1 $x.pat $x.depth; $hows++
+    }
+    $found = @{}
+    foreach ($a in $Apps) {
+        $di = New-Object System.IO.DirectoryInfo (Join-Path $homeDir $a.sub)
+        if (-not $di.Exists -or (IsLink $di)) { continue }
+        $b = [int64]0; $n = 0
+        try { foreach ($f in $di.EnumerateFiles('*', [IO.SearchOption]::AllDirectories)) { if (-not (IsLink $f)) { $b += $f.Length; $n++ } } } catch { }
+        if (-not $found.ContainsKey($a.key)) { $found[$a.key] = @([int64]0, 0) }
+        $found[$a.key] = @(($found[$a.key][0] + $b), ($found[$a.key][1] + $n))
+    }
+    if ($found.Count) { Say APPS (($found.Keys | ForEach-Object { "$_ $($found[$_][0])" }) -join ', ') }
+    $nHow = @($places.Keys | Where-Object { $_.StartsWith('How I work/') }).Count
+    if ($nHow) { Say HOWFOUND $nHow }
 
     Say FOUND $st.count (Human $st.total)
     if ($roots.Count) { Say CLOUDS (($roots | ForEach-Object { $_.label }) -join ', ') } else { Say NOCLOUDS }
@@ -243,7 +279,9 @@ try {
     foreach ($k in $skipped.Keys) { if ($sk.Length) { [void]$sk.Append(',') }; [void]$sk.Append((JStr $k)).Append(':').Append($skipped[$k]) }
     foreach ($p in $private) { if ($sk.Length) { [void]$sk.Append(',') }; [void]$sk.Append((JStr "$($p): kept private by the system")).Append(':0') }
     $rl = (@($roots) + @($hist) | ForEach-Object { JStr $_.label }) -join ','
-    $json = '{"version":"' + $AgentVersion + '","os":"windows","files":[' + $rows.ToString() + '],"skipped":{' + $sk.ToString() + '},"roots":[' + $rl + ']}'
+    if ($hows) { $rl = ($rl, (JStr 'How I work') | Where-Object { $_ }) -join ',' }
+    $fd = ($found.Keys | ForEach-Object { (JStr $_) + ':[' + $found[$_][0] + ',' + $found[$_][1] + ']' }) -join ','
+    $json = '{"version":"' + $AgentVersion + '","os":"windows","files":[' + $rows.ToString() + '],"skipped":{' + $sk.ToString() + '},"roots":[' + $rl + '],"found":{' + $fd + '}}'
     $raw = (New-Object System.Text.UTF8Encoding $false).GetBytes($json)
     $ms = New-Object System.IO.MemoryStream
     $gz = New-Object System.IO.Compression.GZipStream $ms, ([System.IO.Compression.CompressionMode]::Compress)
@@ -275,6 +313,36 @@ try {
         if (-not $ln) { continue }
         $kind, $name = $ln.TrimEnd("`r").Split([char[]]"`t", 2)
         if ($places.ContainsKey($name)) { [void]$send.Add(@($kind, $name)); $sendTotal += $sizes[$name] } else { $miss++ }
+    }
+    # FIRST-RUN-2: the index tier stays here; the brain gets one card each (name, size, date, hash). Windows has
+    # no courier yet, so a press on the brain cannot fetch these back; the card says so.
+    $idx = @($send | Where-Object { $_[0] -eq 'index' })
+    $send = [System.Collections.ArrayList]@($send | Where-Object { $_[0] -ne 'index' })
+    if ($idx.Count) {
+        $cards = New-Object System.Text.StringBuilder
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        foreach ($it in $idx) {
+            $fi = New-Object System.IO.FileInfo $places[$it[1]]
+            if (-not $fi.Exists -or (IsLink $fi)) { continue }
+            $sendTotal -= $fi.Length
+            $mt = [DateTimeOffset]::new($fi.LastWriteTimeUtc).ToUnixTimeSeconds()
+            $fs = [IO.File]::OpenRead($fi.FullName)
+            try {
+                if ($fi.Length -le $MaxFile) { $h = -join ($sha.ComputeHash($fs) | ForEach-Object { $_.ToString('x2') }) }
+                else {
+                    $buf = New-Object byte[] 65536; $ms2 = New-Object System.IO.MemoryStream
+                    $n = $fs.Read($buf, 0, 65536); $ms2.Write($buf, 0, $n)
+                    [void]$fs.Seek([Math]::Max(0, $fi.Length - 65536), 'Begin')
+                    $n = $fs.Read($buf, 0, 65536); $ms2.Write($buf, 0, $n)
+                    $sz = [Text.Encoding]::ASCII.GetBytes("$($fi.Length)"); $ms2.Write($sz, 0, $sz.Length)
+                    $h = 'fp1:' + (-join ($sha.ComputeHash($ms2.ToArray()) | ForEach-Object { $_.ToString('x2') }))
+                }
+            } finally { $fs.Close() }
+            [void]$cards.Append($it[1]).Append("`t").Append($fi.Length).Append("`t").Append($mt).Append("`t").Append($h).Append("`n")
+        }
+        $cb = [System.Net.Http.StringContent]::new($cards.ToString(), [Text.Encoding]::UTF8, 'text/plain')
+        $r = Call 'POST' '/documents/import-laptop/index' $cb
+        if ($r.code -eq 200) { Say INDEXED $idx.Count } else { Say REFUSED $r.code (Detail $r) }
     }
     Write-Host ''
     Say CHOSE $send.Count (Human $sendTotal)

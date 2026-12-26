@@ -196,6 +196,28 @@ class CourierStore:
             self._save(d)
         return dict(r)
 
+    def queue_file(self, card: dict, by: str = "console") -> dict:
+        """FIRST-RUN-2: one file that stays on the computer (an index card), asked back on a press. The courier
+        sends it only if its own list (written by the run the person pasted) holds that name, same size and
+        date. The request carries the card's id, name, size and mtime; no address."""
+        now = time.time()
+        name = str(card["name"])
+        if "\t" in name or "\n" in name:
+            raise CourierError(400, "odd file name")
+        with self._lock:
+            d = self._load()
+            self._expire(d, now)
+            if sum(1 for r in d["requests"] if r["state"] in ("queued", "claimed")) >= MAX_QUEUED:
+                raise CourierError(429, f"{MAX_QUEUED} fetches already wait; let your computer catch up")
+            r = {"id": secrets.token_hex(6), "url": f"file:{name}", "by": by if by in ("console", "reasoner") else "console",
+                 "created": now, "state": "queued", "courier": None, "claimed_at": None, "done_at": None,
+                 "error": None, "result": None,
+                 "file": {"card": card["id"], "name": name, "size": int(card["size"]), "mtime": int(card["mtime"]),
+                          "hash": card.get("hash", "")}}
+            d["requests"].append(r)
+            self._save(d)
+        return dict(r)
+
     def claim(self, key: str, version: str = "") -> dict | None:
         """A courier's poll: it checks in, and takes the oldest waiting fetch, one at a time (a fetch it
         already holds comes back again, so a restarted courier picks up where it was)."""
@@ -279,6 +301,9 @@ def public_request(r: dict, installed: bool, checked_in: bool) -> dict:
                else "waiting for your computer" if checked_in else BOT_SAY)
     elif st == "claimed":
         say = "your computer is fetching it"
+    elif st == "done" and r.get("file"):
+        res = r.get("result") or {}
+        say = f"on your brain: {res.get('where', '')}" + ("" if res.get("match", True) else " (its hash differs from the card: the file changed)")
     elif st == "done":
         res = r.get("result") or {}
         say = f"in your music inbox: {res.get('where', '')}. {(res.get('card') or {}).get('verdict', '')}".strip()
@@ -294,7 +319,8 @@ def public_request(r: dict, installed: bool, checked_in: bool) -> dict:
             say = f"failed: {err[-300:]}"
     return {"id": r["id"], "url": r["url"], "state": st, "by": r.get("by"), "created": int(r["created"]),
             "done_at": int(r["done_at"]) if r.get("done_at") else None, "say": say,
-            "result": r.get("result"), "error": r.get("error"), "tried": r.get("tried")}
+            "result": r.get("result"), "error": r.get("error"), "tried": r.get("tried"),
+            "file": r.get("file")}
 
 
 # ── the quality card ────────────────────────────────────────────────
@@ -487,6 +513,9 @@ def lines_next(r: dict | None) -> str:
     """GET /music/courier/c/next?form=lines for the shell courier: 'none', or 'fetch<TAB>id<TAB>url'."""
     if not r:
         return f"none\npoll {POLL_SECONDS}\n"
+    f = r.get("file")
+    if f:  # FIRST-RUN-2: 'file<TAB>id<TAB>size<TAB>mtime<TAB>name' (the name last: it may hold spaces)
+        return f"file\t{r['id']}\t{f['size']}\t{f['mtime']}\t{f['name']}\npoll {POLL_SECONDS}\n"
     return f"fetch\t{r['id']}\t{r['url']}\npoll {POLL_SECONDS}\n"
 
 

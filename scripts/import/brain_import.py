@@ -26,6 +26,7 @@ Docs: docs/IMPORT.md in brainfoundry-nous.
 """
 import argparse
 import fnmatch
+import hashlib
 import json
 import mimetypes
 import os
@@ -71,6 +72,11 @@ IMAGES = {"png", "jpg", "jpeg", "gif", "webp", "tif", "tiff", "bmp"}
 READABLE = TEXT | DOCS | IMAGES
 DEFAULT_TYPES = TEXT | DOCS  # images go only when named: OCR is slow and photos are rarely notes
 AUDIO = {"wav", "aif", "aiff", "mp3", "flac", "m4a", "ogg", "als", "mid", "midi"}
+# FIRST-RUN-2 (2026-12-22) size tiers: video, audio and pictures, and anything over 25 MB, stay on the
+# computer; the survey lists them (names, sizes, dates) so the brain keeps one index card each and fetches
+# the file on press through the courier. One list with api/laptop_import.py MEDIA_EXT.
+VIDEO = {"mp4", "mov", "m4v", "mkv", "avi", "webm", "mts", "m2ts", "wmv", "flv", "3gp", "mpg", "mpeg", "braw", "r3d"}
+MEDIA = AUDIO | IMAGES | VIDEO
 MAX_FILE_BYTES = 25 * 1024 ** 2
 # Audio is not read into Knowledge: it is kept as files on the brain (~/in/<date>/import/) for
 # the music tools. 'y' on a folder named Music brings it; elsewhere name the types (wav,mp3).
@@ -221,6 +227,11 @@ class Brain:
 
     def check(self):
         return self._req("GET", "/documents/import-laptop/check")
+
+    def index(self, lines):
+        """FIRST-RUN-2: the index cards of the chosen large and media files (name, size, date, hash; no content)."""
+        body = "".join(f"{n}\t{z}\t{m}\t{h}\n" for n, z, m, h in lines).encode("utf-8")
+        return self._req("POST", "/documents/import-laptop/index", body, {"Content-Type": "text/plain"})
 
     def inventory(self, inv):
         import gzip
@@ -387,6 +398,178 @@ def history_verdict(name, rel, size, depth):
     return ""
 
 
+def survey_verdict(name, size):
+    """Why a file in the home or a cloud folder is not listed by the survey, or ''. FIRST-RUN-2: media of
+    any size and any file over 25 MB are listed (the index tier: they stay on the computer, the brain keeps
+    a card); the rest must be a type Knowledge reads."""
+    why = skip_file(name)
+    if why:
+        return why
+    e = ext_of(name)
+    if size == 0:
+        return "empty"
+    if e in MEDIA or size > MAX_FILE_BYTES:
+        return ""
+    if e not in READABLE:
+        return "not readable by Knowledge"
+    return ""
+
+
+# "How I work" (FIRST-RUN-2, 2026-12-22): the instructions a person already wrote for their AI tools, offered
+# as ONE profile proposal (applied only on their yes). An allowlist of exact names, never a walk of the tool
+# folders: settings.json, config.toml, mcp.json, .mcp.json, auth.json, .credentials.json and every other file
+# there hold tokens or setup and are never listed. (sub-label, folder parts under the home, file name pattern,
+# depth of the file under that folder). No link is followed (a linked skills folder is not read; said in docs).
+HOW_LABEL = "How I work"
+HOW_I_WORK = [
+    ("Claude Code", (".claude",), "CLAUDE.md", 1),
+    ("Claude Code skills", (".claude", "skills"), "SKILL.md", 2),
+    ("Codex", (".codex",), "AGENTS.md", 1),
+    ("Cursor rules", (".cursor", "rules"), "*.mdc", 1),
+    ("Cursor rules", (".cursor", "rules"), "*.md", 1),
+]
+HOW_MAX_BYTES = 256 * 1024
+# names that are never a "how I work" file even if a pattern above matched (belt and braces; tested)
+HOW_NEVER = ("settings", "config", "mcp", "auth", "credential", "token", "secret", "key")
+
+
+def how_roots(home):
+    """(label, folder, (pattern, depth)) for each HOW_I_WORK entry whose folder is a real folder here."""
+    home = Path(home)
+    out = []
+    for sub, parts, pattern, depth in HOW_I_WORK:
+        p, ok = home, True
+        for part in parts:
+            p = p / part
+            if p.is_symlink() or not p.is_dir():
+                ok = False
+                break
+        if ok:
+            out.append((f"{HOW_LABEL}/{sub}", p, (pattern, depth)))
+    return out
+
+
+def how_verdict(name, rel, size, spec):
+    """Why a file under a "how I work" folder is not offered, or ''. Only the exact pattern at the exact depth."""
+    pattern, depth = spec
+    if rel.count("/") + 1 != depth or not fnmatch.fnmatchcase(name, pattern):
+        return "not an instructions file"
+    why = skip_file(name)
+    if why:
+        return why
+    if any(w in name.lower() for w in HOW_NEVER):
+        return "secret"
+    if size == 0:
+        return "empty"
+    if size > HOW_MAX_BYTES:
+        return "over 256 KB"
+    return ""
+
+
+# What this computer holds of the AI tools (FIRST-RUN-2 detect card): sizes only, never content. Each tool:
+# key, then folders under the home per system. du-like: sizes summed from stat, no file opened, no link followed.
+APPS = [
+    ("claude_code", {"*": [".claude/projects"]}),
+    ("codex", {"*": [".codex/sessions"]}),
+    ("cursor", {"darwin": ["Library/Application Support/Cursor/User/globalStorage",
+                           "Library/Application Support/Cursor/User/workspaceStorage", ".cursor/projects"],
+                "linux": [".config/Cursor/User/globalStorage", ".config/Cursor/User/workspaceStorage", ".cursor/projects"],
+                "win32": ["AppData/Roaming/Cursor/User/globalStorage", "AppData/Roaming/Cursor/User/workspaceStorage",
+                          ".cursor/projects"]}),
+    ("claude_app", {"darwin": ["Library/Application Support/Claude"], "linux": [".config/Claude"],
+                    "win32": ["AppData/Roaming/Claude"]}),
+    ("chatgpt_app", {"darwin": ["Library/Application Support/com.openai.chat"],
+                     "win32": ["AppData/Local/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0"]}),
+]
+APPS_MAX_ENTRIES = 400000
+
+
+def detect_apps(home, system=None):
+    """{key: [bytes, files]} for the AI tools whose folders exist here. Sizes from stat only."""
+    home = Path(home)
+    system = system or sys.platform
+    out = {}
+    for key, where in APPS:
+        dirs = where.get("*") or where.get(system) or []
+        total, files, seen = 0, 0, False
+        for rel in dirs:
+            d = home / rel
+            if d.is_symlink() or not d.is_dir():
+                continue
+            seen = True
+            for dirpath, dirnames, filenames in os.walk(d, followlinks=False):
+                for f in filenames:
+                    q = Path(dirpath) / f
+                    try:
+                        st = q.lstat()
+                    except OSError:
+                        continue
+                    if not os.path.islink(q):
+                        total += st.st_size
+                        files += 1
+                if files > APPS_MAX_ENTRIES:
+                    break
+        if seen:
+            out[key] = [total, files]
+    return out
+
+
+FP_PART = 65536
+
+
+def fingerprint(path, size):
+    """The hash on an index card: sha256 of the whole file up to 25 MB; above it 'fp1:' + sha256 of the first
+    and last 64 KB and the size in decimal (a full hash of 100 GB of video would read all of it). agent.sh
+    computes the same bytes (head -c, tail -c, printf)."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        if size <= MAX_FILE_BYTES:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+            return h.hexdigest()
+        h.update(f.read(FP_PART))
+        f.seek(max(0, size - FP_PART))
+        h.update(f.read(FP_PART))
+    h.update(str(size).encode())
+    return "fp1:" + h.hexdigest()
+
+
+def courier_dir(system=None, home=None):
+    """The courier's folder on this computer (scripts/import/courier.sh DIR): the index list lives there."""
+    if os.environ.get("BRAIN_COURIER_DIR"):
+        return Path(os.environ["BRAIN_COURIER_DIR"])
+    home = Path(home or Path.home())
+    system = system or sys.platform
+    if system == "darwin":
+        return home / "Library" / "Application Support" / "BrainCourier"
+    if os.environ.get("XDG_DATA_HOME"):
+        return Path(os.environ["XDG_DATA_HOME"]) / "brain-courier"
+    return home / ".local" / "share" / "brain-courier"
+
+
+def write_courier_index(rows, system=None, home=None):
+    """The courier's allowlist (FIRST-RUN-2): a press on an index card on the brain fetches a file only when
+    its name is in this list, written here by the run the person pasted, and its size and date are unchanged.
+    Lines: name TAB path TAB size TAB mtime. Existing names are replaced, others kept."""
+    d = courier_dir(system, home)
+    d.mkdir(parents=True, exist_ok=True)
+    os.chmod(d, 0o700)
+    f = d / "index.tsv"
+    have = {}
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            parts = line.split("\t")
+            if len(parts) == 4:
+                have[parts[0]] = parts
+    for name, path, size, mtime in rows:
+        have[name] = [name, str(path), str(size), str(int(mtime))]
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text("".join("\t".join(v) + "\n" for v in have.values()), encoding="utf-8")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, f)
+    return f
+
+
 def survey(home, extra=(), system=None, limit=MAX_ENTRIES):
     """The inventory: (rows [[name, size, mtime]], skipped {"<folder>: <why>": n}, places {name: path},
     roots [labels]). Names are 'Documents/x.pdf' under the home and 'iCloud Drive/x.pdf' in a cloud
@@ -399,6 +582,8 @@ def survey(home, extra=(), system=None, limit=MAX_ENTRIES):
     rows, skipped, places = [], {}, {}
 
     def add(label, root, rel, p, size, why):
+        if why == "not an instructions file":
+            return  # a "How I work" folder's other files are not even counted (the agents never look at them)
         top = rel.split("/")[0] if "/" in rel else "(home)"
         key = f"{label}/{top}" if label else top
         if why:
@@ -413,10 +598,12 @@ def survey(home, extra=(), system=None, limit=MAX_ENTRIES):
         rows.append([name, size, mtime])
         places[name] = p
 
-    def walk_root(label, root, history=None):
+    def walk_root(label, root, history=None, how=None):
         root = Path(root)
         for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
             dp = Path(dirpath)
+            if how is not None and len(dp.relative_to(root).parts) + 1 >= how[1]:
+                dirnames[:] = []  # "How I work": never deeper than the file's own depth
             keep = []
             for d in sorted(dirnames):
                 if skip_dir(d):
@@ -442,16 +629,10 @@ def survey(home, extra=(), system=None, limit=MAX_ENTRIES):
                 if history is not None:
                     add(label, root, rel, p, size, history_verdict(f, rel, size, history))
                     continue
-                why = skip_file(f)
-                if not why:
-                    e = ext_of(f)
-                    if e not in READABLE and e not in AUDIO:
-                        why = "not readable by Knowledge"
-                    elif size > (MAX_AUDIO_FILE_BYTES if e in AUDIO else MAX_FILE_BYTES):
-                        why = "over 200 MB" if e in AUDIO else "over 25 MB"
-                    elif size == 0:
-                        why = "empty"
-                add(label, root, rel, p, size, why)
+                if how is not None:
+                    add(label, root, rel, p, size, how_verdict(f, rel, size, how))
+                    continue
+                add(label, root, rel, p, size, survey_verdict(f, size))
 
     walk_root("", home)
     for label, root in clouds:
@@ -459,7 +640,11 @@ def survey(home, extra=(), system=None, limit=MAX_ENTRIES):
     hist = history_roots(home)
     for label, root, depth in hist:
         walk_root(label, root, depth)
-    return rows, skipped, places, [label for label, _p in clouds] + [label for label, _p, _d in hist]
+    hows = how_roots(home)
+    for label, root, spec in hows:
+        walk_root(label, root, how=spec)
+    return rows, skipped, places, ([label for label, _p in clouds] + [label for label, _p, _d in hist]
+                                   + ([HOW_LABEL] if hows else []))
 
 
 def survey_run(a, out=print):
@@ -485,7 +670,7 @@ def survey_run(a, out=print):
         + (f"; cloud folders: {', '.join(clouds)}" if clouds else "; no cloud folders found")
         + (f"; also {', '.join(hist)} (your sessions as conversations)" if hist else "") + ".")
     if skipped:
-        out(f"Never sent: {sum(skipped.values())} files (keys, passwords, hidden, mail, browser, video, archives, too big).")
+        out(f"Never sent: {sum(skipped.values())} files (keys, passwords, hidden, mail, browser, types the brain does not read).")
     receipt = {"version": VERSION, "brain": a.brain, "mode": "survey", "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                "dry_run": a.dry_run, "listed": len(rows), "bytes": total, "clouds": clouds, "sent": [], "refused": []}
     if a.dry_run:
@@ -497,7 +682,8 @@ def survey_run(a, out=print):
             out(f"  {k}: {n} files")
         receipt["would_list"] = len(rows)
         return _write_receipt(a, receipt, out)
-    inv = {"version": VERSION, "os": sys.platform, "files": rows, "skipped": skipped, "roots": roots}
+    inv = {"version": VERSION, "os": sys.platform, "files": rows, "skipped": skipped, "roots": roots,
+           "found": detect_apps(home)}
     st, j = brain.inventory(inv)
     if st != 200:
         raise SystemExit(f"the brain did not take the list ({st}): {j.get('detail')}")
@@ -517,6 +703,26 @@ def survey_run(a, out=print):
         if st == 200 and j.get("plan") == "chosen":
             take = j.get("take") or {"paths": []}
     asked = take.get("paths") or []
+    # FIRST-RUN-2: the index tier stays here; the brain gets one card each (name, size, date, hash)
+    idx = [(places[n], n) for n, kind in asked if kind == "index" and n in places]
+    asked = [(n, kind) for n, kind in asked if kind != "index"]
+    if idx:
+        cards = []
+        for p, n in idx:
+            try:
+                st_ = p.stat()
+                cards.append((n, st_.st_size, int(st_.st_mtime), fingerprint(p, st_.st_size), p))
+            except OSError:
+                continue
+        st, j = brain.index([(n, z, m, h) for n, z, m, h, _p in cards])
+        if st == 200:
+            try:
+                write_courier_index([(n, p, z, m) for n, z, m, _h, p in cards], home=home)
+            except OSError:
+                pass
+            out(f"\n{len(cards)} large or media files stay on this computer; your brain keeps a card for each.")
+        else:
+            out(f"\nThe brain did not take the index cards ({st}): {j.get('detail')}")
     chosen = [(places[n], n, kind) for n, kind in asked if n in places]
     ignored = len(asked) - len(chosen)
     total = sum(p.stat().st_size for p, _n, _k in chosen if p.exists())

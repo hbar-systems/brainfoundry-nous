@@ -29,7 +29,7 @@ LAYERS = {
     "lib/listen.js": (1, "the YouTube player's host, laid over the radio strip's square or parked off screen"),
     "lib/tape/tape.js": (2, "the tape page's background light and grain, no press"),
     "pages/apps/[id].js": (1, "an app's full page under the nav"),
-    "pages/cc.js": (4, "two veils, the full-screen and the under-nav thread page"),
+    "pages/cc.js": (6, "two veils, the full-screen and the under-nav thread page; the terminal dock full screen and parked off screen while hidden (TERM-PANE-1)"),
     "pages/chat.js": (5, "side drawer, its scrim, three veils"),
     "pages/files.js": (3, "the full-screen viewer, the full-screen picture and its close inside it"),
     "pages/settings.js": (1, "a veil"),

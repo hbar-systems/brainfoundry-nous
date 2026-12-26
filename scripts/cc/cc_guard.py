@@ -18,6 +18,12 @@ import shlex
 
 POSTURES = ("cards", "auto", "judged")
 ASK_ALWAYS = ["Bash(sudo *)", "Bash(sudo:*)"]
+# IJAZ-READY-1 2026-12-22: the auto posture is offered to members as "Only before sends, spending and
+# deletes", so a delete keeps its card there too. Kept apart from ASK_ALWAYS: agent settings files already
+# written on brains are checked against ASK_ALWAYS and must not start failing.
+ASK_DELETES = ["Bash(rm *)", "Bash(rm:*)", "Bash(rmdir *)", "Bash(shred *)", "Bash(unlink *)",
+               "Bash(git clean *)", "Bash(find * -delete*)"]
+DELETE_COMMAND = re.compile(r"(^|[\s;&|(`$])(rm|rmdir|shred|unlink)(\s|$)|\bgit\s+clean\b|\s-delete\b")
 # Which Claude Code settings layers a turn or job merges (audit 2026-11-13, cc-bridge-claude-turn-trusts-hands-
 # writable-settings-layers): the project and local layers (<cwd>/.claude/settings*.json) are files the hands can
 # write, and an allow, a defaultMode or disableAllHooks there could take the card hook's place. Only the user
@@ -66,7 +72,7 @@ def hook_settings(posture: str, hook_python: str, hook_script, post_hook_script,
         {"type": "command", "command": f"{hook_python} {post_hook_script}", "timeout": 10}]}]}}
     s["permissions"] = {"deny": list(DENY_ALWAYS), "ask": ask_secrets()}
     if posture == "auto":
-        s["permissions"]["ask"] = list(ASK_ALWAYS) + s["permissions"]["ask"]
+        s["permissions"]["ask"] = list(ASK_ALWAYS) + list(ASK_DELETES) + s["permissions"]["ask"]
     return json.dumps(s)
 
 

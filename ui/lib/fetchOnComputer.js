@@ -20,14 +20,14 @@ function looksLikeLink(s) {
 }
 
 const EN = {
-  title: 'Fetch on my computer',
-  sub: 'Paste a link from YouTube, YouTube Music, SoundCloud, Bandcamp, Mixcloud or a direct file. Your own computer downloads it, at the best quality the site gives, and hands it to your brain.',
-  placeholder: 'https://...',
-  press: 'Fetch on my computer',
+  title: 'Get a song from a link',
+  sub: 'Paste a YouTube, SoundCloud or Bandcamp link. Your computer downloads it (sites block servers like your brain) and puts it in your music inbox.',
+  placeholder: 'Paste a YouTube or SoundCloud link',
+  press: 'Get it',
   sending: 'Asking your computer...',
   notLink: 'That does not look like a link (it starts with https://).',
   installHead: 'Once, on this computer: open Terminal, paste this line, press Return.',
-  installWhy: 'It puts a small courier on your computer that asks your brain every 20 seconds for links to fetch. It only calls out; your brain has no way into your computer. Your fetch is waiting and starts as soon as it is installed.',
+  installWhy: 'It puts a small courier on your computer that asks your brain every 20 seconds for links to download. It only calls out; your brain has no way into your computer. Your link is waiting and starts as soon as it is installed.',
   installMac: 'On a Mac, Terminal is in Applications, Utilities. If the Mac later asks whether yt-dlp may use "Chrome Safe Storage", that is the courier trying your own sign-in for a site that refused it: Allow lets it, Deny is fine too.',
   installOnce: (t) => `The line works once, until ${t}.`,
   installNew: 'Make a new line',
@@ -42,10 +42,10 @@ const EN = {
 }
 
 const RU = {
-  title: 'Скачать на моём компьютере',
-  sub: 'Вставьте ссылку с YouTube, YouTube Music, SoundCloud, Bandcamp, Mixcloud или прямую ссылку на файл. Ваш собственный компьютер скачает её в лучшем качестве, какое даёт сайт, и передаст мозгу.',
-  placeholder: 'https://...',
-  press: 'Скачать на моём компьютере',
+  title: 'Песня по ссылке',
+  sub: 'Вставьте ссылку с YouTube, SoundCloud или Bandcamp. Ваш компьютер скачает её (сайты не пускают серверы вроде вашего мозга) и положит в вашу музыкальную папку.',
+  placeholder: 'Ссылка с YouTube или SoundCloud',
+  press: 'Скачать',
   sending: 'Прошу ваш компьютер...',
   notLink: 'Это не похоже на ссылку (она начинается с https://).',
   installHead: 'Один раз, на этом компьютере: откройте Терминал, вставьте эту строку, нажмите Return.',
